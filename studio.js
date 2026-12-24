@@ -23,7 +23,7 @@ function chipBank(amount,i,x,y,bb,preview){
  const desc=names[i]+' · '+num(amount)+' chips · '+(amount/bb).toFixed(1)+' BB'
  const px=i?(x===50?39:50+(x-50)*.735):36
  const py=i?(x===9||x===91?59:49+(y-49)*.61):88
- const hero=i===0
+ const hero=i===0&&!g?.watching
  const marker=hero?'<strong>YOUR STACK</strong>':''
  return `<button type="button" class="rack" data-owner="${hero?'hero':'rival'}" style="left:${px}%;top:${py}%" title="${desc}" aria-label="${desc}" onclick="inspectStack(${i},${amount},${bb})">${marker}${amount?towers(amount):'<b>ALL IN</b>'}${!preview&&state.countLabels?'<span>'+num(amount)+'</span>':''}</button>`
 }

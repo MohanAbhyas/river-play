@@ -315,15 +315,15 @@ function scene(game,preview=false){
  const chips=!preview&&!done&&pot?'<span class="potRack">'+towers(pot)+'</span>':''
  return `<div class="room ${game.finalTable||atSoloFinalTable(game)?'finalTableFelt':''} ${motion}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail></div>
  <div class=centerfelt><small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=community>${display(preview?[]:game.board.slice(0,game.visible),5)}</div>
- <div class=announce>${preview?n+' seats':done?'Hand complete':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='ante'?'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0?'Your move':names[actor]+' is thinking…'}</div></div>
+ <div class=announce>${preview?n+' seats':done?'Hand complete':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='ante'?'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0&&!game.watching?'Your move':names[actor]+' is thinking…'}</div></div>
  ${game.order.map(i=>{
   const [x,y]=layout(n,i),fold=game.out[i],won=done&&game.awards[i],turn=i===actor
   const e=ev.findLast(m=>m.i===i)
   const recent=e&&e===last&&['action','sb','bb'].includes(game.stage)
-  const faced=!preview&&(i===0||reveal&&!fold)
+  const faced=!preview&&(i===0&&!game.watching||reveal&&!fold)
   const stack=game.stacks[i]-(game.done&&!done?game.awards[i]:0)+sum(game.events.filter(m=>m.i===i&&m.a==='post'&&!ev.includes(m)).map(m=>m.x))
-  const label=won?'Won '+won:turn?i?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
-  return `<div class="person ${turn?'turn':''} ${fold?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
+  const label=won?'Won '+won:turn?i||game.watching?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
+  return `<div class="person ${turn?'turn':''} ${fold?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
   <div class="pockets ${flip&&i&&faced?'showdown':''}">${fold&&i&&(!recent||!fresh)?'':faced?display(game.hole[i]):'<i></i><i></i>'}</div>
   <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span></div>
   ${recent&&fresh&&e.x?'<div class=chip></div>':''}${won&&fresh?'<div class="chip wonChip"></div>':''}</div>${chipBank(stack,i,x,y,game.bb,preview)}`

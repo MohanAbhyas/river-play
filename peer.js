@@ -1,6 +1,7 @@
-// Manual signaling for one host and one guest. The host owns the in-memory room.
+// Private invitations for a player-hosted table or field. The host owns the in-memory room.
 const directFriends=(()=>{
  const id=name=>document.getElementById(name)
+ const seated=new Map()
  const pending=new Map(),grants=new Map()
  let hostRoom,guestSeat,connection,channel,mode,sequence=0
  let leasing=false,leaseUntil=0,heartbeat=0,lastCheckpoint='',backup=null,lastGrant=0,savedCheckpoint=null,sendCheckpoint=false
@@ -9,13 +10,13 @@ const directFriends=(()=>{
   for(const reply of pending.values())reply({error:'Disconnected. Exchange new connection codes to resume.'})
   pending.clear()
  }
- const diagnostics={connections:0,drops:0,hostRecoveries:0,route:'unknown',roundTrips:[],sent:0,received:0}
+ const diagnostics={switches:0,connections:0,drops:0,hostRecoveries:0,route:'unknown',roundTrips:[],sent:0,received:0}
  let connectedAt=0,linkUp=false
  function connectionReport(){
   const {connections,drops,hostRecoveries,route,roundTrips,sent,received}=diagnostics
   const sorted=roundTrips.slice().sort((a,b)=>a-b)
   const percentile=p=>sorted.length?sorted[Math.ceil(sorted.length*p)-1]:null
-  return {route,connections,drops,hostRecoveries,connectedSeconds:linkUp?Math.round((performance.now()-connectedAt)/1000):0,
+  return {route,connections,drops,hostRecoveries,switches:diagnostics.switches,connectedSeconds:linkUp?Math.round((performance.now()-connectedAt)/1000):0,
    roundTripSamples:sorted.length,medianMs:percentile(.5),p95Ms:percentile(.95),sentBytes:sent,receivedBytes:received}
  }
  async function measurePath(pc,data){
@@ -51,6 +52,126 @@ const directFriends=(()=>{
   id('peerSetup').open=true
   report('Connection lost. Keep both tabs open. Wait for recovery, then exchange fresh codes. If direct play fails, try a TURN relay.')
  }
+ // One designated successor receives scrubbed checkpoints. Other guests open
+ // idle WebRTC links to it via the current host, without a signaling service.
+ const peerPC=new WeakMap(),standbys=new Map()
+ let successor=null
+ function bySeat(seat){
+  for(const [data,key] of seated)if(key===seat&&data.readyState==='open')return data
+ }
+ function signal(data,packet){
+  if(data?.readyState==='open')data.send(JSON.stringify({standby:packet}))
+ }
+ function prepareSeat(key){
+  const index=hostRoom.index(key)
+  if(key!==successor&&key!==hostRoom.host)
+   signal(bySeat(key),{op:'prepare',index,match:hostRoom.matchId})
+ }
+ function armField(){
+  if(leasing)return
+  const next=hostRoom.players.find(p=>p.token!==hostRoom.host&&bySeat(p.token))
+  if(!next){report('No connected successor. Reconnect a player and enable recovery.');return}
+  successor=next.token
+  leasing=true;leaseUntil=Date.now()+4500
+  lastCheckpoint='';savedCheckpoint=null;sendCheckpoint=true
+  id('peerRecovery').checked=id('peerRecovery').disabled=true
+  id('peerRecoveryStatus').textContent='Waiting for '+next.name+' to confirm the checkpoint.'
+  recoveryTick()
+  for(const p of hostRoom.players)prepareSeat(p.token)
+ }
+ function forwardSignal(data,packet){
+  const sender=seated.get(data)
+  if(!leasing||!hostRoom?.fieldGames||!sender||packet.match!==hostRoom.matchId)return
+  const index=hostRoom.players.findIndex(p=>p.token===sender)
+  if(index<0)return
+  if(sender===successor){
+   if(packet.op==='answer'&&Number.isInteger(packet.index))
+    signal(bySeat(hostRoom.players[packet.index]?.token),packet)
+   if(packet.op==='ready'&&Number.isInteger(packet.count))
+    id('peerRecoveryStatus').textContent='Successor connected · '+packet.count+' of '+(hostRoom.players.length-2)+' standby links ready.'
+  }else if(packet.op==='offer'){
+   signal(bySeat(successor),{...packet,index})
+  }
+ }
+ function promoteLinks(){
+  if(!hostRoom.fieldGames)return
+  for(const [index,link] of standbys){
+   const {pc,data,match}=link
+   if(match!==hostRoom.matchId||data?.readyState!=='open')continue
+   const key=hostRoom.players[index]?.token
+   if(!key||key===token)continue
+   seated.set(data,key)
+   connection=pc
+   bindChannel(data,pc)
+   data.send(JSON.stringify({takeover:match}))
+  }
+  standbys.clear()
+  id('peerHandoff').hidden=true
+  id('peerRecoveryStatus').textContent='Hosting restored. Connected players switched automatically. Send fresh invites to missing players.'
+  // Rebuild the standby star after the new authority has taken over.
+  if(hostRoom.phase!=='finished'&&seated.size)armField()
+ }
+ async function standbyMessage(packet,primary){
+  const {index,match,op,description}=packet
+  if(!Number.isInteger(index)||index<0||index>=18||typeof match!=='string')return
+  if(op==='answer'){
+   const link=standbys.get(index)
+   if(link?.match===match&&link.attempt===packet.attempt&&description?.type==='answer')await link.pc.setRemoteDescription(description)
+   return
+  }
+  if(op!=='prepare'&&op!=='offer')return
+  if(op==='offer'&&(!backup||backup.matchId!==match||description?.type!=='offer'))return
+  standbys.get(index)?.pc.close()
+  const pc=new RTCPeerConnection(settings())
+  const link={pc,match,attempt:packet.attempt}
+  standbys.set(index,link)
+  if(op==='prepare'){
+   const attempt=packet.attempt||1
+   setTimeout(()=>{
+    if(standbys.get(index)!==link||channel!==primary||mode!=='guest'||link.data?.readyState==='open')return
+    if(attempt>=3){
+     id('peerRecoveryStatus').textContent='Standby link unavailable. Request a fresh invite after host loss.'
+     return
+    }
+    id('peerRecoveryStatus').textContent='Retrying standby connection…'
+    standbyMessage({...packet,attempt:attempt+1},primary).catch(()=>{
+     id('peerRecoveryStatus').textContent='Standby unavailable. Request a fresh invite after host loss.'
+    })
+   },18000)
+   const data=link.data=pc.createDataChannel('river-friends')
+   data.onopen=()=>{id('peerRecoveryStatus').textContent='Standby connection ready.'}
+   data.onmessage=event=>{
+    if(event.data!==JSON.stringify({takeover:match})||channel!==primary||standbys.get(index)!==link||mode!=='guest')return
+    diagnostics.switches++
+    disconnect()
+    room=null
+    connection?.close()
+    connection=pc
+    bindChannel(data,pc)
+    standbys.clear()
+    data.onopen()
+    id('peerRecoveryStatus').textContent='Switched to the recovered table.'
+   }
+   await pc.setLocalDescription(await pc.createOffer())
+  }else{
+   pc.ondatachannel=e=>{
+    link.data=e.channel
+    const update=()=>{
+     if(channel!==primary)return
+     const count=[...standbys.values()].filter(v=>v.data?.readyState==='open').length
+     signal(primary,{op:'ready',count,match})
+    }
+    e.channel.onopen=update
+    e.channel.onclose=update
+    if(e.channel.readyState==='open')update()
+   }
+   await pc.setRemoteDescription(description)
+   await pc.setLocalDescription(await pc.createAnswer())
+  }
+  await gather(pc)
+  if(channel===primary&&standbys.get(index)===link)
+   signal(primary,{op:op==='prepare'?'offer':'answer',description:pc.localDescription,index,match,attempt:link.attempt})
+ }
  function becomeHost(snapshot,recovered=false){
   if(recovered)diagnostics.hostRecoveries++
   hostRoom=recovered?restoreRecoveryRoom(snapshot,Date.now(),room?.rev):Object.assign(Object.create(Room.prototype),snapshot)
@@ -72,7 +193,7 @@ const directFriends=(()=>{
   if(recovered){
    const played=hostRoom.history?.[hostRoom.index(token)]||[]
    const finalHand=played.at(-1)?.game.num||0
-   if(archive.id===hostRoom.matchId)archive.hands=archive.hands.filter(hand=>hand.game.num<=finalHand)
+   if(!hostRoom.fieldGames&&archive.id===hostRoom.matchId)archive.hands=archive.hands.filter(hand=>hand.game.num<=finalHand)
   }
   report(recovered?'Host recovered. Interrupted hands were redealt. Make a new offer to reconnect your friend.':'You are the host. Keep this tab open.')
   request('poll')
@@ -82,6 +203,8 @@ const directFriends=(()=>{
   // A former authority stays fenced even if a delayed acknowledgment arrives.
   leasing=false
   grants.clear()
+  for(const data of seated.keys())data.close()
+  seated.clear()
   hostRoom=null
   guestSeat=null
   mode='guest'
@@ -100,13 +223,16 @@ const directFriends=(()=>{
   if(mode==='guest'&&backup&&now-lastGrant>=9500){
    connection?.close()
    becomeHost(backup,true)
+   promoteLinks()
    return
   }
-  if(mode!=='host'||!hostRoom||!leasing||!canHost(now)||channel?.readyState!=='open')return
-  const boundary=[hostRoom.matchId,...[hostRoom,hostRoom.split].filter(Boolean).map(table=>table.game?.num+'/'+(table.phase==='award'||table.phase==='finished')),hostRoom.side?.num,hostRoom.side?.done].join('/')
+  if(mode!=='host'||!hostRoom||!leasing||!canHost(now))return
+  const recipient=successor?bySeat(successor):channel
+  if(recipient?.readyState!=='open')return
+  const boundary=[hostRoom.matchId,...(hostRoom.fieldGames||[hostRoom,hostRoom.split]).filter(Boolean).map(table=>table.game?.num+'/'+(table.phase==='award'||table.phase==='finished')),hostRoom.side?.num,hostRoom.side?.done].join('/')
   let snapshot=sendCheckpoint?savedCheckpoint:null
   if(boundary!==lastCheckpoint){
-   try{snapshot=recoveryRoom(hostRoom,guestSeat,now)}
+   try{snapshot=recoveryRoom(hostRoom,successor||guestSeat,now)}
    catch{}
   }
   const proposal={serial:++heartbeat,sent:now}
@@ -114,7 +240,7 @@ const directFriends=(()=>{
   grants.set(proposal.serial,now)
   const message=JSON.stringify({lease:proposal.serial,checkpoint:snapshot})
   try{
-   sendText(channel,connection,message)
+   sendText(recipient,peerPC.get(recipient),message)
    if(snapshot){
     lastCheckpoint=boundary
     savedCheckpoint=snapshot
@@ -189,7 +315,7 @@ const directFriends=(()=>{
   const pc=new RTCPeerConnection(settings())
   mode=role
   disconnect()
-  connection?.close()
+  if(role!=='host'||!seated.has(channel))connection?.close()
   connection=pc
   linkUp=false
   diagnostics.route='unknown'
@@ -221,6 +347,7 @@ const directFriends=(()=>{
  function bindChannel(data,pc){
   if(pc!==connection){data.close();return}
   channel=data
+  peerPC.set(data,pc)
   data.onopen=async()=>{
    sendCheckpoint=true
    if(channel!==data)return
@@ -229,7 +356,8 @@ const directFriends=(()=>{
    id('peerInput').value=id('peerOutput').value=''
    id('outgoing').hidden=true
    choose(mode)
-   window.scrollTo(0,0)
+   if(room?.game)document.querySelector('.friendTableBar')?.scrollIntoView({block:'start'})
+   else window.scrollTo(0,0)
    report('Connected. '+(mode==='guest'?'Join the table or resume your seat.':'Your friend can now join.'))
    if(mode==='guest'){
     if(token)request('poll')
@@ -243,12 +371,16 @@ const directFriends=(()=>{
   data.onclose=()=>{if(channel===data&&connection===pc&&pc.connectionState!=='closed')linkLost()}
   const read=receiveText(data)
   data.onmessage=event=>{
-   if(channel!==data)return
+   if(channel!==data&&!seated.has(data))return
    const text=read(event.data)
-   if(!text||mode==='host'&&text.length>4096)return
+   if(!text||mode==='host'&&text.length>65536)return
    let packet
    try{packet=JSON.parse(text)}catch{return}
    if(mode==='guest'){
+    if(packet?.standby){
+     standbyMessage(packet.standby,data).catch(()=>{id('peerRecoveryStatus').textContent='Standby unavailable. Use a new invite after host loss.'})
+     return
+    }
     if(packet?.handoff&&packet.handoff.host===token)becomeHost(packet.handoff)
     else if(Number.isSafeInteger(packet?.lease)){
      if(packet.checkpoint?.host===token){
@@ -263,23 +395,36 @@ const directFriends=(()=>{
     return
    }
    if(!hostRoom||!canHost(Date.now()))return
-   if(leasing&&grants.has(packet?.leaseAck)){
+   if(packet?.standby){forwardSignal(data,packet.standby);return}
+   if(leasing&&grants.has(packet?.leaseAck)&&(!successor?data===channel:seated.get(data)===successor)){
+    if(successor&&id('peerRecoveryStatus').textContent.startsWith('Waiting'))id('peerRecoveryStatus').textContent='Checkpoint confirmed · preparing standby connections.'
     leaseUntil=Math.max(leaseUntil,grants.get(packet.leaseAck)+4500)
     grants.delete(packet.leaseAck)
     return
    }
-   if(!packet?.message||!Number.isSafeInteger(packet.id))return
+   if(text.length>4096||!packet?.message||!Number.isSafeInteger(packet.id))return
    const msg=packet.message
    let result
    try{
     if(msg.op==='join'){
-     if(guestSeat)throw Error('The guest seat is already taken. Reconnect in the original guest tab.')
+     if(seated.has(data)||leasing)throw Error('Seat unavailable.')
      result=roomRequest(hostRoom,{...msg,token:hostRoom.invite},Date.now())
      guestSeat=result.token
+     seated.set(data,result.token)
      choose('host')
-     id('peerHandoff').hidden=false
+     id('peerHandoff').hidden=hostRoom.players.length!==2
     }else{
-     if(!guestSeat||msg.token!==guestSeat||!['poll','move','chat','react'].includes(msg.op))throw Error('Guest action unavailable.')
+     if(!seated.has(data)&&channel===data&&msg.token!==hostRoom.host&&hostRoom.players.some(p=>p.token===msg.token)){
+      for(const [other,seat] of seated)if(seat===msg.token)seated.delete(other)
+      seated.set(data,msg.token)
+      if(successor&&msg.token!==successor)prepareSeat(msg.token)
+      else if(successor){
+       sendCheckpoint=true
+       recoveryTick()
+       for(const p of hostRoom.players)prepareSeat(p.token)
+      }
+     }
+     if(!seated.has(data)||msg.token!==seated.get(data)||!['poll','move','chat','react'].includes(msg.op))throw Error('Guest action unavailable.')
      result=roomRequest(hostRoom,msg,Date.now())
     }
    }catch(error){result={error:error.message}}
@@ -319,7 +464,7 @@ const directFriends=(()=>{
   id('inputField').hidden=host&&!waiting
   id('inputTitle').textContent=host?'Paste the answer from your friend':'Paste the invite code or link'
   id('makeOffer').hidden=!host
-  id('makeOffer').textContent=waiting?'Replace invite':hostRoom?'Create reconnect invite':'Create invite'
+  id('makeOffer').textContent=hostRoom?.phase==='lobby'&&guestSeat&&!waiting?'Invite next player':waiting?'Replace invite':hostRoom?'Create reconnect invite':'Create invite'
   id('makeOffer').classList.toggle('primary',!waiting)
   id('applyAnswer').hidden=!waiting
   id('applyAnswer').classList.add('primary')
@@ -399,7 +544,8 @@ const directFriends=(()=>{
   const controls=['makeOffer','makeAnswer','applyAnswer'].map(id)
   function wrap(action,replace=false){
    return async()=>{
-    if(replace&&channel?.readyState==='open'&&connection?.connectionState==='connected'&&
+    if(replace&&hostRoom&&leasing&&!successor)throw Error('Recovery is active. Finish the game before adding players.')
+    if(replace&&!seated.has(channel)&&channel?.readyState==='open'&&connection?.connectionState==='connected'&&
       !confirm('Replace this active connection? Both players will need to exchange new codes.'))return
     id('peerSetup').open=true
     controls.forEach(button=>button.disabled=true)
@@ -412,6 +558,7 @@ const directFriends=(()=>{
    if(mode==='guest'&&token)throw Error('Use a separate tab to host a new game.')
    if(!hostRoom){
     const fresh=new Room()
+    fresh.direct=true
     token=fresh.join(fresh.host,id('peerName').value)
     hostRoom=fresh
     friendSession.directHostSeat=token
@@ -443,6 +590,7 @@ const directFriends=(()=>{
    if(!id('peerRecovery').checked)return
    try{
     if(!hostRoom||channel?.readyState!=='open')throw Error('Connect the guest first.')
+    if(hostRoom.fieldGames)return armField()
     recoveryRoom(hostRoom,guestSeat,Date.now())
     if(!hostRoom.split&&!hostRoom.side&&hostRoom.phase!=='award'&&hostRoom.phase!=='finished')throw Error('Enable recovery once a single-table hand finishes.')
     leasing=true
@@ -489,7 +637,11 @@ const directFriends=(()=>{
    if(leasing&&message.op==='rematch')return {error:'Open a fresh Direct Friends tab to start a new room after a recovery-enabled game.'}
    try{
     const result=roomRequest(hostRoom,message,Date.now())
-    if(message.op==='remove'){guestSeat=null;id('peerHandoff').hidden=true}
+    if(message.op==='start'&&hostRoom.fieldGames)armField()
+    if(message.op==='remove'){
+     for(const [data,key] of seated)if(!hostRoom.players.some(p=>p.token===key)){data.close();seated.delete(data)}
+     guestSeat=hostRoom.players[1]?.token;id('peerHandoff').hidden=true
+    }
     return result
    }catch(error){return {error:error.message}}
   }
