@@ -1,0 +1,956 @@
+// Friends snapshots use physical seats. Training records use seat zero for the viewer.
+// Re-run the public betting sequence before accepting a completed hand. Hidden cards
+// cannot affect an uncontested pot. A contested settlement must have every live hand.
+async function importFriendsHand({game:a,names,seat,matchId}){
+ const requireHand=ok=>{if(!ok)throw Error('Invalid Friends hand. Use an unmodified completed-hand export.')}
+ const chips=v=>Number.isSafeInteger(v)&&v>=0&&v<=180000
+ const n=names?.length,validSeat=i=>Number.isInteger(i)&&i>=0&&i<n
+ const same=(x,y)=>JSON.stringify(x)===JSON.stringify(y)
+ requireHand(a?.done&&a.saved&&Array.isArray(names)&&[8,9].includes(n)&&names.every(s=>typeof s==='string'&&s.length<=64)&&validSeat(seat))
+ requireHand([a.stacks,a.awards,a.hole,a.out].every(x=>Array.isArray(x)&&x.length===n))
+ requireHand(a.stacks.every(chips)&&a.awards.every(chips)&&Number.isSafeInteger(a.num)&&a.num>0&&validSeat(a.button))
+ requireHand(Number.isSafeInteger(a.bb)&&a.bb>0&&a.bb<=300000&&a.bb%2===0&&Array.isArray(a.order)&&a.order.length>=2&&a.order.every(validSeat))
+ requireHand(Array.isArray(a.events)&&a.events.length>0&&a.events.length<5000&&Array.isArray(a.board)&&[0,3,4,5].includes(a.board.length))
+ if(!a.order.includes(seat))return null // spectating after elimination
+ const paid=Array(n).fill(0)
+ for(const e of a.events){
+  requireHand(validSeat(e.i)&&chips(e.x)&&Array.isArray(e.b))
+  paid[e.i]+=e.x
+ }
+ const start=a.stacks.map((v,i)=>v+paid[i]-a.awards[i])
+ requireHand(start.every(chips)&&start.some(Boolean)&&sum(start)<=180000)
+ const alive=a.order.filter(i=>!a.out[i])
+ const known=[...a.board],shown={}
+ const map=i=>(i+n-seat)%n,rotate=values=>values.slice(seat).concat(values.slice(0,seat))
+ for(let i=0;i<n;i++){
+  const publicCards=alive.length>1&&alive.includes(i)
+  const cards=a.hole[i]
+  requireHand(Array.isArray(cards)&&cards.length===(publicCards||i===seat?2:0))
+  known.push(...cards)
+  if(publicCards&&i!==seat)shown[map(i)]=cards.slice()
+ }
+ requireHand(known.every(c=>deck().includes(c))&&new Set(known).size===known.length)
+ const sim={stacks:start.slice(),button:(a.button+n-1)%n,num:0}
+ const ante=a.events.some(e=>e.ante)?Math.round(a.bb/10):0
+ deal(sim,a.bb,ante,()=>0)
+ requireHand(same(sim.order,a.order))
+ // Forced posts may put everyone all-in. Re-run that settlement with the real board.
+ sim.hole=a.hole.map(cs=>cs.slice())
+ if(sim.done){
+  sim.done=false;sim.stacks=start.map((s,i)=>s-sim.paid[i]);sim.board=[];sim.d=a.board.slice()
+  advance(sim)
+ }else sim.d=a.board.slice()
+ const events=[]
+ for(const [k,e] of a.events.entries()){
+  if(!sim.events[k]){
+   requireHand(!sim.done&&sim.actor===e.i&&['fold','call','check','raise'].includes(e.a))
+   act(sim,e.a==='check'?'call':e.a,e.to)
+  }
+  const actual=sim.events[k]
+  requireHand(['i','a','x','ante','to','cost','pot','stack'].every(key=>e[key]===actual[key])&&same(actual.b,e.b))
+  if(e.timeout)requireHand(['check','fold'].includes(e.a))
+  events.push({...actual,i:map(e.i),...(e.timeout?{timeout:true}:{})})
+ }
+ requireHand(sim.done&&sim.events.length===events.length&&same(sim.board,a.board)&&same(sim.out,a.out)&&same(sim.awards,a.awards)&&same(sim.stacks,a.stacks))
+ const row={source:'Friends',num:a.num,bb:a.bb,order:a.order.map(map),players:rotate(names),hole:a.hole[seat].slice(),board:a.board.slice(),
+  start:rotate(start),awards:rotate(a.awards),net:a.awards[seat]-paid[seat],shown,events}
+ if(matchId!==undefined){
+  requireHand(typeof matchId==='string'&&/^[a-f0-9]{48}$/.test(matchId))
+  row.tournament=matchId
+  row.id='friends-'+matchId+'-'+seat+'-'+a.num
+ }else{
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(row)))
+  row.id='friends-legacy-'+Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')
+ }
+ return row
+}
+
+// Only public decisions enter this model. A replay reference stays in the coach,
+// while the rival receives only aggregate evidence from previously finished hands.
+function riverReview(hands,source){return betFoldReview(hands,source,5)}
+function betFoldReview(hands,source,boardSize){
+ const groups=new Map(),seen=new Set()
+ if(!['Friends','Practice','Gambit'].includes(source))return []
+ for(const h of hands){
+  if(h.source!==source||!h.id||seen.has(h.id)||!Array.isArray(h.order)||!h.order.includes(0))continue
+  seen.add(h.id)
+  const live=new Set(h.order)
+  if(live.size!==h.order.length)continue
+  let checked=false
+  for(const [index,e] of h.events.entries()){
+   if(e.a==='post')continue
+   if(e.timeout||!live.has(e.i))break
+   if(e.b.length>boardSize)break
+   if(e.b.length<boardSize){
+    if(e.a==='fold')live.delete(e.i)
+    continue
+   }
+   if(live.size!==2||!live.has(0))break
+   if(!checked&&e.i===0&&e.a==='check'){checked=true;continue}
+   const reply=h.events[index+1]
+   if(e.i===0||e.a!=='raise'||e.cost!==0||!(e.pot>0&&e.x>0&&e.stack>e.x))break
+   if(!reply||reply.i!==0||reply.timeout||reply.b.length!==boardSize||reply.cost!==e.x||
+    reply.pot!==e.pot+e.x||!(reply.stack>e.x)||!['fold','call','raise'].includes(reply.a))break
+   const ratio=e.x/e.pot
+   const band=[[.25,.4],[.4,.6],[.6,.85],[.85,1.1]].find(([lo,hi])=>ratio>=lo&&ratio<hi)
+   if(!band)break
+   const key=[groupSize(h.order.length),checked,band[0]].join('/')
+   if(!groups.has(key))groups.set(key,{source,key,tableGroup:groupSize(h.order.length),checked,band,folds:0,examples:[]})
+   const group=groups.get(key)
+   group.folds+=Number(reply.a==='fold')
+   group.examples.push({id:h.id,index:index+1,action:reply.a,price:reply.cost/(reply.pot+reply.cost)})
+   break
+  }
+ }
+ return Array.from(groups.values(),group=>{
+  const n=group.examples.length,p=group.folds/n,z=1.96
+  const lower=(p+z*z/(2*n)-z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n)))/(1+z*z/n)
+  // A zero-equity bluff risks B to win P. Use the most expensive end of the bin.
+  const threshold=group.band[1]/(1+group.band[1])
+  const signal=n>=20&&lower>threshold
+  return {...group,n,rate:p,lower,threshold,signal}
+ })
+}
+function rivalBrief(groups){
+ return groups.filter(group=>group.signal).map(({key,n,folds})=>({key,n,folds,hypothesis:'review-river-folds'}))
+}
+
+// Simulator awards include any unmatched top contribution. Text histories can
+// instead supply the explicit uncalled-bet receipts from the source transcript.
+function handReceipts(hand){
+ if(Array.isArray(hand.returns))return hand.returns.filter(receipt=>
+  Number.isSafeInteger(receipt?.i)&&receipt.i>=0&&Number.isFinite(receipt.x)&&receipt.x>0)
+ if(!['Practice','Friends'].includes(hand.source)||!Array.isArray(hand.awards))return []
+ const contributions=new Map()
+ for(const event of hand.events){
+  contributions.set(event.i,(contributions.get(event.i)||0)+event.x)
+ }
+ const highest=[...contributions].sort((a,b)=>b[1]-a[1])
+ if(!highest.length)return []
+ const [seat,paid]=highest[0],other=highest[1]?.[1]||0
+ const excess=paid-other
+ return excess>0&&hand.awards[seat]>=excess?[{i:seat,x:excess}]:[]
+}
+
+function bustedSeats(hand){
+ if(![hand.order,hand.start,hand.awards].every(Array.isArray))return []
+ return hand.order.filter(seat=>{
+  const start=hand.start[seat],award=hand.awards[seat]
+  if(!Number.isFinite(start)||start<=0||!Number.isFinite(award)||award<0)return false
+  const paid=hand.events.filter(event=>event.i===seat).reduce((total,event)=>total+event.x,0)
+  const returned=Array.isArray(hand.returns)
+   ? handReceipts(hand).filter(receipt=>receipt.i===seat).reduce((total,receipt)=>total+receipt.x,0)
+   : 0
+  return start+award+returned-paid===0
+ })
+}
+
+function matchingHistory(hands,filters){
+ const matches=(name,query)=>String(name??'').toLowerCase().includes(query.toLowerCase())
+ return hands.map((hand,index)=>({hand,index})).filter(({hand})=>{
+  const dealt=Array.isArray(hand.order)?hand.order:null
+  const players=Array.isArray(hand.players)?hand.players:[]
+  const playerMatch=!filters.player||players.some((name,seat)=>matches(name,filters.player)&&(!dealt||dealt.includes(seat)))
+  const bustedMatch=!filters.busted||bustedSeats(hand).some(seat=>matches(players[seat],filters.busted))
+  return playerMatch&&bustedMatch&&(!filters.source||hand.source===filters.source)
+   &&(!filters.tournament||matches(hand.tournament,filters.tournament))
+   &&(!filters.number||String(hand.num)===filters.number)
+ })
+}
+
+// A bounded extra betting frequency based on prior, comparable decisions.
+// The policy reads public betting state and the aggregate report.
+function adaptiveRiverBet(game,brief,rng=Math.random){
+ return adaptiveStreetBet(game,brief,5,rng)
+}
+function adaptiveStreetBet(game,brief,boardSize,rng=Math.random){
+ if(game.done||game.actor===0||game.board.length!==boardSize)return null
+ const live=game.order.filter(seat=>!game.out[seat])
+ if(live.length!==2||!live.includes(0))return null
+ const actions=game.events.filter(event=>event.b.length===boardSize)
+ const checked=actions.length===1&&actions[0].i===0&&actions[0].a==='check'
+ if(actions.length&&!checked)return null
+ const pot=sum(game.paid),limit=options(game)
+ if(!limit.raise||limit.cost||pot<=0)return null
+ for(const entry of brief){
+  const [table,check,band]=entry.key.split('/')
+  if(Number(table)!==(game.practiceTableGroup??groupSize(game.order.length))||check!==String(checked))continue
+  const floor=Number(band),ceiling={'0.25':.4,'0.4':.6,'0.6':.85,'0.85':1.1}[band]
+  const target=Math.max(limit.min,Math.round(pot*(floor+ceiling)/2))
+  if(!(target/pot>=floor&&target/pot<ceiling&&target<limit.max&&target<game.stacks[0]))continue
+  return rng()<(boardSize===5?.15:.12)*(entry.pressure??1)?{target,n:entry.n,folds:entry.folds}:null
+ }
+ return null
+}
+
+function refreshRivalEvidence(rival,hands){
+ rival.brief=recentRivalBrief(hands,'Practice',5)
+ rival.turn=recentRivalBrief(hands,'Practice',4)
+ rival.flop=recentRivalBrief(hands,'Practice',3)
+ rival.skills=recentSkillBrief(hands,'Practice')
+}
+function completeRivalHand(game,hand){
+ if(!game.rival?.pending?.length)return
+ const reviewed=[]
+ for(const entry of game.rival.pending){
+  const event=hand.events[entry.index]
+  if(event?.i===0&&['fold','call','raise'].includes(event.a)&&event.cost>0){
+   reviewed.push({...entry,action:event.a,price:event.cost/(event.pot+event.cost)})
+  }
+ }
+ if(reviewed.length)hand.rival=reviewed
+ game.rival.pending=[]
+}
+
+// Flag a narrow, reproducible preflop review spot. This is a range discussion,
+// so the finding stays separate from the result audit.
+function premiumThreeBetSpot(hand){
+ if(!Array.isArray(hand.order)||!hand.order.includes(0)||!(hand.bb>0))return null
+ const [a,b]=hand.hole.map(card=>card[0])
+ if(!(a===b&&'QKA'.includes(a))&&[a,b].sort().join('')!=='AK')return null
+ const pre=hand.events.filter(event=>!event.b.length&&event.a!=='post')
+ const hero=pre.find(event=>event.i===0)
+ if(!hero||hero.timeout||!['fold','call'].includes(hero.a))return null
+ const entries=pre.slice(0,pre.indexOf(hero)).filter(event=>event.a!=='fold')
+ const open=entries[0]
+ if(entries.length!==1||open.a!=='raise'||open.timeout||
+  open.to<2*hand.bb||open.to>3.5*hand.bb||hero.cost<=0||
+  Math.min(open.stack,hero.stack)<25*hand.bb)return null
+ return {index:hand.events.indexOf(hero),position:position(hand.order,0),
+  openedFrom:position(hand.order,open.i),size:open.to/hand.bb,depth:Math.floor(Math.min(open.stack,hero.stack)/hand.bb)}
+}
+
+// Grade only a closing heads-up call against the opponent's revealed cards.
+// The evidence is conditional on this holding and on chip value.
+function closingCallAudit(hand){
+ if(!Array.isArray(hand.order)||!hand.order.includes(0)||!hand.shown||hand.board.length!==5)return null
+ const event=hand.events.at(-1)
+ if(event?.i!==0||event.a!=='call'||event.timeout||event.x<=0||event.x!==event.cost||
+  ![3,4,5].includes(event.b.length)||(event.b.length<5&&event.stack!==event.x))return null
+ const live=hand.order.filter(seat=>!hand.events.some(move=>move.i===seat&&move.a==='fold'))
+ if(live.length!==2||!live.includes(0))return null
+ const villain=live.find(seat=>seat!==0),their=hand.shown[villain]
+ if(!Array.isArray(their)||their.length!==2||hand.hole.length!==2)return null
+ const known=[...hand.hole,...their,...hand.board]
+ if(new Set(known).size!==known.length||known.some(card=>!deck().includes(card)))return null
+ const paid=new Map()
+ for(const move of hand.events.slice(0,-1))paid.set(move.i,(paid.get(move.i)||0)+move.x)
+ const cap=(paid.get(0)||0)+event.x
+ if((paid.get(villain)||0)<cap)return null
+ const eligible=[...paid.values()].reduce((total,amount)=>total+Math.min(cap,amount),0)
+ const before=event.b
+ if(!before.every((card,i)=>hand.board[i]===card))return null
+ const remaining=deck().filter(card=>![...hand.hole,...their,...before].includes(card))
+ const compare=board=>Math.sign(score(hand.hole.concat(board))-score(their.concat(board)))
+ let equity=0,count=0
+ const run=board=>{equity+=(1+compare(board))/2;count++}
+ if(before.length===5)run(before)
+ else if(before.length===4)remaining.forEach(card=>run([...before,card]))
+ else remaining.forEach((card,i)=>remaining.slice(i+1).forEach(other=>run([...before,card,other])))
+ equity/=count
+ const required=event.x/(eligible+event.x)
+ const difference=equity-required,band=.01
+ const lost=compare(hand.board)<0
+ const reading=difference<-band?'review':lost&&difference>band?'variance':Math.abs(difference)<=band?'close':'sound'
+ return {equity,required,lost,reading,index:hand.events.length-1}
+}
+
+// Select evidence from the whole recorded event. The review distinguishes
+// descriptive counts from hands that warrant a closer look.
+function eventCoaching(hands){
+ const actions={fold:0,check:0,call:0,bet:0,raise:0}
+ const entries={spots:0,limps:0},blind={spots:0,folds:0}
+ const allSpots=[]
+ for(const [handIndex,hand] of hands.entries()){
+  let first=null
+  for(const [index,event] of hand.events.entries()){
+   if(event.i!==0||event.timeout||event.a==='post')continue
+   const action=event.a==='raise'&&event.b.length&&!event.cost?'bet':event.a
+   if(Object.hasOwn(actions,action))actions[action]++
+   first??=index
+  }
+  if(first===null)continue
+  const event=hand.events[first]
+  const prior=hand.events.slice(0,first)
+  if(!event.b.length&&hand.order?.includes(0)&&!['BB','SB','BTN/SB'].includes(position(hand.order,0))&&prior.every(e=>e.a==='post'||e.a==='fold')){
+   entries.spots++
+   if(event.a==='call'){
+    entries.limps++
+    allSpots.push({handIndex,index:first,priority:3,title:'First-in limp',tip:'Compare a raise with a fold here. Raising a strong opening range gives you a chance to win the blinds immediately and builds the pot when you have an advantage. Use a tighter range in early position.'})
+   }
+  }
+  if(!event.timeout&&hand.order?.includes(0)&&position(hand.order,0)==='BB'){
+   const opener=prior.find(move=>move.a==='raise')
+   if(opener&&Math.min(hand.start[0],hand.start[opener.i])>=15*hand.bb){
+    const read=blindDefense([hand],opener.i)[0]
+    if(read&&['CO','BTN','BTN/SB','SB'].includes(read.pos)){
+     blind.spots++
+     if(read.a==='fold'){
+      blind.folds++
+      allSpots.push({handIndex,index:first,priority:2,title:'Big blind defense',tip:'Against this small late-position open, compare a fold with defending selected suited or connected hands. Check the opener’s range, price, stack depth, and payout pressure.'})
+     }
+    }
+   }
+  }
+  if(hand.source==='Gambit'&&!hand.order){
+   const index=hand.events.findIndex((event,i)=>event.i===0&&!!recordedBetSpot(hand,i))
+   if(index>=0)allSpots.push({handIndex,index,priority:4,title:'Recorded heads-up bet',
+    tip:'Compare your response with the recorded price. Practice keeps the pot and visible cards using an assumed stack when the recording omitted it.'})
+  }
+  const premium=premiumThreeBetSpot(hand)
+  if(premium)allSpots.push({handIndex,index:premium.index,priority:6,title:'Value 3-bet candidate',tip:'At '+premium.depth+' BB effective, compare your line with a value 3-bet against the '+premium.openedFrom+' open. Consider position, a tighter opening range, and payout pressure.'})
+  // Save full enumeration for closing calls on the river or all-in on the turn.
+  if(hand.events.at(-1)?.b.length>=4){
+   const audit=closingCallAudit(hand)
+   if(audit&&(audit.reading==='review'||audit.reading==='variance')){
+    allSpots.push({handIndex,index:audit.index,priority:audit.reading==='review'?7:5,
+     title:audit.reading==='review'?'Review the call':'Loss consistent with variance',
+     tip:'Against the hand shown, you had '+Math.round(audit.equity*100)+'% equity and needed '+Math.round(audit.required*100)+'%. Use this comparison alongside the opponent’s likely range and tournament pressure.'})
+   }
+  }
+  const priced=hand.events.findIndex(move=>move.i===0&&move.b.length>=3&&move.cost>0&&!move.timeout&&move.a!=='post')
+  const index=priced>=0?priced:first
+  allSpots.push({handIndex,index,priority:1,title:'Review this decision',
+   tip:priced>=0?'Compare the call price with the range you expect, and account for position, future bets, and payout pressure.':'Compare the starting hand with an opening or defending range for this position and stack depth.'})
+ }
+ const patterns=[]
+ if(entries.spots)patterns.push('First in outside the blinds, you limped '+entries.limps+' of '+entries.spots+' times. '+(entries.limps?'Review when a raise or fold gives you a clearer plan.':'Keep comparing your opening range by position and stack depth.'))
+ if(blind.spots)patterns.push('Big blind · '+blind.folds+' folds in '+blind.spots+' chances against small late-position opens. '+(blind.spots>=8&&blind.folds/blind.spots>=.75
+  ? 'Practice defending a few stronger suited and connected hands after checking the price and the opening range.'
+  : 'Keep reviewing the price and range in these spots before changing your defense.'))
+ for(const [size,streetName] of [[3,'Flop'],[5,'River']]){
+  const groups=[...new Set(hands.map(hand=>hand.source))].flatMap(source=>betFoldReview(hands,source,size))
+  const group=[...groups].sort((a,b)=>Number(b.signal)-Number(a.signal)||b.n-a.n)[0]
+  if(!group)continue
+  patterns.push(streetName+' · '+group.folds+' folds in '+group.n+' comparable hands. '+(group.signal
+   ? 'Check which marginal hands have enough equity to defend against this size.'
+   : 'Keep tracking similar bets before widening your defense.'))
+  if(group.signal)for(const example of group.examples.filter(spot=>spot.action==='fold').slice(0,2)){
+   const handIndex=hands.findIndex(hand=>hand.id===example.id)
+   if(handIndex>=0)allSpots.push({handIndex,index:example.index,priority:4,title:streetName+' defense',
+    tip:size===3?'Check your clean outs and backdoors, and account for future bets before continuing.':'Count credible bluffs and value hands, check blockers, and compare the range with your call price.'})
+  }
+ }
+ const keys=new Set(),spots=[]
+ for(const spot of allSpots.sort((a,b)=>b.priority-a.priority||Math.abs(hands[b.handIndex].net)-Math.abs(hands[a.handIndex].net))){
+  const key=spot.handIndex+'/'+spot.index
+  if(keys.has(key))continue
+  keys.add(key);spots.push(spot)
+  if(spots.length===5)break
+ }
+ return {actions,patterns,spots}
+}
+
+// Rebuild the decision using the same legal action prefix and public board.
+// Everything the player could not see is dealt from a fresh deck.
+function buildRivalPractice(hand,index){
+ if(!Array.isArray(hand.start)||!Array.isArray(hand.order)){
+  if(hand.source==='Gambit')return practiceImportedGambit(hand,index)
+  throw Error('This hand is missing the starting stacks or seat order needed for practice.')
+ }
+ const target=hand.events[index],size=hand.start.length
+ if(target?.i!==0||target.a==='post'||!hand.order.includes(0))throw Error('No playable decision here.')
+ const game=tournament(50,0,size)
+ game.stacks=hand.start.slice()
+ game.button=(hand.order[0]+size-1)%size
+ game.types=Array.from({length:size},(_,seat)=>seat%5)
+ const ante=hand.events.some(event=>event.ante)?Math.round(hand.bb/10):0
+ deal(game,hand.bb,ante)
+ game.payoutSpot=hand.payoutSpot
+ const known=new Set([...hand.hole,...target.b])
+ const remaining=mix(deck().filter(card=>!known.has(card)))
+ game.hole=hand.start.map((_,seat)=>seat===0?hand.hole.slice():remaining.splice(0,2))
+ game.d=[...target.b,...remaining]
+ for(const [i,event] of hand.events.slice(0,index).entries()){
+  if(game.events[i]){
+   if(event.a!=='post'||event.i!==game.events[i].i||event.x!==game.events[i].x)throw Error('The forced bets could not be reconstructed.')
+   continue
+  }
+  if(game.done||game.actor!==event.i)throw Error('The action order could not be reconstructed.')
+  act(game,event.a==='check'?'call':event.a,event.to)
+ }
+ if(game.done||game.actor!==0||game.board.join()!==target.b.join()||
+  sum(game.paid)!==target.pot||options(game).cost!==target.cost)throw Error('The original decision could not be reconstructed.')
+ return game
+}
+function runPracticeRival(game,briefs){
+ for(let step=0;!game.done&&game.actor!==0;step++){
+  if(step>=150)throw Error('Practice reached the action limit.')
+  const size=game.board.length,brief=briefs[size]||[]
+  const adaptation=[3,4,5].includes(size)?adaptiveStreetBet(game,brief,size):null
+  const skill=adaptation?null:adaptiveSkillMove(game,briefs.skills)
+  if(adaptation||skill)act(game,skill?.action||'raise',(adaptation||skill).target)
+  else bot(game)
+ }
+}
+
+// Recorded opening bet and immediate response with two players still in.
+function recordedBetSpot(hand,index){
+ const target=hand.events[index],bet=hand.events[index-1],size=target?.b?.length
+ const seats=hand.order||hand.players?.map((_,seat)=>seat)
+ if(!seats||!target||target.i!==0||target.timeout||!bet||bet.i===0||bet.timeout||
+  ![3,4,5].includes(size)||bet.b.join()!==target.b.join()||
+  !['bet','raise'].includes(bet.a)||bet.cost!==0||bet.x<=0||bet.pot<=0||
+  bet.x!==target.cost||target.pot!==bet.pot+bet.x||!['fold','call','raise'].includes(target.a))return null
+ const prior=hand.events.slice(0,index)
+ const folded=new Set(prior.filter(event=>event.a==='fold').map(event=>event.i))
+ const live=seats.filter(seat=>!folded.has(seat))
+ if(live.length!==2||!live.includes(0)||!live.includes(bet.i))return null
+ const thisStreet=prior.slice(0,-1).filter(event=>event.b.length===size)
+ if(thisStreet.length&&(thisStreet.length!==1||thisStreet[0].i!==0||thisStreet[0].a!=='check'))return null
+ return {target,bet,prior,seats,live,checked:thisStreet.length===1}
+}
+function practiceImportedGambit(hand,index){
+ const spot=recordedBetSpot(hand,index)
+ if(!spot||hand.players.length>9)throw Error('This Gambit spot needs a recorded heads-up postflop bet and matching call price.')
+ const {target,bet,prior,seats,checked}=spot
+ const paid=hand.players.map((_,seat)=>prior.reduce((sum,event)=>sum+(event.i===seat?event.x:0),0))
+ if(paid.some((value,seat)=>!spot.live.includes(seat)&&value>Math.max(paid[0],paid[bet.i]))||sum(paid)!==target.pot||!Number.isSafeInteger(target.pot)||target.pot>10000000||
+  paid.some(value=>!Number.isSafeInteger(value)||value<0))throw Error('The recorded pot could not be reconstructed.')
+ const bigBlind=Number.isSafeInteger(hand.bb)&&hand.bb>0?hand.bb:1
+ const behind=Math.max(target.cost*2,target.pot*2,bigBlind*20)
+ const remaining=mix(deck().filter(card=>![...hand.hole,...target.b].includes(card)))
+ const order=checked?[bet.i,0]:[0,bet.i]
+ const size=hand.players.length
+ const game=tournament(50,0,size)
+ Object.assign(game,{order,actor:0,button:order[0],bb:bigBlind,high:bet.x,min:Math.max(bigBlind,bet.x),
+  done:false,d:remaining,hole:hand.players.map((_,seat)=>seat===0?hand.hole.slice():remaining.splice(0,2)),
+  stacks:hand.players.map((_,seat)=>spot.live.includes(seat)?behind:0),
+  out:hand.players.map((_,seat)=>!spot.live.includes(seat)),paid,
+  board:target.b.slice(),bet:hand.players.map((_,seat)=>seat===bet.i?bet.x:0),
+  acted:hand.players.map((_,seat)=>seat===bet.i?bet.x:null),events:prior.map(event=>({...event})),
+  practiceTableGroup:groupSize(seats.length),practiceAssumption:'Starting stacks were unavailable. This heads-up drill assumes '+behind+' chips behind for each player and keeps the recorded board, pot and call price.'})
+ game.practiceStart=behind+paid[0]
+ if(options(game).cost!==target.cost||seats.length<2)throw Error('The recorded call price could not be reconstructed.')
+ return game
+}
+function gambitFoldGroups(hands,size){
+ const groups=new Map(),seen=new Set()
+ for(const hand of hands){
+  if(hand.order||seen.has(hand.id))continue
+  seen.add(hand.id)
+  for(const [index,event] of hand.events.entries()){
+   if(event.i!==0||event.b.length!==size)continue
+   const spot=recordedBetSpot(hand,index)
+   if(!spot)continue
+   const ratio=spot.bet.x/spot.bet.pot
+   const band=[[.25,.4],[.4,.6],[.6,.85],[.85,1.1]].find(([lo,hi])=>ratio>=lo&&ratio<hi)
+   if(!band)break
+   const key=[groupSize(spot.seats.length),spot.checked,band[0]].join('/')
+   const group=groups.get(key)||{key,band,checked:spot.checked,tableGroup:groupSize(spot.seats.length),transcript:true,examples:[],threshold:band[1]/(1+band[1])}
+   group.examples.push({id:hand.id,index,action:event.a,price:event.cost/(event.pot+event.cost)})
+   groups.set(key,group)
+   break
+  }
+ }
+ return [...groups.values()]
+}
+function scoreFoldWindow(examples,group){
+ const n=examples.length,folds=examples.filter(example=>example.action==='fold').length
+ if(!n)return {n,folds,signal:false,excess:0}
+ const p=folds/n,z2=1.96**2
+ const lower=group.transcript?p-Math.sqrt(Math.log(20)/(2*n)):
+  (p+z2/(2*n)-Math.sqrt(z2*(p*(1-p)/n+z2/(4*n*n))))/(1+z2/n)
+ const excess=lower-group.threshold
+ return {n,folds,signal:n>=(group.transcript?25:20)&&excess>0,excess}
+}
+function recentFoldEvidence(hands,source,size){
+ const records=hands.filter(hand=>hand.source===source).slice(0,300)
+ const groups=betFoldReview(records,source,size)
+ if(source==='Gambit')groups.push(...gambitFoldGroups(records,size))
+ return groups.map(group=>{
+  const width=group.transcript?25:20
+  const examples=group.examples.slice(0,width)
+  return {...group,size,examples,current:scoreFoldWindow(examples,group),
+   prior:scoreFoldWindow(group.examples.slice(width,2*width),group)}
+ })
+}
+function recentRivalBrief(hands,source,size){
+ return recentFoldEvidence(hands,source,size).filter(group=>group.current.signal).map(group=>({
+  key:group.key,n:group.current.n,folds:group.current.folds,
+  pressure:Math.max(.25,Math.min(1,group.current.excess/.20))
+ }))
+}
+function gambitRivalBrief(hands,size){
+ return recentRivalBrief(hands,'Gambit',size)
+}
+function personalizedPlan(hands,source,completed=[]){
+ const fresh=(hand,index)=>!completed.includes(JSON.stringify([source,hand.id,index]))
+ const eligible=new Map()
+ for(const hand of hands){
+  if(hand.source===source&&!eligible.has(hand.id))eligible.set(hand.id,hand)
+ }
+ const priorities=[]
+ for(const group of [3,4,5].flatMap(size=>recentFoldEvidence(hands,source,size))){
+  if(group.size!==4&&!group.current.signal&&!group.prior.signal)continue
+  const next=group.size===4?group.examples.filter(e=>eligible.has(e.id)&&fresh(eligible.get(e.id),e.index)):[]
+  const pool=next.length?next:group.examples
+  const drill=pool.find(example=>example.action==='fold')||pool[0]
+  const hand=eligible.get(drill?.id)
+  if(!hand)continue
+  const easing=!group.current.signal&&group.prior.signal
+  const title=group.size===4?'Turn defense':group.size===3?'Review folds to flop bets':'Review folds to river bets'
+  const correction=group.size===4?'Compare the price with your clean outs and showdown value. Plan which rivers you can call, raise or fold before continuing.':group.size===3
+   ?'Pick a marginal hand with usable outs. Compare a fold with calling at this price after accounting for position and future bets.'
+   :'Pick a marginal bluff catcher. Count credible bluffs and value hands at this price, then check how your cards block both.'
+  priorities.push({kind:group.size===4?'turn':'fold',title,context:cohortLabel(group),hand,index:drill.index,current:group.current,prior:group.prior,easing,active:group.current.signal,
+   correction,goal:'Use the same price and range checklist for your next five comparable decisions.',
+   rank:group.current.signal?2+group.current.excess:0})
+ }
+ // First-in limps stay an observational review item. They do not drive bot bets.
+ const openers=[...eligible.values()].filter(hand=>hand.order?.includes(0))
+ const opportunities=[]
+ for(const hand of openers){
+  const index=hand.events.findIndex(event=>event.i===0&&event.a!=='post')
+  const event=hand.events[index]
+  if(!event||event.timeout||event.b.length||['BB','SB','BTN/SB'].includes(position(hand.order,0))||
+   !hand.events.slice(0,index).every(move=>move.a==='post'||move.a==='fold'))continue
+  opportunities.push({hand,index,limped:event.a==='call',position:position(hand.order,0),group:groupSize(hand.order.length)})
+ }
+ const cohorts=new Map()
+ for(const spot of opportunities){
+  const key=spot.group+'/'+spot.position
+  if(!cohorts.has(key))cohorts.set(key,[])
+  cohorts.get(key).push(spot)
+ }
+ for(const spots of cohorts.values()){
+  const recent=spots.slice(0,12),old=spots.slice(12,24)
+  const folds=recent.filter(spot=>spot.limped).length
+  if(recent.length<6||folds<3)continue
+  const drill=recent.find(spot=>spot.limped)
+  priorities.push({kind:'limp',title:'Review first-in limps',context:drill.position+' · '+coachingTableLabel(drill.group),
+   hand:drill.hand,index:drill.index,current:{n:recent.length,folds},prior:{n:old.length,folds:old.filter(spot=>spot.limped).length},
+   correction:'Compare the recorded limp with a raise or fold using your position and stack depth.',
+   goal:'Write a raise-or-fold plan before the next five unopened opportunities from this position.',rank:1+folds/recent.length})
+ }
+ const guidance={
+  barrel:['Turn double barrel','turn checks','Did the turn favor your range or complete their draws? Compare betting for value or as a semi-bluff with checking for showdown.','Name worse hands that call, better hands that fold and the rivers where you would continue.'],
+  value:['River value betting','checks with strong hands','Name two worse hands that could call. Compare a small value bet with a larger polarized size and plan your response to a raise.','Consider a check when worse hands rarely call or a trap has more value.'],
+  bluff:['River bluff selection','high-card bets','Name a better hand that folds and a value hand you represent. Prefer blockers to calls and leave missed draws unblocked.','Compare giving up with a bluff. A high card can still have showdown value.'],
+  threeBet:['Value 3-bet decisions','passive premium decisions','Compare a value 3-bet with the recorded call or fold. Check the opener, position, stack depth and payout pressure.','Review the case for raising before your next five similar premium-hand decisions.'],
+  blind:['Big blind defense','big blind folds','Price the defense against this small late-position open. Compare suited hands that can realize equity with weaker holdings that still belong in your folding range.','Choose your call, 3-bet and fold candidates before looking at the result.'],
+  sizing:['Small flop bet sizing','bets below one-third pot','Compare your small flop bet with checking or sizing up. Explain which worse hands call and how the board and position affect protection.','Name the job of your bet before picking the size in five comparable spots.']
+ }
+ const skills=decisionSkillGroups(hands,source)
+ for(const group of skills){
+  const active=skillSignal(group,group.current),earlier=skillSignal(group,group.prior)
+  const minimum=group.kind==='threeBet'?4:6
+  if(['riverBet','pressure'].includes(group.kind))continue
+  if(!active&&!earlier&&group.current.n<minimum&&!['value','bluff','barrel'].includes(group.kind))continue
+  const [title,countLabel,correction,goal]=guidance[group.kind]
+  const latest=group.examples.slice(0,group.current.n)
+  const drill=(['value','bluff','barrel'].includes(group.kind)&&latest.find(e=>fresh(e.hand,e.index)))||(active?latest.find(example=>example.flag):latest.find(example=>!example.flag))||latest[0]
+  priorities.push({kind:group.kind,key:group.key,title,countLabel,context:group.context,hand:drill.hand,index:drill.index,
+   current:group.current,prior:group.prior,easing:!active&&earlier,active,correction,goal,
+   rank:active?2+group.current.folds/group.current.n:earlier?.5:0})
+ }
+ for(const stage of ['bubble','final']){
+  const spots=[...eligible.values()].filter(h=>h.payoutSpot?.stage===stage).map(payoutDecision).filter(Boolean)
+  if(!spots.length)continue
+  const {hand,index,stacks,villain,refund}=spots.slice(0,10).find(e=>fresh(e.hand,e.index))||spots[0],event=hand.events[index]
+  const {prizes,away}=hand.payoutSpot
+  const label=stage==='bubble'?'Money bubble':'Final table'
+  const count=rows=>({n:rows.length,folds:rows.filter(r=>r.hand.events[r.index].a==='call').length})
+  priorities.push({kind:stage,title:label+' ICM',countLabel:'all-in calls',hand,index,rank:1,
+   current:count(spots.slice(0,10)),prior:count(spots.slice(10,20)),
+   context:(hand.order.length+away.length)+' left · '+prizes.length+' paid · '+event.stack+' chips behind',
+   goal:'Estimate the win probability needed to call. Consider the shortest stacks and the next payout jump.',
+   correction:'Compare the value of folding with the payouts you expect after winning or busting.',
+   field:stacks,villain,refund, ...payoutLesson(stacks,villain,event,prizes,refund)})
+ }
+ const focus=skillBrief(skills)
+ for(const item of priorities){
+  const signal=focus.find(s=>s.kind==='pressure'&&item.kind===s.key||
+   s.kind==='riverBet'&&['value','bluff'].includes(item.kind)&&s.key===item.key)
+  if(signal)item.rivalNote=signal.kind==='pressure'?'The rival may shove more often from the small blind after repeated short-stack folds at this stage.':'The rival may call modest river bets more often after frequent bets in this position.'
+ }
+ const ranked=priorities.sort((a,b)=>b.rank-a.rank)
+ // Keep each expanded skill visible even when several fold cohorts rank higher.
+ const selected=[...new Set([...ranked.slice(0,3),...['threeBet','blind','sizing','value','bluff','bubble','final','turn','barrel']
+  .map(kind=>ranked.find(item=>item.kind===kind)).filter(Boolean)])]
+ return selected.sort((a,b)=>b.rank-a.rank)
+}
+function coachingTableLabel(size){
+ return ({2:'heads-up',3:'3 players',4:'4–6 players',7:'7+ players'})[size]||size+' players'
+}
+function cohortLabel(group){
+ return coachingTableLabel(group.tableGroup)+' · '+Math.round(group.band[0]*100)+'% to under '+Math.round(group.band[1]*100)+'% pot · '+(group.checked?'after checking':'facing first bet')
+}
+
+function coachingTrends(hands){
+ const buckets=new Map(),seen=new Set()
+ function add(key,label,mistake){
+  if(!buckets.has(key))buckets.set(key,{label,answers:[]})
+  buckets.get(key).answers.push(Number(mistake))
+ }
+ for(const hand of hands){
+  if(seen.has(hand.id))continue
+  seen.add(hand.id)
+  const first=hand.events.findIndex(event=>event.i===0&&event.a!=='post')
+  const opening=hand.events[first]
+  if(opening&&!opening.timeout&&!opening.b.length&&hand.order?.includes(0)&&
+   !['BB','SB','BTN/SB'].includes(position(hand.order,0))&&hand.events.slice(0,first).every(event=>['post','fold'].includes(event.a))){
+   add('limp/'+groupSize(hand.order.length),'First-in limps · '+coachingTableLabel(groupSize(hand.order.length)),opening.a==='call')
+  }
+  for(const [index,event] of hand.events.entries()){
+   const size=event.b.length
+   if(event.i!==0||![3,4,5].includes(size))continue
+   const spot=recordedBetSpot(hand,index)
+   if(!spot)continue
+   const ratio=spot.bet.x/spot.bet.pot
+   const band=ratio>=.25&&ratio<.6?'25–59% pot':ratio>=.6&&ratio<=1.1?'60–110% pot':null
+   if(!band)continue
+   const seats=groupSize(spot.seats.length),streetName=size===3?'Flop':size===4?'Turn':'River'
+   add([size,spot.checked,band,seats].join('/'),streetName+' folds · '+band+' · '+(spot.checked?'after checking':'facing first bet')+' · '+coachingTableLabel(seats),event.a==='fold')
+  }
+ }
+ return [...buckets.values()].map(({label,answers})=>{
+  const window=Math.min(8,Math.floor(answers.length/2))
+  return {label,n:answers.length,window,recent:sum(answers.slice(0,window)),prior:sum(answers.slice(window,2*window))}
+ }).sort((a,b)=>b.n-a.n).slice(0,6)
+}
+
+const reviewText=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+function renderTournamentCoach(root,hands,{source,finish,unavailable=0,history=hands,assigned=null,onPracticeComplete}={}){
+ const trends=coachingTrends(history)
+ const report=eventCoaching(hands)
+ const briefs=Object.fromEntries([3,4,5].map(size=>[size,recentRivalBrief(history,source,size)]))
+ briefs.skills=recentSkillBrief(history,source)
+ let completionReported=false
+ function overview(){
+  root.innerHTML=`<p>${finish?'You finished #'+finish+' · ':''}${hands.length} recorded hands you played.${unavailable?' '+unavailable+' could not be verified.':''}</p>
+  <div class=dashboardMetrics>${Object.entries(report.actions).map(([action,count])=>'<div><small>'+action+'</small><b>'+count+'</b></div>').join('')}</div>
+  <h3>What to work on</h3>
+  <ul>${(report.patterns.length?report.patterns:['Gather more comparable hands by position and bet size. Review close decisions before changing your range.']).map(text=>'<li>'+reviewText(text)+'</li>').join('')}</ul>
+  <h3>Progress on recurring decisions</h3>
+  <p>Earlier and recent windows use the recorded or imported order within ${reviewText(source)}. A lower rate is a change in behavior. Review the individual hands before drawing a conclusion about decision quality.</p>
+  ${trends.length?`<div class=progressRows>${trends.map(trend=>`<div class=line><b>${reviewText(trend.label)}</b>
+   <p>${trend.window>=3?'Earlier '+trend.prior+' / '+trend.window+' · Recent '+trend.recent+' / '+trend.window+
+      (trend.recent<trend.prior?' · Less frequent':trend.recent>trend.prior?' · More frequent':' · Same frequency'):
+      'Need six comparable opportunities · '+trend.n+' recorded'}</p></div>`).join('')}</div>`:'<p>There are no comparable opportunities yet.</p>'}
+  <h3>Key hands</h3>
+  ${report.spots.map((spot,i)=>`<div class=line><b>Hand ${hands[spot.handIndex].num??'recorded'} · ${reviewText(spot.title)}</b><p>${reviewText(spot.tip)}</p>
+   <div class=row><button data-replay=${i}>Replay hand</button><button class=primary data-practice=${i}>Practice against rival</button></div></div>`).join('')||'<p>No recorded decision is available to replay.</p>'}`
+  root.querySelectorAll('[data-replay]').forEach(button=>button.onclick=()=>replay(report.spots[Number(button.dataset.replay)]))
+  root.querySelectorAll('[data-practice]').forEach(button=>button.onclick=()=>practice(report.spots[Number(button.dataset.practice)]))
+ }
+ function replay(spot){
+  const hand=hands[spot.handIndex]
+  let index=spot.index
+  function paint(){
+   const action=hand.events[index]
+   const showResult=index===hand.events.length
+   root.innerHTML=`<button id=reviewBack>Back to review</button><h3>Hand ${hand.num??'recorded'} · Replay</h3><p>${reviewText(spot.tip)}</p>
+    <p>Your cards</p><div>${display(hand.hole)}</div>
+    <p>Board at this step</p><div>${display(showResult?hand.board:action.b,5)}</div>
+    <p id=replayAction>${showResult?(Number.isFinite(hand.net)?'Result · '+(hand.net>0?'+':'')+num(hand.net)+' chips':'Result not recorded'):
+      street(action.b)+' · '+reviewText(action.i===0?'You':hand.players?.[action.i]||'Opponent '+action.i)+' · '+liveLabel(action)}</p>
+    <div class=row><button id=replayPrevious ${index===0?'disabled':''}>Previous action</button>
+    <span>${index+1} / ${hand.events.length+1}</span>
+    <button id=replayNext ${showResult?'disabled':''}>Next action</button></div>
+    ${showResult?'<p>'+Object.entries(hand.shown||{}).map(([seat,cards])=>reviewText(hand.players[seat])+': '+display(cards)).join(' · ')+'</p>':''}
+    <p><button class=primary id=replayPractice>Practice against rival</button></p>`
+   $('reviewBack').onclick=overview
+   $('replayPrevious').onclick=()=>{index--;paint()}
+   $('replayNext').onclick=()=>{index++;paint()}
+   $('replayPractice').onclick=()=>practice(spot)
+  }
+  paint()
+ }
+ function practice(spot){
+  const hand=hands[spot.handIndex]
+  let game
+  try{game=buildRivalPractice(hand,spot.index)}
+  catch(error){
+   root.innerHTML='<button id=reviewBack>Back to review</button><p>'+reviewText(error.message)+'</p>'
+   $('reviewBack').onclick=overview
+   return
+  }
+  const original=hand.events[spot.index].a
+  let chosen='',error=''
+  function paint(){
+   const offer=game.done?null:options(game)
+   root.innerHTML=`<button id=reviewBack>Back to review</button><h3>Hand ${hand.num??'recorded'} · Rival practice</h3>
+    <p>${game.practiceAssumption?reviewText(game.practiceAssumption):'Same decision and price. The bots have newly dealt hidden cards.'}</p>
+    <div>${display(game.hole[0])}</div><p>${street(game.board)} · Pot ${num(sum(game.paid))}</p><div>${display(game.board,5)}</div>
+    ${offer?`<div class=row><button id=practiceFold>Fold</button><button class=primary id=practiceCall>${offer.cost?'Call '+num(offer.cost):'Check'}</button>
+     ${offer.raise?`<label>Raise to<input id=practiceSize type=number min=${offer.min} max=${offer.max} value=${offer.min}></label><button id=practiceRaise>Raise</button>`:''}</div>`:
+    `<p><b>Practice result</b> · ${num(game.stacks[0]-(game.practiceStart??hand.start[0]))} chips</p><p>Original choice · ${reviewText(original)}. Practice choice · ${reviewText(chosen)}.</p>
+     <p>${reviewText(spot.tip)} One simulated runout can vary even when your decision stays the same.</p>
+     <button id=practiceRetry>Try again with fresh cards</button>`}
+    <p role=status>${reviewText(error)}</p>`
+   $('reviewBack').onclick=overview
+   if(!offer&&!completionReported){completionReported=true;onPracticeComplete?.()}
+   if(offer){
+    $('practiceFold').onclick=()=>play('fold')
+    $('practiceCall').onclick=()=>play('call')
+    if(offer.raise)$('practiceRaise').onclick=()=>play('raise',Number($('practiceSize').value))
+   }else $('practiceRetry').onclick=()=>practice(spot)
+  }
+  function play(action,to){
+   const cost=options(game).cost
+   try{
+    act(game,action,to)
+    chosen||=action==='call'&&!cost?'check':action
+    runPracticeRival(game,briefs)
+    error=''
+   }catch(failure){error=failure.message}
+   paint()
+  }
+  paint()
+ }
+ if(assigned)practice(assigned)
+ else overview()
+}
+
+function openResponse(hand){
+ if(!hand.order?.includes(0)||!(hand.bb>0))return null
+ const index=hand.events.findIndex(event=>event.i===0&&event.a!=='post')
+ const choice=hand.events[index]
+ if(!choice||choice.timeout||choice.b.length||!['fold','call','raise'].includes(choice.a)||choice.cost<=0)return null
+ const entries=hand.events.slice(0,index).filter(event=>!['post','fold'].includes(event.a))
+ const open=entries[0]
+ if(entries.length!==1||open.a!=='raise'||open.timeout||open.to<2*hand.bb||open.to>3*hand.bb)return null
+ const depth=Math.min(open.stack,choice.stack)/hand.bb
+ if(!(depth>=20&&depth<=60))return null
+ return {index,choice,open,depth:depth<40?'20–39 BB':'40–60 BB',seat:position(hand.order,0),from:position(hand.order,open.i)}
+}
+
+function firstFlopSize(hand){
+ const index=hand.events.findIndex(event=>event.b.length===3&&['raise','bet'].includes(event.a))
+ const bet=hand.events[index]
+ if(!bet||bet.i!==0||bet.timeout||bet.cost!==0||!(bet.pot>0&&bet.x>0&&bet.stack>bet.x))return null
+ const board=bet.b,prior=hand.events.slice(0,index),order=hand.order
+ if(!order)return null
+ const live=order.filter(seat=>!prior.some(move=>move.a==='fold'&&move.i===seat))
+ const texture=flopSizeTexture(board)
+ if(!texture||live.length!==2||!live.includes(0))return null
+ const checked=prior.some(move=>move.b.length===3&&move.a==='check')
+ return {index,texture,checked,small:bet.x/bet.pot<1/3}
+}
+function flopSizeTexture(board){
+ if(board.length!==3||new Set(board.map(card=>card[0])).size!==3)return null
+ const suitCount=new Set(board.map(card=>card[1])).size
+ return suitCount===3?'rainbow':suitCount===2?'two-tone':null
+}
+
+function decisionSkillGroups(hands,source){
+ const groups=new Map(),seen=new Set()
+ const add=(kind,key,context,hand,index,flag)=>{
+  const keyId=kind+'/'+key
+  if(!groups.has(keyId))groups.set(keyId,{kind,key,context,examples:[]})
+  groups.get(keyId).examples.push({hand,index,flag})
+ }
+ for(const hand of hands){
+  if(hand.source!==source||!hand.id||seen.has(hand.id)||!hand.order||!Array.isArray(hand.start))continue
+  seen.add(hand.id)
+  const response=openResponse(hand),table=groupSize(hand.order.length)
+  if(response){
+   const {index,choice,seat,from,depth}=response
+   const context=seat+' vs '+from+' · '+depth+' · '+coachingTableLabel(table)
+   const [a,b]=hand.hole.map(card=>card[0])
+   if(a===b&&'QKA'.includes(a)||[a,b].sort().join('')==='AK'){
+    add('threeBet',[table,seat,from,depth].join('/'),context,hand,index,choice.a!=='raise')
+   }
+   if(seat==='BB'&&['CO','BTN','BTN/SB','SB'].includes(from)){
+    add('blind',[table,from,depth].join('/'),context,hand,index,choice.a==='fold')
+   }
+  }
+  const stage=hand.payoutSpot?.stage
+  if(stage&&position(hand.order,0)==='BB'){
+   const spot=payoutDecision(hand)
+   if(spot){
+    const move=hand.events[spot.index]
+    if(!move.b.length&&move.stack<=10*hand.bb&&position(hand.order,spot.villain)==='SB'&&
+     hand.events.slice(0,spot.index).filter(e=>!['post','fold'].includes(e.a)).length===1)
+     add('pressure',stage,stage,hand,spot.index,move.a==='fold')
+   }
+  }
+  const turn=streetOpportunity(hand,4)
+  if(turn){
+   const flop=hand.events.filter(e=>e.b.length===3&&['bet','raise'].includes(e.a))
+   if(flop.length===1&&flop[0].i===0){
+    add('barrel',table+'/'+turn.checked,'After betting the flop · '+(turn.checked?'after a check':'first to act')+' · '+coachingTableLabel(table),hand,turn.index,!turn.bet)
+   }
+  }
+  const river=streetOpportunity(hand,5)
+  if(river){
+   const {index,checked,bet}=river,key=table+'/'+checked
+   const context='Heads-up river · '+(checked?'after a check':'first to act')+' · '+coachingTableLabel(table)
+   // Only this public aggregate goes to the rival.
+   add('riverBet',key,context,hand,index,bet)
+   if(hand.hole?.length===2){
+    const board=hand.events[index].b,rank=score([...hand.hole,...board]),category=Math.floor(rank/15**5)
+    if(category>=3&&rank>score(board))add('value',key,context,hand,index,!bet)
+    if(category===0&&rank>score(board))add('bluff',key,context,hand,index,bet)
+   }
+  }
+  const size=firstFlopSize(hand)
+  if(size)add('sizing',[table,size.texture,size.checked].join('/'),
+   'Unpaired '+size.texture+' flop · '+(size.checked?'after a check':'first to act')+' · '+coachingTableLabel(table),
+   hand,size.index,size.small)
+ }
+ return [...groups.values()].map(group=>{
+  const width=group.kind==='threeBet'?8:20
+  const count=rows=>({n:rows.length,folds:rows.filter(spot=>spot.flag).length})
+  return {...group,current:count(group.examples.slice(0,width)),prior:count(group.examples.slice(width,2*width))}
+ })
+}
+
+function skillSignal(group,sample){
+ if(!sample.n||['bluff','value','barrel'].includes(group.kind))return false
+ if(group.kind==='threeBet')return sample.n>=4&&sample.folds>=3&&sample.folds/sample.n>=.6
+ if(group.kind==='sizing')return sample.n>=12&&sample.folds/sample.n>=.75
+ return sample.n>=12&&sample.folds/sample.n>=.7
+}
+function recentSkillBrief(hands,source){
+ return skillBrief(decisionSkillGroups(hands,source))
+}
+function skillBrief(groups){
+ return groups.filter(group=>group.kind!=='threeBet'&&skillSignal(group,group.current)).map(group=>{
+  const threshold=group.kind==='sizing'?.75:.70
+  const {n,folds}=group.current
+  return {kind:group.kind,key:group.key,n,folds,pressure:Math.max(.2,Math.min(1,(folds/n-threshold)/(1-threshold)))}
+ })
+}
+
+function adaptiveSkillMove(game,brief,rng=Math.random){
+ if(!brief?.length||game.actor===0||game.done)return null
+ const o=options(game),size=game.board.length
+ const table=game.practiceTableGroup??groupSize(game.order.length)
+ if(size===0&&o.raise&&game.bb>0&&position(game.order,0)==='BB'&&game.order.filter(seat=>!game.out[seat]).length===2){
+  const from=position(game.order,game.actor)
+  if(!['CO','BTN','BTN/SB','SB'].includes(from)||
+   game.events.some(event=>!['post','fold'].includes(event.a)))return null
+  const pressure=brief.find(item=>item.kind==='pressure'&&item.key===game.payoutSpot?.stage)
+  if(pressure&&from==='SB'&&game.stacks[0]<=10*game.bb&&o.max>=game.stacks[0]+game.bet[0]&&
+   game.hole[game.actor].some(card=>card[0]==='A')&&rng()<.12*pressure.pressure)
+   return {...pressure,action:'raise',target:o.max}
+  const depth=Math.min(game.stacks[game.actor]+game.bet[game.actor],game.stacks[0]+game.bet[0])/game.bb
+  if(depth<20||depth>60)return null
+  const entry=brief.find(item=>item.kind==='blind'&&item.key===[table,from,depth<40?'20–39 BB':'40–60 BB'].join('/'))
+  const target=Math.round(game.bb*2.5)
+  if(entry&&target>=o.min&&target<o.max&&rng()<.12*entry.pressure)return {...entry,action:'raise',target}
+ }
+ if(size===5&&o.cost>0&&o.cost<game.stacks[game.actor]){
+  const live=game.order.filter(i=>!game.out[i])
+  const moves=game.events.filter(e=>e.b.length===5),bet=moves.at(-1)
+  const checked=moves.length===2&&moves[0].a==='check'&&moves[0].i===game.actor
+  if(live.length!==2||!live.includes(0)||(!checked&&moves.length!==1)||bet?.i!==0||
+   bet.a!=='raise'||bet.cost!==0||bet.stack<=bet.x||bet.x>bet.pot*.65)return null
+  const entry=brief.find(item=>item.kind==='riverBet'&&item.key===table+'/'+checked)
+  const own=game.hole[game.actor]
+  if(entry&&Math.floor(score([...own,...game.board])/15**5)===1&&
+   own.some(c=>game.board.some(b=>c[0]===b[0]))&&rng()<.12*entry.pressure)return {...entry,action:'call'}
+ }
+ if(size===3&&o.cost>0&&o.cost<game.stacks[game.actor]){
+  const texture=flopSizeTexture(game.board),bet=game.events.at(-1)
+  if(!texture||!bet||bet.i!==0||bet.a!=='raise'||bet.cost!==0||bet.x!==o.cost||
+   !(bet.pot>0&&bet.stack>bet.x&&bet.x/bet.pot<1/3))return null
+  const live=game.order.filter(seat=>!game.out[seat])
+  if(live.length!==2||!live.includes(0))return null
+  const previous=game.events.slice(0,-1).filter(event=>event.b.length===3)
+  const checked=previous.length===1&&previous[0].i===game.actor&&previous[0].a==='check'
+  if(previous.length&&!checked)return null
+  const entry=brief.find(item=>item.kind==='sizing'&&item.key===[table,texture,checked].join('/'))
+  if(!entry)return null
+  // Use the rival's own cards only to identify a plausible marginal defense.
+  const own=game.hole[game.actor]
+  const ranks=game.board.map(card=>card[0]).sort((a,b)=>'23456789TJQKA'.indexOf(b)-'23456789TJQKA'.indexOf(a))
+  const middlePair=own.some(card=>card[0]===ranks[1])
+  const flushDraw=own.some(card=>own.concat(game.board).filter(other=>other[1]===card[1]).length===4)
+  if((middlePair||flushDraw)&&rng()<.12*entry.pressure)return {...entry,action:'call'}
+ }
+ return null
+}
+
+function streetOpportunity(hand,size){
+ const index=hand.events.findIndex(e=>e.b.length===size&&e.i===0)
+ if(index<0)return null
+ const event=hand.events[index],prior=hand.events.slice(0,index)
+ if(event.timeout||event.cost!==0||!(event.pot>0&&event.stack>0)||!['check','raise','bet'].includes(event.a))return null
+ const live=hand.order.filter(i=>!prior.some(e=>e.i===i&&e.a==='fold'))
+ const moves=prior.filter(e=>e.b.length===size)
+ if(live.length!==2||!live.includes(0)||moves.length>1||moves.some(e=>e.timeout||e.a!=='check'))return null
+ return {index,checked:!!moves.length,bet:event.a!=='check'}
+}
+
+// Closing heads-up call with hero covered. Exclude side pots and missing field data.
+function payoutDecision(hand){
+ const {away,prizes}=hand.payoutSpot
+ if(!hand.start||!hand.order||!Array.isArray(away)||!prizes?.length||hand.order.length+away.length>15)return null
+ const stacks=hand.start.slice(),live=new Set(hand.order)
+ for(const [index,e] of hand.events.entries()){
+  if(e.timeout)return null
+  if(e.i===0&&e.cost===stacks[0]&&e.cost>0&&live.size===2&&['fold','call'].includes(e.a)){
+   const villain=[...live].find(i=>i!==0)
+   const paid=stacks.map((s,i)=>hand.start[i]-s)
+   const matched=paid[0]+e.cost
+   if(sum(paid)!==e.pot||paid[villain]<matched||paid.some((x,i)=>i!==villain&&x>matched))return null
+   return {hand,index,villain,stacks:[...stacks,...away],refund:paid[villain]-matched}
+  }
+  if(e.a==='fold')live.delete(e.i)
+  stacks[e.i]-=e.x
+ }
+ return null
+}
+
+// Independent chip model. Memoize by the subset of opponents still unplaced.
+function prizeEquity(stacks,prizes){
+ const [hero,...others]=stacks,active=others.filter(x=>x>0)
+ if(!hero)return prizes[active.length]||0
+ const memo=new Map()
+ function visit(mask,total,place){
+  if(place>=prizes.length)return 0
+  if(memo.has(mask))return memo.get(mask)
+  let value=hero/total*prizes[place]
+  for(let i=0;i<active.length;i++)if(mask&(1<<i)){
+   value+=active[i]/total*visit(mask^(1<<i),total-active[i],place+1)
+  }
+  memo.set(mask,value)
+  return value
+ }
+ return visit((1<<active.length)-1,sum(stacks),0)
+}
+function payoutLesson(stacks,villain,event,prizes,refund){
+ const fold=stacks.slice(),win=stacks.slice(),lose=stacks.slice()
+ fold[villain]+=event.pot
+ win[villain]+=refund
+ win[0]+=event.pot-refund
+ lose[villain]+=event.pot+event.cost
+ lose[0]=0
+ const loss=prizeEquity(lose,prizes)
+ const threshold=(prizeEquity(fold,prizes)-loss)/(prizeEquity(win,prizes)-loss)
+ const percent=x=>(100*x).toFixed(1)+'%'
+ return {threshold,tip:'Calling needs '+percent(threshold)+' wins under ICM versus '+percent(event.cost/(event.pot+event.cost-refund))+' in chips. Compare with your equity against the shoving range. Assumes no ties, unchanged other tables and equal skill.'}
+}
+
+// Validate optional metadata before it reaches the review, rival or practice engine.
+function validHistoryMetadata(h){
+ const amount=x=>Number.isFinite(x)&&x>=0&&x<=Number.MAX_SAFE_INTEGER
+ const seats=a=>Array.isArray(a)&&a.length>=2&&a.length<=10
+ const seat=i=>Number.isInteger(i)&&i>=0&&i<10
+ if(h.id.length>512||!h.id||h.events.length>500||
+   h.num!=null&&(!Number.isSafeInteger(h.num)||h.num<0)||
+   h.bb!=null&&(!amount(h.bb)||!h.bb)||
+   h.tournament!=null&&typeof h.tournament!=='string')return false
+ if(h.players!=null&&(!Array.isArray(h.players)||h.players.length>10||
+   !h.players.every(p=>typeof p==='string'&&p.length<=256)))return false
+ for(const list of [h.start,h.awards])if(list!=null&&(!seats(list)||!list.every(amount)))return false
+ if(h.order!=null&&(!seats(h.order)||!h.order.includes(0)||new Set(h.order).size!==h.order.length||
+   !h.order.every(i=>seat(i)&&(!h.start||h.start[i]>0))))return false
+ if(!h.events.every(e=>seat(e.i)&&(!h.order||h.order.includes(e.i))&&
+   [0,3,4,5].includes(e.b.length)&&[e.x,e.stack??0,e.cost??0,e.to??0,e.pot??0].every(amount)))return false
+ if(h.shown!=null&&(typeof h.shown!=='object'||Object.entries(h.shown).some(([i,cards])=>
+   !seat(+i)||!Array.isArray(cards)||cards.length>2||cards.some(c=>!deck().includes(c)))))return false
+ if(h.returns!=null&&(!Array.isArray(h.returns)||h.returns.some(r=>!seat(r?.i)||!amount(r.x))))return false
+ if(h.rival!=null&&(!Array.isArray(h.rival)||h.rival.some(s=>!Number.isInteger(s?.index)||!h.events[s.index]||
+   ![3,4,5].includes(s.boardSize)||![s.n,s.folds,s.price].every(amount)||!['call','raise','fold'].includes(s.action))))return false
+ if(h.payoutSpot!=null){
+  const {stage,away,prizes}=h.payoutSpot
+  if(!['bubble','final'].includes(stage)||!h.start||!h.order||!Array.isArray(away)||!away.every(x=>amount(x)&&x>0)||
+   !Array.isArray(prizes)||!prizes.length||prizes.length>14||!prizes.every((v,i)=>amount(v)&&v>0&&(!i||prizes[i-1]>=v))||
+   (stage==='bubble'?away.length+h.order.length!==prizes.length+1:away.length!==0))return false
+ }
+ return true
+}

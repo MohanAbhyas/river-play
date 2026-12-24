@@ -1,0 +1,453 @@
+// The server owns the game. Rotate its public snapshot so this viewer sits at the bottom.
+const $=id=>document.getElementById(id),companion=false
+// Storage may be disabled on a guest device. Keep a session in memory if a write
+// fails so a join, handoff or turn is never lost to a browser storage exception.
+function friendStorage(kind){
+ const memory=new Map()
+ function warning(){
+  const el=$('storageStatus')
+  if(el)el.textContent='Storage unavailable. Keep this tab open and export hands before leaving. Reload may lose your seat.'
+ }
+ return new Proxy({},{
+  get(_,key){
+   if(key==='removeItem')return name=>{
+    memory.set(name,undefined)
+    try{window[kind].removeItem(name)}catch{warning()}
+   }
+   if(memory.has(key))return memory.get(key)
+   try{return window[kind].getItem(key)??undefined}catch{warning()}
+  },
+  set(_,key,value){
+   memory.set(key,String(value))
+   try{window[kind].setItem(key,String(value))}catch{warning()}
+   return true
+  }
+ })
+}
+const friendSession=friendStorage('sessionStorage'),friendLocal=friendStorage('localStorage')
+function readFriendData(raw,empty){
+ try{
+  const record=JSON.parse(raw||'null')
+  if(record&&typeof record==='object'&&!Array.isArray(record))return record
+ }catch{}
+ return empty
+}
+const names=Array(9).fill(''),state=readFriendData(friendLocal.friendAudio,{})
+if(!Array.isArray(state.mutedPlayers))state.mutedPlayers=[]
+function save(){friendLocal.friendAudio=JSON.stringify(state)}
+const display=(cs,n=0)=>cs.map(c=>'<span class="card '+('hd'.includes(c[1])?'red':'')+'">'+c[0]+'♣♦♥♠'[suits.indexOf(c[1])]+'</span>').join('')+'<span class="card empty"></span>'.repeat(Math.max(0,n-cs.length))
+const street=b=>['Preflop','','','Flop','Turn','River'][b.length]
+const directMode=typeof directFriends!=='undefined'
+const seatStorage=directMode?'directSeat':'seat',historyStorage=directMode?'directHistory':'friendsHistory'
+let g=null,room=null,token=friendSession[seatStorage]||(directMode?friendSession.directHostSeat:undefined),loading=false,requesting=false,deadline=0,blindEnd=0
+const params=new URLSearchParams(location.hash.slice(1))
+const invitation=directMode?null:params.get('host')||params.get('join')
+if(invitation){
+ if(friendSession.invite!==invitation)friendSession.removeItem(seatStorage)
+ friendSession.invite=invitation;token=friendSession.seat
+ history.replaceState(null,'','/')
+}
+function notice(msg){$('network').textContent=msg}
+function entry(){
+ $('content').innerHTML=`<section class=joinCard><small>RIVER / FRIENDS</small><h1>Take a seat</h1>
+ <p>Join a private tournament with friends. Everyone starts with the same stack. Decisions time out after 30 seconds.</p>
+ <form id=takeSeat><label>DISPLAY NAME<input id=nickname required maxlength=12 placeholder="Your name" autocomplete=nickname></label>
+ <button class="primary register">Join table →</button></form>
+ <p class=note>Keep this tab open. Reload here to recover your seat.</p></section>`
+ $('nickname').value=friendLocal.friendName||''
+ $('takeSeat').onsubmit=e=>{
+  e.preventDefault()
+  const name=$('nickname').value.trim()
+  if(directMode)return request('join',{name})
+  if(!friendSession.invite)return notice('Open the private link from your host.')
+  request('join',{name,token:friendSession.invite})
+ }
+}
+async function request(op,data={}){
+ const poll=op==='poll'
+ if(poll?loading||requesting:requesting)return
+ if(poll)loading=true
+ else requesting=true
+ try{
+  const sent=performance.now()
+  const message={op,rev:room?.rev,turn:room?.turn,token,matchId:archive.id,after:archive.hands.length,...data}
+  const info=directMode?await directFriends.call(message):await (await fetch('/table',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(message),signal:AbortSignal.timeout(5000)
+  })).json()
+  const isSocial=op==='chat'||op==='react'
+  if(isSocial)$('chatStatus').textContent=info.error||''
+  if(info.error){
+   if(poll&&info.error.startsWith('Seat no longer')){
+    friendSession.removeItem(seatStorage)
+    if(directMode)friendSession.removeItem('directHostSeat')
+    token=null;room=g=null;entry()
+   }
+   if(isSocial)return false
+   return notice(info.error)
+  }
+  if(op==='join'){
+   friendLocal.friendName=data.name
+   friendSession[seatStorage]=token=info.token
+  }
+  if(room&&info.rev<room.rev)return
+  renderFriendsChat(info.chat)
+  rememberHands(info)
+  const now=performance.now()
+  const transit=Math.min(2000,(now-sent)/2)
+  deadline=now+info.ms-transit
+  blindEnd=now+(info.blindMs||0)-transit
+  if(!poll||$('network').textContent.startsWith('Disconnected'))notice('')
+  if(info.phase&&(!room||room.rev!==info.rev)){
+   notice('')
+   room=info
+   if(info.game)renderHand()
+   else renderLobby()
+  }
+  updateTime(info.level)
+  if(room?.phase==='finished'&&(info.completed?.length||0)<50)scheduleFriendsReview()
+  return true
+ }catch(e){
+  notice('Disconnected · retrying. Reload this tab if needed.')
+ }finally{if(poll)loading=false;else requesting=false}
+}
+function updateTime(level){
+ if(!room?.game||!$('clock'))return
+ const phase=room.phase,sec=x=>Math.max(0,Math.ceil((x-performance.now())/1000))
+ $('clock').textContent=phase==='finished'?'Complete':phase==='award'?room.field?.waiting?'Waiting for the other table':'Next deal · '+sec(deadline)+'s':phase==='turn'?(room.choices?'Your move':room.names[room.game.actor])+' · '+sec(deadline)+'s':'Hand '+g.num
+ if(level)room.level=level
+ $('level').textContent='Level '+room.level+' · '+clockFace(sec(blindEnd))
+}
+let chatMessages=[],chatSeen='[]'
+const reactionIcons={'Nice hand':'👏','Good luck':'🍀','Good game':'🤝',Congratulations:'🎉'}
+function visibleFriendsChat(){
+ return state.chatMuted?[]:chatMessages.filter(message=>!(state.mutedPlayers||[]).includes(message.name))
+}
+function updateChatButton(){
+ const visible=visibleFriendsChat()
+ const badge=$('chatButton'),panel=$('tableChat')
+ if(panel?.open)chatSeen=JSON.stringify(visible)
+ if(badge){
+  badge.textContent=JSON.stringify(visible)!==chatSeen?'Table chat · New':'Table chat'
+  badge.setAttribute('aria-expanded',String(!!panel?.open))
+ }
+}
+function renderFriendsChat(messages){
+ const panel=$('tableChat')
+ if(!panel||!Array.isArray(messages))return
+ const wasHidden=panel.hidden
+ panel.hidden=false
+ $('chatButton').hidden=false
+ chatMessages=messages
+ const visible=visibleFriendsChat()
+ const list=$('chatMessages')
+ list.hidden=!!state.chatMuted
+ if(wasHidden)chatSeen=JSON.stringify(visible)
+ const preview=JSON.stringify(visible)
+ if(list.dataset.messages!==preview){
+  list.dataset.messages=preview
+  list.replaceChildren()
+  for(const {name,text,reaction} of visible){
+   const row=document.createElement('div')
+   row.className=reaction?'chatMessage chatReaction':'chatMessage'
+   const author=document.createElement('b'),body=document.createElement('span')
+   author.textContent=name
+   body.textContent=(reaction&&reactionIcons[text]?reactionIcons[text]+' ':'')+text
+   row.append(author,body)
+   list.append(row)
+  }
+  list.scrollTop=list.scrollHeight
+ }
+ updateChatButton()
+}
+function congratulateWinner(){
+ $('tableChat').open=true
+ sendReaction('Congratulations')
+}
+async function sendReaction(text){
+ if(!token)return
+ if(requesting){$('chatStatus').textContent='Wait for the current request.';return}
+ await request('react',{text})
+}
+function setupFriendsChat(){
+ const form=$('chatForm'),panel=$('tableChat'),toggle=$('chatButton')
+ if(!form)return
+ toggle.onclick=()=>{panel.open=!panel.open;updateChatButton()}
+ panel.ontoggle=updateChatButton
+ document.querySelectorAll('[data-reaction]').forEach(button=>button.onclick=()=>sendReaction(button.dataset.reaction))
+ const mute=$('chatMute')
+ mute.checked=!!state.chatMuted
+ mute.onchange=()=>{
+  state.chatMuted=mute.checked
+  save()
+  renderFriendsChat(chatMessages)
+ }
+ form.onsubmit=async event=>{
+  event.preventDefault()
+  const input=$('chatText'),text=input.value
+  if(!token||requesting||!text.trim())return
+  if(await request('chat',{text})&&input.value===text)input.value=''
+ }
+ panel.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){panel.open=false;toggle.focus()}
+ })
+}
+function togglePlayerChat(index){
+ const name=room.players[index]
+ const muted=new Set(state.mutedPlayers||[])
+ if(muted.has(name))muted.delete(name)
+ else muted.add(name)
+ state.mutedPlayers=[...muted]
+ save()
+ renderFriendsChat(chatMessages)
+ const button=$('mutePlayer'+index)
+ button.textContent=muted.has(name)?'Unmute chat':'Mute chat'
+ button.setAttribute('aria-pressed',String(muted.has(name)))
+}
+function tools(){
+ $('audioTools').innerHTML=speechButton()+' <button onclick="openVoices()">Customize voices</button> <button id=archiveButton onclick="openHistory()">Hand history</button> <button id=chatButton hidden aria-expanded=false aria-controls=tableChat>Table chat</button>'
+}
+function friendLobbyRow(name,index,host){
+ const role=index===(room.hostIndex??0)?'<small>HOST</small>':''
+ const own=index===room.viewer
+ const muted=(state.mutedPlayers||[]).includes(name)
+ const mute=own?'':'<button id="mutePlayer'+index+'" aria-pressed="'+muted+'" onclick="togglePlayerChat('+index+')">'+(muted?'Unmute chat':'Mute chat')+'</button>'
+ const remove=host&&!own?'<button onclick="request(\'remove\',{index:'+index+'})">Remove</button>':''
+ return '<div class="line row spread"><b>'+name+(own?' · You':'')+'</b><div class=row>'+role+mute+remove+'</div></div>'
+}
+function renderLobby(){
+ const host=(room.owner??room.viewer===0),n=room.players.length,links=room.links||[]
+ const old=['capacity','depth','pace','bots','friendTables','friendPaid'].map(id=>$(id)?.value)
+ g=null;names.fill('')
+ room.players.forEach((s,i)=>names[i]=s)
+ $('content').innerHTML=`<small>PRIVATE TABLE · ${n} / ${directMode?2:9} HUMAN SEATS CLAIMED</small><h1>Friends at the table</h1>
+ <div class=grid><section><h2>Players</h2>
+ ${room.players.map((name,i)=>friendLobbyRow(name,i,host)).join('')}
+ ${host&&!directMode?`<h2>Invite friends</h2><p>Send the private link to friends on your trusted network. Anyone with it can join until you start.</p>
+ <label>HOST ADDRESS<select id=address></select></label>
+ <div class=row><input id=share readonly aria-label="Join link"><button id=copyLink>Copy invite</button></div>
+ <p class=note id=copyStatus></p>`:host?(n===2?'<p>Both players are ready. Choose the format and start your tournament.</p>':'<p>Use the connection controls below to invite your friend.</p>'):'<p>The host will start the tournament. Keep this tab open.</p>'}
+ </section><section><small>NO-LIMIT HOLD’EM</small>
+ ${host?`<h2>Table setup</h2>
+ <div class=two><label>TABLES<select id=friendTables><option value=1>Single table</option><option value=2>Two tables · humans together</option>${n===2?'<option value=3>Two tables · one human per table</option>':''}</select></label><label>SEATS<select id=capacity><option>9</option><option>8</option></select></label>
+ <label>BOTS<select id=bots></select></label>
+ <label>STACK<select id=depth><option value=50>50 BB</option><option value=20>20 BB</option><option value=100>100 BB</option></select></label>
+ <label>LEVELS<select id=pace>${[1,3,5,10,15].map(m=>'<option value="'+m*60+'" '+(m===5?'selected':'')+'>'+m+' min</option>').join('')}</select></label></div>
+ <label id=friendPaidLabel hidden>Practice payout places<input id=friendPaid type=number min=0 value=0 step=1><small>Use 0 for no payout line. The bubble pauses both tables between hands.</small></label>
+ <p class=note id=fieldCount></p><button id=startRoom class="primary register">Start tournament →</button>`:'<h2>Waiting for host</h2>'}
+ <p>30 seconds to act. A timeout checks when possible and folds otherwise. Antes begin at level 3. Last stack wins.</p></section></div>`
+ if(!host)return
+ if(!directMode){
+ links.forEach((link,i)=>$('address').add(new Option(i?new URL(link).hostname:'This Mac only',i)))
+ $('address').value=friendLocal.friendAddress&&links[+friendLocal.friendAddress]?friendLocal.friendAddress:links.length>1?'1':'0'
+ $('address').onchange=()=>{
+  const i=+$('address').value
+  friendLocal.friendAddress=i;$('share').value=links[i]
+  $('copyStatus').textContent=i?'Choose your Wi-Fi address if more than one is listed.':'Loopback invites work only on this Mac.'
+ }
+ $('address').onchange()
+ $('copyLink').onclick=async()=>{
+  $('share').select()
+  try{await navigator.clipboard.writeText($('share').value);$('copyStatus').textContent='Invite copied.'}
+  catch{$('copyStatus').textContent='Copy the selected link.'}
+ }
+ }
+ if(old[0]&&+old[0]>=n)$('capacity').value=old[0]
+ if(old[1])$('depth').value=old[1]
+ if(old[2])$('pace').value=old[2]
+ if(old[4]&&(old[4]!=='3'||n===2))$('friendTables').value=old[4]
+ if(old[5])$('friendPaid').value=old[5]
+ $('capacity').options[1].disabled=n>8
+ function botOptions(value){
+  const split=$('friendTables').value==='3',capacity=+$('capacity').value
+  const max=split?2*(capacity-1):capacity-n,min=split?2:Math.max(0,2-n)
+  $('bots').replaceChildren()
+  for(let i=max;i>=min;i--)$('bots').add(new Option(String(i),i))
+  if(value!==undefined)$('bots').value=Math.max(min,Math.min(max,+value))
+  $('bots').onchange()
+ }
+ $('bots').onchange=()=>{
+  const two=$('friendTables').value!=='1'
+  const bots=Number($('bots').value)+($('friendTables').value==='2'?Number($('capacity').value):0)
+  $('friendPaidLabel').hidden=!two
+  $('friendPaid').max=n+bots-1
+  if(Number($('friendPaid').value)>n+bots-1)$('friendPaid').value=0
+  $('fieldCount').textContent=n+' human · '+bots+' bots · '+(n+bots)+' players'
+ }
+ $('capacity').onchange=()=>botOptions()
+ $('friendTables').onchange=()=>botOptions($('bots').value)
+ botOptions(old[3])
+ $('startRoom').onclick=()=>request('start',{paid:$('friendTables').value==='1'?0:Number($('friendPaid').value),tables:$('friendTables').value==='1'?1:2,split:$('friendTables').value==='3',seats:+$('capacity').value,bots:+$('bots').value,depth:+$('depth').value,seconds:+$('pace').value})
+}
+function relative(info){
+ const a=info.game,n=a.stacks.length,index=i=>i<0?-1:(n+i-info.seat)%n
+ const rotate=arr=>arr.slice(info.seat).concat(arr.slice(0,info.seat))
+ const ids=rotate(a.stacks.map((_,i)=>i))
+ names.fill('')
+ rotate(info.names).forEach((name,i)=>names[i]=name)
+ return {...a,online:true,finalTable:!!info.field?.final,ids,voiceKeys:info.names.map(x=>'friend:'+x),
+  stacks:rotate(a.stacks),hole:rotate(a.hole),out:rotate(a.out),awards:a.awards&&rotate(a.awards),
+  button:index(a.button),actor:index(a.actor),order:a.order.map(index),events:a.events.map(e=>({...e,i:index(e.i)}))}
+}
+async function playMove(action,to){
+ if(!room.choices||requesting)return
+ const controls=document.querySelector('.friendTurn')
+ controls?.setAttribute('aria-busy','true')
+ try{await request('move',{action,to})}
+ finally{controls?.removeAttribute('aria-busy')}
+}
+function friendStanding(name,seat){
+ const index=room.players.indexOf(name)
+ const muted=(state.mutedPlayers||[]).includes(name)
+ const mute=index<0||index===room.viewer?'':' <button class=rosterMute id="mutePlayer'+index+'" aria-pressed="'+muted+'" onclick="togglePlayerChat('+index+')">'+(muted?'Unmute chat':'Mute chat')+'</button>'
+ const value=room.places[seat]?'#'+room.places[seat]:num(room.game.stacks[seat])
+ return '<div class="line row spread"><span>'+name+'</span><div class=row><b>'+value+'</b>'+mute+'</div></div>'
+}
+function renderHand(){
+ const first=!g
+ const previous=$('size')
+ const keep=room.turn&&previous?.dataset.turn===room.turn
+ const draft=keep?previous.value:null,editing=keep&&document.activeElement===previous
+ g=relative(room)
+ if(room.choices&&$('pastHands')?.open)$('pastHands').close()
+ if(room.choices&&document.querySelector('dialog.voicePanel[open]'))document.querySelector('dialog.voicePanel[open]').close()
+ const o=room.choices,finished=room.phase==='finished'
+ const event=g.events.at(-1)
+ if(!first&&g.stage==='action'&&state.voices&&!document.hidden&&!document.querySelector('dialog[open]'))sayAtTable(liveLabel(event),g.ids[event.i])
+ let controls=g.saved?g.awards.map((v,i)=>v?names[i]+' received '+num(v):'').filter(Boolean).join(' · '):'Watch the action'
+ if(o)controls=`${sizingButtons(g,o)}<div class=row>${o.cost?'<button onclick="playMove(\'fold\')">Fold</button>':''}<button class=primary onclick="playMove('call')">${o.cost?'Call '+o.cost:'Check'}</button>
+ ${o.raise?`<input aria-label="Total bet" inputmode=numeric type=number id=size min=${o.min} max=${o.max} value=${o.min}>
+ <button onclick="playMove('raise',+$('size').value)">${g.high?'Raise to':'Bet'}</button><button onclick="playMove('raise',${o.max})">All in</button>`:''}</div>`
+ const rank=room.places[room.seat]
+ if(rank)controls='You finished #'+rank+' · '+controls
+ if(finished)controls+=' <button onclick="openFriendsReview()">Tournament review</button>'
+ if(finished&&(room.owner??room.viewer===0))controls+=' <button class=primary onclick="request(\'rematch\')">Back to lobby</button>'
+ const winner=finished?room.names[Object.keys(room.places).find(seat=>room.places[seat]===1)]:null
+ const winPanel=winner?championPanel('friends/'+room.matchId,winner,
+  rank===1?'You won the tournament.':rank?'You finished #'+rank+'.':'The tournament has finished.',
+  '<button onclick="congratulateWinner()">🎉 Send congratulations</button>'):''
+ const finalBanner=!finished&&room.field?.final?finalTableBanner(room.game.stacks.filter(Boolean).length):''
+ $('content').innerHTML=`${winPanel}${finalBanner}<div class="toolbar row friendTableBar"><small>HAND ${g.num} · ${g.bb/2} / ${g.bb}</small><b id=level></b><b id=clock></b>
+ <button id=counts>${state.countLabels?'Hide':'Show'} counts</button></div>
+ <div class="grid match"><div><div id=felt>${scene(g)}</div>
+ <section class="controls ${o?'friendTurn':''}">${controls}</section>${legended()}</div>
+ <div class=side>${room.field?.side||room.field?.sideBusts.length?`<section><small>FIELD</small>
+ <p>${room.field.side?'Table '+room.field.table+' · '+room.field.side+' players at the other table':'Final table assembled'}</p>
+ ${room.field.bubble?'<p class=tip>Hand for hand · '+room.field.paid+' practice payout places'+(room.field.waiting?' · Waiting for the other table':'')+'</p>':''}
+ ${room.field.sideBusts.slice(-4).reverse().map(entry=>'<div class=line>'+entry.name+' · #'+entry.place+'</div>').join('')}</section>`:''}<section><small>ACTION LOG</small><div class=log>${g.events.map(e=>'<div class=line>'+street(e.b)+' · '+names[e.i]+' '+liveLabel(e)+(e.timeout?' · timed out':'')+'</div>').join('')}</div></section>
+ <section><small>STANDINGS</small>${room.names.map((name,i)=>({name,i})).filter(p=>p.name).sort((a,b)=>(room.places[a.i]||0)-(room.places[b.i]||0)||room.game.stacks[b.i]-room.game.stacks[a.i]).map(({name,i})=>friendStanding(name,i)).join('')}</section></div></div>`
+ if(o?.raise&&$('size')){
+  $('size').dataset.turn=room.turn
+  if(keep)$('size').value=draft
+  if(editing)$('size').focus({preventScroll:true})
+ }
+ $('counts').onclick=()=>{state.countLabels=!state.countLabels;save();$('felt').innerHTML=scene(g);$('counts').textContent=(state.countLabels?'Hide':'Show')+' counts'}
+ const log=document.querySelector('.match .log');if(log)log.scrollTop=log.scrollHeight
+ if(o&&!keep&&window.matchMedia?.('(max-width:570px)').matches){
+  $('tableChat').open=false
+  const cards=document.querySelector('.hero .pockets')?.getBoundingClientRect()
+  const controls=document.querySelector('.friendTurn')?.getBoundingClientRect()
+  if(cards&&controls&&(cards.top<0||cards.bottom>controls.top||controls.bottom>innerHeight)){
+   document.querySelector('.friendTableBar').scrollIntoView({block:'start'})
+  }
+ }
+}
+let archive=readFriendData(friendSession[historyStorage],{hands:[]})
+if(!Array.isArray(archive.hands)||archive.seatToken!==token)archive={hands:[]}
+function rememberHands(info){
+ if(!info.matchId&&!info.game)return
+ const id=info.matchId||'legacy'
+ if(archive.id!==id||archive.seatToken!==token||(id==='legacy'&&info.game?.num<archive.hands.at(-1)?.game.num)){
+  archive={id,seatToken:token,hands:[]}
+ }
+ const batch=info.completed||(!info.matchId&&info.game?.done?[{game:info.game,names:info.names,seat:info.seat}]:[])
+ for(const hand of batch){
+  if(hand.game.num>(archive.hands.at(-1)?.game.num||0))archive.hands.push(hand)
+ }
+ if(batch.length){
+  friendSession[historyStorage]=JSON.stringify(archive)
+ }
+ $('archiveButton').textContent='Hand history · '+archive.hands.length
+}
+function openHistory(){
+ const dialog=document.createElement('dialog')
+ dialog.id='pastHands';dialog.className='voicePanel'
+ dialog.innerHTML=`<div class="row spread"><small>FRIENDS · COMPLETED HANDS</small><button id=closePast>Close</button></div>
+ <h2>Hand history</h2><p class=note>The live clock keeps running. This closes when your turn starts. Export before a rematch or closing this tab.</p>
+ <div class=row><label>HAND # <input type=number min=1 id=handNumber></label><button id=earlier>Earlier</button><button id=later>Later</button><button id=exportHands>Export JSON</button></div>
+ <p class=note>To review these hands in solo River, export JSON and choose the file under <strong>History → Import</strong>.</p>
+ <div id=handReview></div>`
+ document.body.append(dialog)
+ const hands=archive.hands,input=$('handNumber')
+ input.value=hands.at(-1)?.game.num||''
+ function show(){
+  const index=hands.findIndex(h=>h.game.num===+input.value)
+  $('earlier').disabled=index<=0;$('later').disabled=index<0||index>=hands.length-1
+  $('exportHands').disabled=!hands.length
+  if(index<0){
+   $('handReview').textContent=hands.length?'No record for this hand. Available from #'+hands[0].game.num+' to #'+hands.at(-1).game.num+'.':'No completed hands recorded yet.'
+   return
+  }
+  const {game:h,seat,names:players}=hands[index]
+  const pot=sum(h.events.map(e=>e.x))
+  const net=h.awards[seat]-sum(h.events.filter(e=>e.i===seat).map(e=>e.x))
+  const cardsText=cs=>cs.map(c=>c[0]+'♣♦♥♠'[suits.indexOf(c[1])]).join(' ')
+  $('handReview').innerHTML=`<h3>Hand ${h.num} · Blinds ${h.bb/2}/${h.bb}</h3>
+  <p>${h.hole[seat].length?'You · '+cardsText(h.hole[seat])+' · '+position(h.order,seat)+' · Net '+(net>0?'+':'')+net:'Spectating'}</p>
+  <p>Board · ${cardsText(h.board)||'No flop'}<br>Pot · ${num(pot)}</p>
+  <b>${h.awards.map((v,i)=>v?players[i]+' received '+num(v):'').filter(Boolean).join(' · ')}</b>
+  <p>${h.hole.map((cs,i)=>cs.length&&i!==seat?players[i]+' showed '+cardsText(cs):'').filter(Boolean).join(' · ')}</p>
+  ${h.events.map(e=>'<div class=line>'+street(e.b)+' · '+players[e.i]+' · '+liveLabel(e)+(e.timeout?' · timed out':'')+'</div>').join('')}`
+ }
+ input.oninput=show
+ function shift(by){input.value=Number(input.value)+by;show()}
+ $('earlier').onclick=()=>shift(-1);$('later').onclick=()=>shift(1)
+ $('closePast').onclick=()=>dialog.close()
+ $('exportHands').onclick=()=>{
+  const a=document.createElement('a')
+  a.download='river-friends-hands.json'
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(hands.map(h=>archive.id==='legacy'?h:{...h,matchId:archive.id}),null,2)],{type:'application/json'}))
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+ }
+ dialog.onclose=()=>dialog.remove()
+ show();dialog.showModal()
+}
+
+let reviewOpenedFor=null
+function scheduleFriendsReview(){
+ const match=room.matchId||archive.id
+ if(!match||reviewOpenedFor===match)return
+ reviewOpenedFor=match
+ setTimeout(()=>{
+  if(room?.phase==='finished'&&(room.matchId||archive.id)===match&&!$('friendsReview'))openFriendsReview()
+ },1200)
+}
+
+async function openFriendsReview(){
+ if($('friendsReview'))return
+ if($('pastHands')?.open)$('pastHands').close()
+ const dialog=document.createElement('dialog')
+ dialog.id='friendsReview'
+ dialog.className='voicePanel tournamentReviewPanel'
+ dialog.innerHTML='<div class="row spread"><h2>Tournament review</h2><button id=closeFriendsReview type=button>Close</button></div><div id=friendsReviewBody role=status>Loading completed hands…</div>'
+ document.body.append(dialog)
+ $('closeFriendsReview').onclick=()=>dialog.close()
+ dialog.onclose=()=>dialog.remove()
+ dialog.showModal()
+ const finish=room?.places?.[room.seat]
+ const reviews=await Promise.allSettled(archive.hands.map(hand=>importFriendsHand({...hand,matchId:archive.id==='legacy'?undefined:archive.id})))
+ if(!dialog.isConnected)return
+ const hands=reviews.filter(result=>result.status==='fulfilled'&&result.value).map(result=>result.value)
+ const unavailable=reviews.filter(result=>result.status==='rejected').length
+ const root=$('friendsReviewBody')
+ root.removeAttribute('role')
+ renderTournamentCoach(root,hands.slice().reverse(),{finish,unavailable,source:'Friends'})
+
+}
+
+tools()
+setupFriendsChat()
+if(directMode)directFriends.setup()
+else if(token)request('poll')
+else entry()
+setInterval(()=>{if(token&&(!directMode||directFriends.ready()))request('poll')},500)
+setInterval(()=>updateTime(),250)

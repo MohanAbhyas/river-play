@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang=en class=peerPage><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=referrer content=no-referrer>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name=theme-color content="#0d151a"><link rel=icon href="river.svg?v=c175bf22dc30">
+<meta name=description content="Practice tournament poker, study your decisions and play with a trusted friend. Virtual chips only."><title>River • Friends</title>
+<link rel=stylesheet href="style.css?v=2d8b9f9046c9">
+<header><a class=homeMark href="./" target="_blank" rel="noopener"><strong>♠ River</strong></a><small>FRIENDS · BETA</small><div class=row id=audioTools></div></header>
+<main><p id=storageStatus role=status></p><div role=status id=network></div><div id=voiceIssue></div><div id=content></div>
+ <details id=tableChat class=chatPanel hidden><summary>Table chat</summary>
+ <label><input id=chatMute type=checkbox style="display:inline;width:auto"> Mute table chat on this device</label>
+ <div class=log id=chatMessages role=log aria-live=polite></div>
+ <div class="row chatReactions" aria-label="Quick reactions">
+ <button type=button data-reaction="Nice hand">👏 Nice hand</button>
+ <button type=button data-reaction="Good luck">🍀 Good luck</button>
+ <button type=button data-reaction="Good game">🤝 Good game</button>
+ <button type=button data-reaction="Congratulations">🎉 Congratulations</button></div>
+ <p id=chatStatus role=status></p>
+ <form id=chatForm><label>Message<input id=chatText maxlength=240 autocomplete=off required></label>
+ <button>Send</button></form></details><details id=peerSetup class=connectionPanel open>
+ <summary>Connect with a friend</summary>
+ <div class=peerIntro><small>PRIVATE TABLE · TWO PLAYERS + BOTS</small><h1>Play together</h1>
+ <p>Keep this tab open. Exchange codes privately with someone you trust. Codes can reveal network addresses. The host controls the deck.</p></div>
+ <div class="row roleChoice"><button id=chooseHost aria-pressed=true>Host a game</button><button id=chooseGuest aria-pressed=false>Join a game</button></div>
+ <p class=roleHelp id=roleHelp></p><a href="peer.html" id=freshTable target=_blank rel="noopener noreferrer" hidden>Start a different game in a fresh tab ↗</a>
+ <label id=hostNameField>Host name<input id=peerName maxlength=12 value="Host"></label>
+ <details id=networkOptions open><summary>Network options</summary>
+ <label><input id=peerStun type=checkbox style="display:inline;width:auto"> Internet play · use Google STUN for address discovery</label>
+ <p class=note>Leave off for the same network. Enabling discovery sends your network address to Google. Some networks also require a relay.</p>
+ <details id=relayOptions><summary>TURN relay settings</summary>
+ <p>Enter a relay you control or trust on each device. For restrictive networks try a turns: URL with TCP. Credentials stay in this tab.</p>
+ <label>TURN URL<input id=peerTurn placeholder="turns:relay.example.org:5349"></label>
+ <label>Relay username<input id=peerTurnUser autocomplete=off></label>
+ <label>Relay password<input id=peerTurnPassword type=password autocomplete=off></label>
+ <label><input id=peerRelayOnly type=checkbox style="display:inline;width:auto"> Require a relay connection</label>
+ </details>
+ <div class=row><button id=checkPath>Check connection options</button><span id=iceResult role=status></span></div>
+ </details>
+ <label id=inputField><span id=inputTitle>Code from your friend</span><textarea id=peerInput autocapitalize=off spellcheck=false rows=2></textarea></label>
+ <div class=row><button class=primary id=makeOffer>Create invite</button><button class=primary id=makeAnswer>Create answer</button><button id=applyAnswer>Connect to guest</button></div>
+ <div id=outgoing hidden><label>Your code<textarea id=peerOutput readonly rows=2 onclick="this.select()"></textarea></label>
+ <div class=row><button id=copyPeerCode disabled>Copy your code</button><button id=inviteLink hidden>Copy invite link</button><button id=sharePeerCode disabled>Share privately</button></div></div>
+ <div id=recoveryControls hidden><label><input id=peerRecovery type=checkbox style="display:inline;width:auto"> Enable automatic host recovery</label>
+ <div class=row><button id=peerHandoff hidden>Pass hosting to guest</button></div></div>
+ </details>
+ <div class=connectionStatus><p id=peerStatus role=status aria-live=polite></p><p id=peerPath class=note></p><p id=peerRecoveryStatus class=note></p>
+ <details id=networkDetails hidden><summary>Connection quality</summary><p id=networkStats></p>
+ <p class=note>Recent network round trips and transfer totals for this connection. The report excludes addresses, names, cards, codes and messages.</p>
+ <button id=saveNetwork>Download network report</button></details></div></main>
+<footer>PLAY CHIPS ONLY · KEEP THE HOST BROWSER OPEN</footer>
+<script src="poker.js?v=25464da6ba09"></script><script src="reads.js?v=22e8a6479baa"></script><script src="studio.js?v=9322ff6e8302"></script>
+<script src="voices.js?v=0d7f105318d1"></script><script src="arena.js?v=23f1167ad7af"></script><script src="circuit.js?v=bdfeab1fa95f"></script><script src="room.js?v=2c90c87f66a0"></script><script src="peer.js?v=18208df7b1e5"></script><script src="training.js?v=9433d1c8bf7b"></script><script src="friends.js?v=e01876ebf039"></script>
+</html>

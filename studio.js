@@ -1,0 +1,321 @@
+// Poker room UI with a local, virtual bankroll.
+const dollars=cents=>(cents<0?'−':'')+'$'+(Math.abs(cents)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+const signed=cents=>(cents>0?'+':'')+dollars(cents)
+const num=v=>v.toLocaleString('en-US')
+const units=[1,5,25,100,500,1000,5000,25000]
+const paintColors=['#f5eee1','#df4844','#36ad79','#303748','#945bc1','#e4ab37','#4485d8','#d46098']
+function countChips(stack){
+ // Leave change for betting. Compact large amounts without losing a unit.
+ let left=stack,piles=[]
+ for(let j=units.length-1;j>=0;j--){
+  const value=units[j]
+  let count=Math.floor(left/value)
+  if(j>0&&count<15&&piles.length<2)count=count<4?0:count-2
+  if(count){piles.push({value,count,color:paintColors[j]});left-=count*value}
+ }
+ return piles
+}
+function towers(value){
+ return countChips(value).map(p=>`<i class="tower" style="--ink:${p.color};--layers:${p.count}"></i>`).join('')
+}
+function chipBank(amount,i,x,y,bb,preview){
+ if(!amount&&i)return ''
+ const desc=names[i]+' · '+num(amount)+' chips · '+(amount/bb).toFixed(1)+' BB'
+ const px=i?(x===50?39:50+(x-50)*.735):36
+ const py=i?(x===9||x===91?59:49+(y-49)*.61):88
+ const hero=i===0
+ const marker=hero?'<strong>YOUR STACK</strong>':''
+ return `<button type="button" class="rack" data-owner="${hero?'hero':'rival'}" style="left:${px}%;top:${py}%" title="${desc}" aria-label="${desc}" onclick="inspectStack(${i},${amount},${bb})">${marker}${amount?towers(amount):'<b>ALL IN</b>'}${!preview&&state.countLabels?'<span>'+num(amount)+'</span>':''}</button>`
+}
+function legend(){
+ return '<div class=key>'+units.map((v,i)=>'<span><i style="--ink:'+paintColors[i]+'"></i>'+num(v)+'</span>').join('')+'</div>'
+}
+function inspectStack(i,value,bb){
+ const el=$('countReadout')
+ if(!el)return
+ el.innerHTML='<b>'+names[i]+' · '+num(value)+' chips · '+(value/bb).toFixed(1)+' BB</b> &nbsp; '+countChips(value).map(p=>p.count+' × '+num(p.value)).join(' · ')
+}
+function legended(){
+ return '<div class="chipGuide"><div id=countReadout aria-live=polite>Select a stack for its value and chip count.</div>'+legend()+'</div>'
+}
+function syncNames(){
+ for(let i=0;i<names.length;i++)names[i]=entrant(g?.ids?.[i]??i)
+}
+function tournamentSettings(){
+ return {seats:+$('chairs').value||9,tables:+$('fieldSize').value||1,stake:+$('stake').value||0,depth:+$('depth').value||50,seconds:+$('pace').value||300,antes:$('antes').value!=='off',breaks:$('breaks').value!=='off'}
+}
+function bank(){
+ return state.wallet??=wallet()
+}
+function eventLabel(f){return f.tables>1?'MTT · '+f.tables+' tables':'Single table'}
+function payoutList(f){
+ if(!f.pool)return '<p>Free practice · Play for a finishing position.</p>'
+ return '<div class=payoutList>'+f.prizes.map((v,i)=>'<div class="line row"><span>#'+(i+1)+'</span><b>'+dollars(v)+'</b></div>').join('')+'</div>'
+}
+function riskText(w,cost){
+ if(!cost)return 'Free practice. Your bankroll stays unchanged.'
+ if(cost>w.balance)return 'Insufficient practice funds. Choose a smaller entry or play for free.'
+ const n=Math.floor(w.balance/cost),over=cost>w.limit*w.balance/100
+ return pct(cost/w.balance)+' of bankroll · '+n+' entries available. '+(over?'Above your '+w.limit+'% target. Try a lower buy-in.':'Within your '+w.limit+'% practice target.')
+}
+function lobbyUpdate(){
+ previewScene()
+ const s=tournamentSettings(),f=eventTerms(s.seats,s.tables,s.stake),w=bank()
+ $('lobbyPrice').innerHTML=`<div class="row spread"><small>VIRTUAL CASH</small><b>${dollars(w.balance)}</b></div>
+ <div class="row spread"><span>Entry + fee</span><b>${dollars(f.stake)} + ${dollars(f.fee)}</b></div>
+ <p class="note ${f.cost>w.limit*w.balance/100?'tip':''}">${riskText(w,f.cost)}</p>
+ <button class="primary register" ${f.cost>w.balance?'disabled':''} onclick="start()">${f.cost?'Enter for '+dollars(f.cost):'Deal first hand'} →</button>`
+ $('previewStats').innerHTML=`<div><small>PLAYERS</small><b>${f.entries}</b></div><div><small>PRIZE POOL</small><b>${dollars(f.pool)}</b></div><div><small>PLACES PAID</small><b>${f.pool?f.prizes.length:0}</b></div><div><small>FIRST PLACE</small><b>${dollars(f.prizes[0])}</b></div>`
+ $('structure').innerHTML=`<details><summary>Prize ladder &amp; blind schedule</summary>${payoutList(f)}
+ <p>${s.seconds/60} min levels · ${s.antes?'Individual antes from level 3':'No ante'} · ${s.breaks?'30-second break every 4 levels':'No breaks'}</p>
+ ${levelList({...s,level:1})}</details>`
+}
+function levelList(f){
+ return '<div class=levels>'+BLINDS.map((b,i)=>'<div class="'+(i+1===f.level?'now':'')+'">L'+(i+1)+' &nbsp; '+num(b/2)+' / '+num(b)+(f.antes&&i>=2?' · '+blindInfo(f,i+1).ante+' ante':'')+'</div>').join('')+'</div>'
+}
+function lobby(){
+ syncNames()
+ const intro=selectedSeriesEvent?title('RIVER  /  CIRCUIT','Take your seat'):`<div class=welcome>
+ <div><small>TOURNAMENT STUDIO &nbsp; / &nbsp; PLAY CHIPS</small><h1>Take your seat</h1>
+ <p>Play a free nine-player game with coaching every three hands.</p>
+ <div class=row><button class=primary id=quickPlay onclick="quickStart()">Quick play · Free →</button>
+ ${btn('Play with a friend','page(8)')}${state.hands.length?btn('My training plan','page(11)'):btn('Learn the basics','page(1)')}</div></div>
+ <div class=welcomeArt aria-hidden=true><i>A<span>♠</span></i><i>K<span>♥</span></i></div></div>`
+ main.innerHTML=intro+`
+ <div class="eventHeader row spread"><h2>Custom tournament</h2><div class=row><button onclick="setPreset(0)">Single table</button><button onclick="setPreset(1)">Turbo MTT</button><button onclick="setPreset(2)">Deep stack</button><button class=jumpSetup onclick="document.getElementById('fieldSize').focus()">Settings ↓</button></div></div>
+ <div class="grid lobby"><div><div class=summaryStrip id=previewStats></div><div id=demo></div>${legended()}<div id=structure></div></div>
+ <section class=setup><small>NO-LIMIT HOLD’EM · FREEZEOUT</small><h2>Event settings</h2>
+ <label>FORMAT<select id=fieldSize onchange="lobbyUpdate()"><option value=1>Single table</option><option value=2>MTT · 2 tables</option><option value=3 selected>MTT · 3 tables</option><option value=5>MTT · 5 tables</option><option value=10>MTT · 10 tables</option></select></label>
+ <div class=two><label>SEATS<select id=chairs onchange="lobbyUpdate()"><option value=9>9-max</option><option value=8>8-max</option></select></label>
+ <label>STACK<select id=depth onchange="lobbyUpdate()"><option value=50>50 BB</option><option value=20>20 BB</option><option value=100>100 BB</option></select></label>
+ <label>VIRTUAL BUY-IN <select id=stake onchange="lobbyUpdate()" ${selectedSeriesEvent?'disabled':''}><option value=0>Free</option>${(selectedSeriesEvent?[]:[1,5,10,20,50,100,250,500]).map(v=>'<option value="'+v*100+'" '+(v===10?'selected':'')+'>$'+v+'</option>').join('')}</select></label>
+ <label>LEVELS<select id=pace onchange="lobbyUpdate()">${[1,3,5,10,15,20,30].map(n=>'<option value="'+n*60+'" '+(n===5?'selected':'')+'>'+n+' min</option>').join('')}</select></label>
+ <label>ANTE<select id=antes onchange="lobbyUpdate()"><option value=on>From L3</option><option value=off>None</option></select></label>
+ <label>BREAKS<select id=breaks onchange="lobbyUpdate()"><option value=on>Every 4</option><option value=off>Off</option></select></label>
+ <label>QUIZZES<select id=interval><option value=5>5 hands</option><option value=3>3 hands</option><option value=10>10 hands</option><option value=0>Off</option></select></label>
+ <label>PLAY SPEED<select id=speed>${speeds()}</select></label></div>
+ <label><input type=checkbox style="display:inline;width:auto" ${state.rivalEnabled?'checked':''} onchange="state.rivalEnabled=this.checked;save()"> Adaptive rival · learns from your hands</label>
+ ${selectedSeriesEvent?'<p>Circuit event · Free entry. Winner receives reserved practice units.</p>':''}
+ <div id=lobbyPrice></div><button class="register customize" onclick="openVoices()">Customize voices</button></section></div>`
+ lobbyUpdate()
+}
+function tournamentStatus(f){
+ if(f.result)return 'Finished · #'+f.result.place
+ if(bubble(f))return 'Hand for hand'
+ if(f.remaining===1)return 'Champion'
+ if(f.pool&&f.remaining===f.prizes.length+1)return 'Money bubble'
+ if(f.pool&&f.remaining<=f.prizes.length)return 'In the money'
+ if(f.tables>1&&f.remaining<=f.seats)return 'Final table'
+ return f.tables===1?'Single table':'In play'
+}
+const clockFace=seconds=>String(Math.floor(Math.ceil(seconds)/60)).padStart(2,'0')+':'+String(Math.ceil(seconds)%60).padStart(2,'0')
+function clockLabel(f){
+ if(f.result)return 'Complete'
+ if(f.intermission)return 'Break '+clockFace(f.intermission)
+ if(f.breakDue)return 'Break next'
+ if(f.level===BLINDS.length)return 'Last level'
+ return clockFace(Math.max(0,f.seconds-f.elapsed))
+}
+function blindLabel(f){
+ const b=blindInfo(f)
+ return 'L'+b.level+' · '+num(b.sb)+' / '+num(b.bb)+(b.ante?' · '+b.ante+' ante':'')
+}
+function tourStrip(){
+ const f=g.field
+ if(!f)return ''
+ const locked=f.prizes[f.remaining-1]||0
+ return `<div class="summaryStrip liveStrip" id=tourStrip>
+ <div><small id=levelTitle>${blindLabel(f)}</small><b id=countdown>${clockLabel(f)}</b></div>
+ <div id=fieldStatus><small>${tournamentStatus(f)}</small><b>${f.remaining} / ${f.entries}</b></div>
+ <div id=averageStack><small>AVG STACK</small><b>${num(Math.round(f.totalChips/f.remaining))}</b></div>
+ <div id=secured><small>${f.result?'PRIZE':'SECURED'}</small><b>${dollars(f.result?.prize??locked)}</b></div>
+ <div><small>VIRTUAL BANK</small><b>${dollars(bank().balance)}</b></div>
+ <i id=levelProgress></i></div><div class=clockNote id=clockNote></div>`
+}
+function fieldRows(){
+ const f=g.field
+ if(!f)return ''
+ return tablesOf(g).map(t=>{
+  const last=t.events.at(-1)
+  const who=t.ids[last.i]
+  const over=t.done&&(t!==g||g.saved)
+  const label=t===g?'Your table':over?'Hand complete':entrant(who)+' · '+liveLabel(last)
+  return '<div class="fieldRow"><b>T'+t.number+'</b><span>'+label+'</span><small>'+(over?fieldCount(t):t.order.length)+' · H'+t.num+'</small></div>'
+ }).join('')
+}
+function tournamentPanel(){
+ const f=g.field
+ if(!f)return ''
+ const places=f.prizes
+ const tips=f.remaining===places.length+1&&f.pool?'One more elimination pays. Compare the cost of busting with the value of doubling. Identify the stacks that cover you.':
+  f.remaining<=places.length&&f.remaining>1&&f.pool?'Next pay jump · '+dollars(places[f.remaining-2]-places[f.remaining-1])+'. Consider the other short stacks before risking elimination.':
+  'Blinds change on the next deal. The clock pauses for quizzes, breaks and away from the table.'
+ return `<section class=fieldDesk><div class="row spread"><small>FIELD · ${eventLabel(f)}</small><b>${dollars(f.pool)} pool</b></div>
+ <p class=note>${tips}</p><div id=fieldRows>${fieldRows()}</div>
+ <p class=note>Independent deals · Hand for hand one place before the money while multiple tables remain.</p>
+ <details><summary>Prize ladder · ${f.pool?places.length:0} paid</summary>${payoutList(f)}</details>
+ <details><summary>Blind schedule</summary>${levelList(f)}</details>
+ <details><summary>Field news · ${f.outs.length} out</summary>${f.news.map(n=>'<div class=line>'+n+'</div>').join('')||'<p>No eliminations yet.</p>'}</details>
+ <p class=note>${f.news[0]||''}</p></section>`
+}
+function finalTableBanner(players){
+ return `<section class=finalTableBanner aria-label="Final table">
+ <div class=finalTableMark aria-hidden=true>♠</div>
+ <div><h2>Final table</h2><p>${players} ${players===1?'player':'players'} remaining</p></div></section>`
+}
+const celebratedTournaments=new Set()
+function championPanel(key,name,description,actions=''){
+ const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+ const first=!celebratedTournaments.has(key)
+ celebratedTournaments.add(key)
+ const flakes=first?Array.from({length:18},(_,i)=>
+  `<i style="--x:${7+(i*53)%87}%;--delay:${(i%6)*.08}s;--spin:${(i%2?-1:1)*(135+i*13)}deg"></i>`).join(''):''
+ return `<section class=championPanel aria-label="Tournament champion">
+ <div class=celebrationParticles aria-hidden=true>${flakes}</div>
+ <div class=championTrophy aria-hidden=true>🏆</div><div class=championDetails>
+ <small>TOURNAMENT CHAMPION</small><h2>${escape(name)}</h2><p>${escape(description)}</p>
+ ${actions?`<div class=row>${actions}</div>`:''}</div></section>`
+}
+function atSoloFinalTable(game=g){
+ const field=game?.field
+ return !!(field&&field.tables>1&&!field.others.length&&!field.result)
+}
+function endSummary(){
+ const r=g.field?.result
+ if(!r)return ''
+ if(r.place===1&&!r.exit){
+  return championPanel('solo/'+r.id,readProfile().name||'You won',
+   'First of '+r.entries+' · Prize '+dollars(r.prize)+' · Net '+signed(r.profit),btn('Tournament review','tournamentReview()',true)+btn('View bankroll','page(7)'))
+ }
+ return `<section class=result><small>TOURNAMENT COMPLETE</small><h2>${r.exit?'Retired at #'+r.place:'Finished #'+r.place} of ${r.entries}</h2>
+ <div class=row>Prize ${dollars(r.prize)} · Entry ${dollars(r.cost)} · Net ${signed(r.profit)} ${btn('Tournament review','tournamentReview()',true)} ${btn('View bankroll','page(7)')}</div></section>`
+}
+function bankrollPage(){
+ const w=bank(),stats=cashStats(w)
+ const paid=stats.results.filter(r=>r.cost>0)
+ const rate=paid.length?pct(paid.filter(r=>r.amount>0).length/paid.length):'—'
+ const cap=Math.floor(w.balance*w.limit/100)
+ const points=[...w.ledger].reverse().map(r=>r.balance)
+ points.unshift(w.opening)
+ const low=Math.min(...points),high=Math.max(...points)
+ const coords=points.map((v,i)=>(10+580*i/Math.max(1,points.length-1))+','+(high===low?75:140-125*(v-low)/(high-low)))
+ const summary=[['Virtual balance',dollars(w.balance)],['Gross winnings',dollars(stats.gross)],['Net results',signed(stats.net)],['ROI',stats.roi==null?'—':pct(stats.roi)],['Cashed',rate]]
+ main.innerHTML=title('VIRTUAL CASH  /  TRAINING ONLY','Bankroll')+`
+ <div class=summaryStrip>${summary.map(([t,v])=>'<div><small>'+t.toUpperCase()+'</small><b>'+v+'</b></div>').join('')}</div>
+ <div class=grid><section><small>AVAILABLE CASH · AFTER EACH TRANSACTION</small>
+ <svg viewBox="0 0 600 160" style="width:100%;margin:14px 0" role=img aria-label="Virtual cash balance over time">
+ <path d="M10 15H590 M10 75H590 M10 140H590" stroke="#36444b" stroke-dasharray="4 6" />
+ <polyline points="${coords.join(' ')}" stroke="#9ce4bf" fill="none" stroke-width="3" stroke-linejoin="round"/>
+ ${coords.map(v=>'<circle cx="'+v.split(',')[0]+'" cy="'+v.split(',')[1]+'" r="3" fill="#f5cf87"/>').join('')}</svg>
+ <div class="row spread"><span>Low ${dollars(low)}</span><span>High ${dollars(high)}</span></div>
+ <p>Completed entry costs ${dollars(stats.entries)} · Largest drawdown after settlement ${dollars(stats.drawdown)}</p>
+ <p class=note>ROI uses settled prizes minus entry costs, divided by settled entry costs. Free events and practice deposits do not affect ROI. Cash rate counts paid entries with a prize.</p>
+ ${g?.field&&!g.field.result?'<p class=tip>Open entry · '+dollars(g.field.cost)+' already deducted.</p>':''}
+ ${btn(g?'Back to table':'Find a tournament','page(0)',true)} ${btn('Export ledger','downloadLedger()')}</section>
+ <section><small>ENTRY BUDGET</small><h2>${dollars(cap)} per event</h2>
+ <p>Choose a practice target including the fee. Compare your available entries before registering. Large fields can go many tournaments between cashes.</p>
+ <label>TARGET · % OF BALANCE<input id=budget type=number min=.1 max=100 step=.1 value="${w.limit}"></label>${btn('Save target','changeBudget()')} ${btn('Budget quiz','page(1,14)')}
+ <p class=note id=budgetInfo>At this target, a full entry consumes up to ${w.limit}% of your virtual balance.</p>
+ <details><summary>Adjust practice funds</summary><p class=note>Virtual funds only. Adjustments stay visible in your ledger.</p><input aria-label="Virtual amount" id=adjust type=number min=.01 max=1000000 step=.01 placeholder="Amount">
+ <div class=row>${btn('Add','changeFunds(1)')}${btn('Withdraw','changeFunds(-1)')}</div></details></section></div>
+ <section><small>TRANSACTIONS · NEWEST FIRST</small>
+ ${w.ledger.map(r=>`<div class="line ledger"><span>${new Date(r.date).toLocaleString()}</span><span>${r.kind==='fund'?'Practice funds':r.kind==='entry'?'Entry · '+r.entries+' players · '+dollars(r.fee)+' fee':(r.exit?'Retired':'Finished')+' #'+r.place+' / '+r.entries+' · net '+signed(r.amount-r.cost)}</span><b>${signed(r.amount)}</b><span>${dollars(r.balance)}</span></div>`).join('')}
+ <p>Starting practice balance · ${dollars(w.opening)}</p></section>`
+}
+function changeBudget(){
+ const n=+$('budget').value
+ if(n<.1||n>100||!Number.isFinite(n))return alert('Choose 0.1 to 100 percent.')
+ bank().limit=Math.round(n*10)/10;save();bankrollPage()
+}
+function changeFunds(sign){
+ const amount=Math.round(+$('adjust').value*100)
+ if(!(amount>0&&amount<=100000000))return alert('Enter a positive virtual amount up to $1,000,000.')
+ try{bookCash(bank(),'fund',sign*amount);save();bankrollPage()}catch(err){alert(err.message)}
+}
+function downloadLedger(){
+ const a=document.createElement('a')
+ a.download='river-bankroll.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(bank(),null,2)],{type:'application/json'}));a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+
+let previousTick=0,previousSave=0
+function clockEnabled(){
+ return g?.field&&!g.field.result&&tableOpen&&!document.hidden&&!paused&&!g.buddy&&(!g.saved||g.field.intermission>0)
+}
+function tickRoom(now=performance.now()){
+ const elapsed=previousTick?Math.max(0,now-previousTick):0
+ previousTick=now
+ if(!clockEnabled())return
+ const f=g.field,wasBreak=f.intermission,level=f.level
+ const before=f.remaining
+ tickLevel(f,elapsed/1000)
+ if(!wasBreak&&!g.saved)moveRivals(g,elapsed*(g.speed||1))
+ if(f.remaining!==before){
+  $('fieldStatus').innerHTML='<small>'+tournamentStatus(f)+'</small><b>'+f.remaining+' / '+f.entries+'</b>'
+  $('averageStack').innerHTML='<small>AVG STACK</small><b>'+num(Math.round(f.totalChips/f.remaining))+'</b>'
+  $('secured').innerHTML='<small>SECURED</small><b>'+dollars(f.prizes[f.remaining-1]||0)+'</b>'
+ }
+ if(wasBreak&&!f.intermission){
+  save();paint();return
+ }
+ if(level!==f.level||now-previousSave>=5000){save();previousSave=now}
+ updateClock()
+ if($('fieldRows'))$('fieldRows').innerHTML=fieldRows()
+}
+function updateClock(){
+ if(!g?.field||!$('countdown'))return
+ const f=g.field
+ $('countdown').textContent=clockLabel(f)
+ $('levelTitle').textContent=blindLabel(f)
+ if($('levelProgress')?.style)$('levelProgress').style.width=(f.intermission?f.intermission/30:f.level===BLINDS.length?1:1-f.elapsed/f.seconds)*100+'%'
+ $('clockNote').textContent=f.result?'':f.breakDue?'Scheduled break after this hand':f.intermission?'Scheduled break · next deal at '+blindLabel(f):
+  paused?'Tournament paused':g.saved?'Clock held between hands':f.level!==g.handLevel?'New blinds start on the next deal · current hand stays at '+g.bb/2+' / '+g.bb:''
+}
+function skipBreak(){
+ if(!g?.field?.intermission)return
+ g.field.intermission=0;save();paint()
+}
+if(typeof document.addEventListener==='function'){
+ setInterval(()=>tickRoom(),400)
+ window.addEventListener('pagehide',()=>{if(g?.field&&tableOpen)save()})
+}
+
+function quickStart(){
+ if(g||selectedSeriesEvent)return
+ for(const [id,value] of Object.entries({fieldSize:1,chairs:9,stake:0,depth:50,interval:3,pace:180,speed:2,antes:'on',breaks:'off'}))$(id).value=String(value)
+ start()
+}
+
+function setPreset(index){
+ const [tables,depth,minutes,speed]=[[1,50,5,1],[3,20,1,4],[5,100,10,1]][index]
+ for(const [id,value] of Object.entries({fieldSize:tables,depth,pace:minutes*60,speed}))$(id).value=String(value)
+ lobbyUpdate()
+ if(window.matchMedia?.('(max-width:960px)').matches)$('fieldSize').scrollIntoView({block:'center'})
+}
+
+// Amounts are street totals. A pot-sized raise adds the pot after calling.
+function sizingTargets(game,offer){
+ if(!offer?.raise)return []
+ const total=game.events.reduce((chips,event)=>chips+event.x,0)+offer.cost
+ const candidates=!game.board.length&&game.high===game.bb?
+  [[2,'2 BB'],[2.5,'2½ BB'],[3,'3 BB']].map(([n,label])=>[Math.round(n*game.bb),label]):
+  [[1/3,'⅓ pot'],[.5,'½ pot'],[.75,'¾ pot'],[1,'Pot']].map(([n,label])=>[game.high+Math.round(n*total),label])
+ const seen=new Set()
+ return candidates.filter(([target])=>{
+  if(target<offer.min||target>=offer.max||seen.has(target))return false
+  seen.add(target)
+  return true
+ })
+}
+function sizingButtons(game,offer){
+ const choices=sizingTargets(game,offer)
+ if(!choices.length)return ''
+ return '<div class=sizes aria-label="Set a bet size">'+choices.map(([target,label])=>
+  '<button type=button onclick="setBetSize('+target+')" title="Set total to '+target+'">'+label+'</button>').join('')+'</div>'
+}
+function setBetSize(amount){
+ const input=$('size')
+ if(!input||amount<+input.min||amount>+input.max)return
+ input.value=String(amount)
+ input.dispatchEvent(new Event('input',{bubbles:true}))
+}

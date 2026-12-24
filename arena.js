@@ -1,0 +1,392 @@
+let turnClock=null,tableOpen=false,paused=false
+function stopClock(){clearTimeout(turnClock);turnClock=null}
+// Announce only new voluntary actions at this table. A repaint must stay silent.
+let speaking=null,voiceIssue=''
+if(window.speechSynthesis?.getVoices){
+ try{window.speechSynthesis.getVoices()}catch{}
+}
+function silenceTable(){
+ const current=speaking
+ speaking=null
+ if(current){
+  if(current.cancel)return current.cancel()
+  current.onend=current.onerror=null
+  window.speechSynthesis.cancel()
+ }
+}
+let roomAudio=null
+function enableRoomAudio(preview=false){
+ if(!companion||(!preview&&!state.voices)||!window.AudioContext)return
+ try{
+  roomAudio??=new window.AudioContext()
+  if(roomAudio.state==='suspended')roomAudio.resume().catch(()=>{})
+ }catch{}
+}
+async function localLine(text,id,settings={}){
+ if(!companion||!window.AudioContext)return voiceStatus('No local English voice. Open River.command or enable a local English voice.')
+ enableRoomAudio()
+ const controller=new AbortController()
+ let source
+ const line={cancel(){controller.abort();if(source)source.stop()}}
+ speaking=line
+ try{
+  if(!pairKey)pairKey=await (await fetch('/pair',{headers:{'X-River':'studio'},signal:controller.signal})).json()
+  const res=await fetch('/voice/'+(id%9)+'/'+encodeURIComponent(text),{headers:{'X-River-Key':pairKey},signal:controller.signal})
+  if(!res.ok)throw Error('Voice unavailable')
+  const buffer=await roomAudio.decodeAudioData(await res.arrayBuffer())
+  if(speaking!==line)return
+  if(roomAudio.state!=='running')throw Error('Audio paused')
+  source=roomAudio.createBufferSource()
+  source.buffer=buffer
+  source.playbackRate.value=Math.min(1.75,(settings.rate||1)*(settings.pitch||1)*(1+((g?.speed||1)-1)*.12))
+  source.connect(roomAudio.destination)
+  source.onended=()=>{if(speaking===line)speaking=null}
+  source.start()
+  voiceStatus('')
+ }catch{
+  if(speaking===line){
+   speaking=null
+   voiceStatus('Audio unavailable. Check River.command and switch voices off and on.')
+  }
+ }
+}
+
+function speechButton(){
+ const on=!!state.voices
+ return '<button id="voiceToggle" aria-pressed="'+on+'" onclick="toggleVoices()">Voices '+(on?'on':'off')+'</button>'
+}
+function voiceStatus(message){
+ voiceIssue=message
+ if($('voiceIssue'))$('voiceIssue').textContent=message
+}
+function toggleVoices(){
+ state.voices=!state.voices
+ save()
+ silenceTable()
+ voiceStatus('')
+ $('voiceToggle').outerHTML=speechButton()
+ if(state.voices){enableRoomAudio();sayAtTable('Ready',0)}
+}
+function tableVoices(synth){
+ const preferred=['Daniel','Samantha','Aman','Karen','Rishi','Moira','Fred','Tessa','Flo']
+ const priority=v=>{
+  const i=preferred.findIndex(n=>v.name===n||v.name.startsWith(n+' ('))
+  return i<0?preferred.length:i
+ }
+ const local=synth.getVoices().filter(v=>v.localService&&/^en([-_]|$)/i.test(v.lang))
+ const ordered=local.sort((a,b)=>priority(a)-priority(b)||a.name.localeCompare(b.name))
+ const natural=ordered.filter(v=>!/^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Junior|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox)$/.test(v.name))
+ return natural.length?natural:ordered
+}
+function sayAtTable(text,id,preview){
+ const synth=window.speechSynthesis
+ silenceTable()
+ const settings=preview||voiceSettings(id)
+ const clip=!preview&&clipFor(text,id)
+ if(clip)return playClip(clip)
+ if(!synth||!window.SpeechSynthesisUtterance)return localLine(text,id,settings)
+ try{
+  const preferred=settings.uri&&installedVoices().find(v=>v.voiceURI===settings.uri)
+  const voices=preferred?[preferred]:tableVoices(synth)
+  if(!voices.length)return localLine(text,id,settings)
+  const line=new window.SpeechSynthesisUtterance(text)
+  line.voice=voices[id%voices.length]
+  line.lang=line.voice.lang
+  line.pitch=settings.pitch||[1,.89,1.13,.96,1.08,.82,1.05,.93,1.16][id%9]
+  line.rate=settings.rate||Math.min(1.55,1+(id%4)*.045+((g?.speed||1)-1)*.18)
+  line.onend=()=>{if(speaking===line)speaking=null}
+  line.onerror=()=>{if(speaking===line){speaking=null;localLine(text,id,settings)}}
+  speaking=line
+  voiceStatus('')
+  synth.speak(line)
+ }catch{
+  speaking=null
+  localLine(text,id,settings)
+ }
+}
+function canAutoDeal(){
+ return g?.saved&&g.done&&!g.buddy&&!g.finished&&!g.field?.intermission&&!g.stage&&state.autoDeal!==false
+}
+function toggleDeal(){state.autoDeal=state.autoDeal===false;save();paint()}
+function dealDelay(){return Math.max(1800,4000/(g.speed||1))}
+function waitForAction(line,until){
+ if(!tableOpen||document.hidden||paused)return
+ if(line&&speaking===line){
+  if(performance.now()<until){
+   turnClock=setTimeout(()=>waitForAction(line,until),90)
+   return
+  }
+  silenceTable()
+ }
+ step()
+}
+
+function start(){
+ if(g)return
+ enableRoomAudio()
+ const settings=tournamentSettings(),w=bank()
+ const terms=eventTerms(settings.seats,settings.tables,settings.stake)
+ if(w.balance<terms.cost)return alert('Choose a lower buy-in.')
+ if(terms.cost>w.balance*w.limit/100&&!confirm(riskText(w,terms.cost)+' Enter anyway?'))return
+ focusSeat=0;filterSize=-1;paused=false
+ if(selectedSeriesEvent){
+  const event=state.series.events.find(event=>event.id===selectedSeriesEvent)
+  if(!event||event.cancelled||event.game||event.when>Date.now())return alert('This circuit event is unavailable.')
+  settings.stake=0
+ }
+ g=enterEvent(w,settings)
+ if(selectedSeriesEvent){
+  g.seriesEvent=selectedSeriesEvent
+  const event=state.series.events.find(event=>event.id===selectedSeriesEvent)
+  event.game=g.field.id
+  selectedSeriesEvent=null
+ }
+ if(state.rivalEnabled){
+  g.rival={brief:[],flop:[],attempts:0,pending:[]}
+  refreshRivalEvidence(g.rival,state.hands)
+ }
+ g.breakEvery=+$('interval').value
+ g.speed=+$('speed').value||1
+ next()
+}
+function next(){
+ if(g.buddy)return renderBuddy()
+ if(g.num&&(!g.done||!g.saved||g.finished))return
+ if(g.field?.intermission){table();return}
+ if(g.field)openRound(g)
+ else deal(g)
+ syncNames()
+ previousTick=performance.now()
+ g.stage='deal';g.visible=0;g.saved=false
+ focusSeat=g.order.find(i=>i&&!g.out[i])
+ save();table()
+}
+function move(a,to){
+ if(g.actor!==0||g.done||g.stage||paused||!tableOpen)return
+ try{act(g,a,to);afterAction()}catch(e){alert(e.message)}
+}
+function afterAction(){
+ g.stage='action'
+ const e=g.events.at(-1)
+ if(state.voices)sayAtTable(liveLabel(e),g.ids?.[e.i]??e.i)
+ save();paint()
+}
+function settle(){
+ if(g.saved)return
+ g.saved=true;g.stage=''
+ if(g.field)finishRound(g,bank())
+ recordSeriesResult()
+ const observation=structuredClone(publicHand(g))
+ ;(g.observations??=[]).push(observation)
+ const hand={id:crypto.randomUUID(),source:'Practice',num:g.num,tournament:g.field?.id,order:g.order.slice(),bb:g.bb,start:g.stacks.map((s,i)=>s+g.paid[i]-g.awards[i]),awards:g.awards.slice(),players:names.slice(0,g.stacks.length),hole:g.hole[0],board:g.board,events:g.events,net:g.awards[0]-g.paid[0],shown:observation.shown}
+ if(g.payoutSpot)hand.payoutSpot=g.payoutSpot
+ completeRivalHand(g,hand)
+ state.hands.unshift(hand)
+ if(g.rival){
+  refreshRivalEvidence(g.rival,state.hands)
+  if(g.field?.result)saveRivalReport()
+ }
+ if(g.field?.result)state.lastTournamentReview=g.field.result
+ if(Object.keys(g.predictions||{}).length)focusSeat=Number(Object.keys(g.predictions)[0])
+ scheduleBuddy()
+ save()
+}
+function step(){
+ stopClock()
+ if(!tableOpen||!g||g.buddy&&g.stage!=='quiz')return
+ if(g.stage==='deal')g.stage=g.events.some(e=>e.ante)?'ante':'sb'
+ else if(g.stage==='ante')g.stage='sb'
+ else if(g.stage==='sb')g.stage='bb'
+ else if(g.stage){
+  if(g.visible<g.board.length){
+   g.visible=g.visible?g.visible+1:3
+   g.stage='street'
+  }else if(g.done){
+   settle()
+   if(g.buddy){g.stage='quiz';save()}
+  }else g.stage=''
+ }else if(!g.done&&g.actor){
+  const boardSize=g.board.length
+  const adaptation=g.rival&&(boardSize===5?adaptiveRiverBet(g,g.rival.brief):
+   boardSize===4?adaptiveStreetBet(g,g.rival.turn||[],4):boardSize===3?adaptiveStreetBet(g,g.rival.flop||[],3):null)
+  const skill=g.rival&&!adaptation?adaptiveSkillMove(g,g.rival.skills):null
+  if(adaptation||skill){
+   act(g,skill?.action||'raise',(adaptation||skill).target)
+   g.rival.attempts++
+   g.rival.last={hand:g.num,boardSize,n:(adaptation||skill).n,folds:(adaptation||skill).folds,kind:skill?.kind}
+   if(adaptation)(g.rival.pending??=[]).push({index:g.events.length,boardSize,n:adaptation.n,folds:adaptation.folds})
+  }else bot(g)
+  afterAction();return
+ }
+ else return
+ save();paint()
+}
+function waitTime(){
+ if(g.stage)return ({deal:1500,sb:700,bb:750,action:900,street:1300})[g.stage]||1000
+ const o=options(g),risk=o.cost/Math.max(1,g.stacks[g.actor])
+ return 650+Math.random()*850+(o.cost?400:0)+(risk>.25?1050+Math.random()*1900:0)+(g.board.length>=4?600:0)
+}
+function schedule(){
+ stopClock()
+ if(!tableOpen||paused||document.hidden)return
+ if(canAutoDeal()){
+  const hand=g.num,game=g
+  turnClock=setTimeout(()=>{
+   if(tableOpen&&!paused&&!document.hidden&&g===game&&g.num===hand&&canAutoDeal())next()
+  },dealDelay())
+  return
+ }
+ if(g.stage==='quiz'){turnClock=setTimeout(()=>{g.stage='';save();renderBuddy()},4200);return}
+ if(g.buddy||g.done&&!g.stage||!g.stage&&!g.actor)return
+ const line=g.stage==='action'?speaking:null,until=performance.now()+3500
+ turnClock=setTimeout(()=>waitForAction(line,until),waitTime()/(g.speed||1))
+}
+if(typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{
+ previousTick=performance.now()
+ if(document.hidden){silenceTable();stopClock();if(g?.field&&tableOpen)save()}
+ else if(tableOpen&&g)schedule()
+})
+function playToggle(){
+ paused=!paused
+ if(paused)silenceTable()
+ else enableRoomAudio()
+ previousTick=performance.now()
+ paint()
+}
+function changeSpeed(v){g.speed=Number(v);save();if(canAutoDeal())paint();else schedule()}
+function speeds(v=1){
+ return [1,2,4].map(n=>'<option value="'+n+'" '+(n===v?'selected':'')+'>'+['','Natural','Brisk','','Fast'][n]+' · '+n+'×</option>').join('')
+}
+function avatar(i){
+ const skin=['#c27d52','#a65b3c','#895037','#eabd90','#c88253','#f4c399','#9a5b32','#714332','#d59364'][i]
+ const hair=['#211c23','#271d29','#302529','#212132','#642c22','#db9e5a','#191e22','#251b29','#3b2728'][i]
+ const cloth=['#248775','#b44757','#31679e','#d69b37','#845fa5','#567694','#ae643d','#26787b','#6166a7'][i]
+ const glasses=[0,3,6].includes(i),long=[1,4,7].includes(i)
+ return `<svg viewBox="0 0 100 88" aria-hidden="true">
+ <rect x="13" y="15" width="74" height="72" rx="28" fill="#080f14" stroke="#455057" stroke-width="3"/>
+ ${long?'<path fill="'+hair+'" d="M19 70Q11 0 49 2Q87 0 81 70Z"/>':''}
+ <path d="M8 84Q9 54 38 51H62Q91 54 92 84Z" fill="${cloth}"/>
+ <path d="M20 85L24 67L29 84M80 85L76 67L71 84M34 53L50 76L66 53" fill="#0003"/>
+ <rect x="41" y="45" width="18" height="17" rx="8" fill="${skin}"/>
+ <g class="face"><ellipse cx="50" cy="31" rx="26" ry="28" fill="${hair}"/>
+ <path d="M28 30Q16 25 25 41H75Q84 25 72 30Z" fill="${skin}"/>
+ <rect x="29" y="13" width="42" height="45" rx="19" fill="${skin}"/>
+ <path fill="${hair}" d="${long?'M24 41Q14 4 51 4Q78 3 76 41Q60 26 58 14Q45 28 24 29Z':i%3===0?'M26 34L23 11L30 14L30 4L40 9Q64 -3 75 16L72 35L66 21L37 23L32 18Z':'M25 31Q20 9 46 4Q73 0 76 31L62 16Q50 25 29 24Z'}"/>
+ ${i===2||i===8?'<path d="M25 25Q24 0 49 0Q75 0 75 25Z" fill="'+cloth+'"/><ellipse cx="55" cy="24" rx="30" ry="5" fill="#242838"/>':''}
+ <path d="M35 30L44 29M56 29L65 30" stroke="${hair}" stroke-width="2.6" stroke-linecap="round"/>
+ <g class="blink" fill="#181923"><circle cx="40" cy="35" r="2.3"/><circle cx="60" cy="35" r="2.3"/></g>
+ ${glasses?'<path d="M30 32H48Q47 47 34 40ZM52 32H70L66 40Q53 47 52 32M48 34H52" fill="#162631" stroke="#222938" stroke-width="2"/><path d="M34 34h9m13 0h8" stroke="#9dcfd2"/>':''}
+ ${[2,6,8].includes(i)?'<path fill="'+hair+'" d="M29 39Q35 46 50 44Q65 46 71 39Q68 59 50 60Q31 58 29 39"/>':''}
+ <path d="M49 36L47 42H51" fill="none" stroke="#44211955" stroke-width="2"/>
+ <path class="mouth" d="M44 47q6 ${i%2?4:2} 12 0" stroke="#542d28" fill="none" stroke-width="2"/></g>
+ <g fill="${skin}" class="hands"><ellipse cx="22" cy="78" rx="10" ry="6"/><ellipse cx="78" cy="78" rx="10" ry="6"/></g></svg>`
+}
+function liveLabel(e){
+ const action={post:e.ante?'Ante':'Blind',raise:e.b.length&&!e.cost?'Bet':'Raise to',fold:'Fold',check:'Check',call:'Call'}[e.a]
+ return (e.x&&e.stack===e.x?'All in':action)+(e.x?' '+(e.to||e.x):'')
+}
+function layout(n,i){
+ const map={9:[[50,83],[22,81],[9,55],[12,25],[35,14],[65,14],[88,25],[91,55],[78,81]],
+ 8:[[50,83],[20,78],[9,46],[20,18],[50,13],[80,18],[91,46],[80,78]],
+ 6:[[50,83],[15,70],[15,26],[50,14],[85,26],[85,70]]}
+ return map[n][i]
+}
+function displayedEvents(game){
+ if(game.stage==='deal')return []
+ const n=game.events.filter(e=>e.ante).length
+ if(game.stage==='ante')return game.events.slice(0,n)
+ if(game.stage==='sb')return game.events.slice(0,n+1)
+ return game.events
+}
+let lastScene=null
+function scene(game,preview=false){
+ const n=game.stacks.length,done=game.done&&game.saved
+ const ev=preview?[]:displayedEvents(game)
+ const last=ev.at(-1),remaining=game.order.filter(i=>!game.out[i])
+ const reveal=!preview&&remaining.length>1&&game.done&&(done||game.stage==='street')
+ const actor=game.done||game.stage||preview?-1:game.actor
+ const pot=ev.reduce((s,e)=>s+e.x,0)
+ const prior=lastScene
+ const same=prior?.game===game&&prior.hand===game.num
+ const fresh=!preview&&(!same||prior.stage!==game.stage||prior.events!==ev.length||prior.visible!==game.visible)
+ const flip=reveal&&(!same||!prior.reveal)
+ if(!preview)lastScene={game,hand:game.num,stage:game.stage,events:ev.length,visible:game.visible,reveal}
+ const motion=fresh?(game.stage==='deal'?'dealing':game.stage==='street'?'street'+game.visible:''):''
+ const chips=!preview&&!done&&pot?'<span class="potRack">'+towers(pot)+'</span>':''
+ return `<div class="room ${game.finalTable||atSoloFinalTable(game)?'finalTableFelt':''} ${motion}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail></div>
+ <div class=centerfelt><small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=community>${display(preview?[]:game.board.slice(0,game.visible),5)}</div>
+ <div class=announce>${preview?n+' seats':done?'Hand complete':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='ante'?'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0?'Your move':names[actor]+' is thinking…'}</div></div>
+ ${game.order.map(i=>{
+  const [x,y]=layout(n,i),fold=game.out[i],won=done&&game.awards[i],turn=i===actor
+  const e=ev.findLast(m=>m.i===i)
+  const recent=e&&e===last&&['action','sb','bb'].includes(game.stage)
+  const faced=!preview&&(i===0||reveal&&!fold)
+  const stack=game.stacks[i]-(game.done&&!done?game.awards[i]:0)+sum(game.events.filter(m=>m.i===i&&m.a==='post'&&!ev.includes(m)).map(m=>m.x))
+  const label=won?'Won '+won:turn?i?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
+  return `<div class="person ${turn?'turn':''} ${fold?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
+  <div class="pockets ${flip&&i&&faced?'showdown':''}">${fold&&i&&(!recent||!fresh)?'':faced?display(game.hole[i]):'<i></i><i></i>'}</div>
+  <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span></div>
+  ${recent&&fresh&&e.x?'<div class=chip></div>':''}${won&&fresh?'<div class="chip wonChip"></div>':''}</div>${chipBank(stack,i,x,y,game.bb,preview)}`
+ }).join('')}</div>`
+}
+function previewScene(){
+ const n=+$('chairs').value||9
+ $('demo').innerHTML=scene({...tournament(+$('depth').value||50,24,n),events:[],button:0,order:Array.from({length:n},(_,i)=>i),out:[]},true)
+}
+function table(){
+ stopClock()
+ if(g?.field?.result)recordSeriesResult()
+ if(g?.buddy&&g.stage!=='quiz')return renderBuddy()
+ if(!g)return lobby()
+ syncNames()
+ previousTick=performance.now()
+ if(g.visible===undefined){g.visible=g.board.length;g.saved=g.done}
+ main.innerHTML='<div id=arena></div><section id=book></section>'
+ renderBook();paint()
+}
+function paint(){
+ const openPanels=Array.from(document.querySelectorAll?.('.fieldDesk details')||[],el=>el.open)
+ const ready=!g.stage&&!g.done&&!g.actor&&!paused
+ const bet=$('size')
+ const draft=ready&&bet&&bet.dataset?.hand===String(g.num)&&bet.dataset?.action===String(g.events.length)?bet.value:null
+ const o=options(g),ended=g.done&&g.saved
+ let controls=ended?`<div class=row>${btn(g.buddy?'Take Poker Buddy quiz →':g.finished?'New tournament':'Next hand →',g.buddy?"g.stage='';save();renderBuddy()":g.finished?'g=null;save();table()':'next()',true)} ${btn('Review hand','page(3)')} ${g.awards.map((x,i)=>x?names[i]+' received '+x:'').filter(Boolean).join(' · ')}</div>${revealFeedback()}`:ready?
+ `${sizingButtons(g,o)}<div class=row>${o.cost?btn('Fold',"move('fold')"):''}${btn(o.cost?'Call '+o.cost:'Check',"move('call')",true)}
+ ${o.raise?`<input aria-label="Total bet" inputmode=numeric type=number id=size data-hand=${g.num} data-action=${g.events.length} value="${draft??o.min}" min=${o.min} max=${o.max}>${btn(g.high?'Raise to':'Bet',"move('raise',+$('size').value)")}${btn('All in',"move('raise',"+o.max+")")}`:''}</div>`:
+ paused?'Paused · resume or step through the action.':'Watch the table · choose a player to make a read.'
+ if(canAutoDeal()&&!paused)controls='<div class="autoNext" style="--dealTime:'+dealDelay()+'ms">Next hand in '+(dealDelay()/1000)+'s</div>'+controls
+ if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
+ const events=displayedEvents(g)
+ $('arena').innerHTML=`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar"><small>HAND ${g.num} · BLINDS ${g.bb/2}/${g.bb} · ${g.order.length} PLAYERS</small>
+ <button aria-pressed="${state.autoDeal!==false}" onclick="toggleDeal()">Auto-deal ${state.autoDeal===false?'off':'on'}</button>
+ ${speechButton()} <button onclick="openVoices()">Customize voices</button>
+ <button onclick="state.countLabels=!state.countLabels;save();paint()">${state.countLabels?'Hide counts':'Show counts'}</button>
+ <select aria-label="Play speed" onchange="changeSpeed(this.value)">${speeds(g.speed)}</select>
+ ${ended&&g.finished?'':btn(paused?'Resume':'Pause','playToggle()')+(!ended&&paused&&(g.actor||g.stage)?btn('Step','step()'):'')}${g.finished&&ended?'':btn('Leave table','leaveGame()')}</div>
+ <div id=voiceIssue role=status>${voiceIssue}</div>
+ <div class="grid match"><div>${scene(g)}<section class=controls>${controls}</section>${legended()}</div>
+ <div class=side><section><small>ACTION LOG</small><div class=log>${log(events)}</div>${ready?btn('Practice hint','hint()')+'<p id=answer></p>':''}</section>${tournamentPanel()}</div></div>`
+ document.querySelectorAll?.('.fieldDesk details').forEach((el,i)=>el.open=!!openPanels[i])
+ updateClock()
+ if(ended&&g.finished)scheduleSoloReview(g)
+ const l=document.querySelector('.log');l.scrollTop=l.scrollHeight
+ if(ended||g.stage==='action'&&g.out[focusSeat])renderBook()
+ schedule()
+}
+function leaveGame(){
+ silenceTable()
+ stopClock()
+ const f=g.field
+ const secured=f?.prizes[f.remaining-1]||0
+ const reason=f&&!f.result?'Retire now at the current field position for '+dollars(secured)+' virtual cash? The entry fee stays paid.':'End this tournament? Saved hands will remain.'
+ if(confirm(reason)){
+  if(f&&!f.result){
+   if(g.done&&!g.saved)settle()
+   if(!f.result)closeEntry(g,bank(),f.remaining,f.prizes[f.remaining-1]||0,true)
+  }
+  recordSeriesResult()
+  if(g.rival&&g.field?.result)saveRivalReport()
+  if(g.field?.result)state.lastTournamentReview=g.field.result
+  g=null;paused=false;save();table()
+ }else schedule()
+}

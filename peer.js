@@ -1,0 +1,506 @@
+// Manual signaling for one host and one guest. The host owns the in-memory room.
+const directFriends=(()=>{
+ const id=name=>document.getElementById(name)
+ const pending=new Map(),grants=new Map()
+ let hostRoom,guestSeat,connection,channel,mode,sequence=0
+ let leasing=false,leaseUntil=0,heartbeat=0,lastCheckpoint='',backup=null,lastGrant=0,savedCheckpoint=null,sendCheckpoint=false
+ const report=message=>{id('peerStatus').textContent=message}
+ const disconnect=()=>{
+  for(const reply of pending.values())reply({error:'Disconnected. Exchange new connection codes to resume.'})
+  pending.clear()
+ }
+ const diagnostics={connections:0,drops:0,hostRecoveries:0,route:'unknown',roundTrips:[],sent:0,received:0}
+ let connectedAt=0,linkUp=false
+ function connectionReport(){
+  const {connections,drops,hostRecoveries,route,roundTrips,sent,received}=diagnostics
+  const sorted=roundTrips.slice().sort((a,b)=>a-b)
+  const percentile=p=>sorted.length?sorted[Math.ceil(sorted.length*p)-1]:null
+  return {route,connections,drops,hostRecoveries,connectedSeconds:linkUp?Math.round((performance.now()-connectedAt)/1000):0,
+   roundTripSamples:sorted.length,medianMs:percentile(.5),p95Ms:percentile(.95),sentBytes:sent,receivedBytes:received}
+ }
+ async function measurePath(pc,data){
+  try{
+   const stats=await pc.getStats()
+   if(channel!==data||data.readyState!=='open')return
+   const rows=[...stats.values()]
+   const transport=rows.find(row=>row.type==='transport'&&row.selectedCandidatePairId)
+   const pair=transport?stats.get(transport.selectedCandidatePairId):rows.find(row=>row.type==='candidate-pair'&&row.nominated&&row.state==='succeeded')
+   if(!pair)return
+   const types=[stats.get(pair.localCandidateId)?.candidateType,stats.get(pair.remoteCandidateId)?.candidateType].filter(Boolean)
+   if(types.length===2){
+    diagnostics.route=types.includes('relay')?'TURN':types.join(' / ')
+    id('peerPath').textContent=types.includes('relay')?'Connection uses a TURN relay.':'Direct connection · '+types.join(' / ')+' candidates.'
+   }
+   if(Number.isFinite(pair.currentRoundTripTime)){
+    diagnostics.roundTrips.push(Math.round(1000*pair.currentRoundTripTime))
+    if(diagnostics.roundTrips.length>120)diagnostics.roundTrips.shift()
+   }
+   const stream=rows.find(row=>row.type==='data-channel'&&row.label==='river-friends')
+   diagnostics.sent=stream?.bytesSent??pair.bytesSent??0
+   diagnostics.received=stream?.bytesReceived??pair.bytesReceived??0
+   const report=connectionReport()
+   id('networkDetails').hidden=false
+   id('networkStats').textContent=(report.medianMs===null?'Measuring round trip…':'Median '+report.medianMs+' ms · 95th percentile '+report.p95Ms+' ms')+
+    ' · '+Math.ceil((report.sentBytes+report.receivedBytes)/1024)+' KB transferred · '+report.drops+' drops'
+  }catch{}
+ }
+ function linkLost(){
+  if(linkUp){diagnostics.drops++;linkUp=false}
+  disconnect()
+  id('peerPath').textContent=''
+  id('peerSetup').open=true
+  report('Connection lost. Keep both tabs open. Wait for recovery, then exchange fresh codes. If direct play fails, try a TURN relay.')
+ }
+ function becomeHost(snapshot,recovered=false){
+  if(recovered)diagnostics.hostRecoveries++
+  hostRoom=recovered?restoreRecoveryRoom(snapshot,Date.now(),room?.rev):Object.assign(Object.create(Room.prototype),snapshot)
+  hostRoom.chatAt=new Map()
+  guestSeat=hostRoom.players.find(player=>player.token!==token)?.token
+  mode='host'
+  leasing=false
+  grants.clear()
+  backup=null
+  id('peerRecoveryStatus').textContent=''
+  savedCheckpoint=null
+  id('peerRecovery').checked=false
+  id('peerRecovery').disabled=false
+  friendSession.removeItem('directSeat')
+  friendSession.directHostSeat=token
+  id('peerHandoff').hidden=channel?.readyState!=='open'
+  choose('host')
+  if(recovered)id('peerSetup').open=true
+  if(recovered){
+   const played=hostRoom.history?.[hostRoom.index(token)]||[]
+   const finalHand=played.at(-1)?.game.num||0
+   if(archive.id===hostRoom.matchId)archive.hands=archive.hands.filter(hand=>hand.game.num<=finalHand)
+  }
+  report(recovered?'Host recovered. Interrupted hands were redealt. Make a new offer to reconnect your friend.':'You are the host. Keep this tab open.')
+  request('poll')
+ }
+ function canHost(now){
+  if(!leasing||now<leaseUntil)return true
+  // A former authority stays fenced even if a delayed acknowledgment arrives.
+  leasing=false
+  grants.clear()
+  hostRoom=null
+  guestSeat=null
+  mode='guest'
+  friendSession.removeItem('directHostSeat')
+  friendSession.directSeat=token
+  id('peerHandoff').hidden=true
+  id('peerRecovery').disabled=false
+  id('peerRecovery').checked=false
+  connection?.close()
+  choose('guest')
+  report('Hosting paused after losing contact. Wait for your friend’s new offer.')
+  return false
+ }
+ function recoveryTick(){
+  const now=Date.now()
+  if(mode==='guest'&&backup&&now-lastGrant>=9500){
+   connection?.close()
+   becomeHost(backup,true)
+   return
+  }
+  if(mode!=='host'||!hostRoom||!leasing||!canHost(now)||channel?.readyState!=='open')return
+  const boundary=[hostRoom.matchId,...[hostRoom,hostRoom.split].filter(Boolean).map(table=>table.game?.num+'/'+(table.phase==='award'||table.phase==='finished')),hostRoom.side?.num,hostRoom.side?.done].join('/')
+  let snapshot=sendCheckpoint?savedCheckpoint:null
+  if(boundary!==lastCheckpoint){
+   try{snapshot=recoveryRoom(hostRoom,guestSeat,now)}
+   catch{}
+  }
+  const proposal={serial:++heartbeat,sent:now}
+  for(const [serial,sent] of grants)if(sent+4500<=now)grants.delete(serial)
+  grants.set(proposal.serial,now)
+  const message=JSON.stringify({lease:proposal.serial,checkpoint:snapshot})
+  try{
+   sendText(channel,connection,message)
+   if(snapshot){
+    lastCheckpoint=boundary
+    savedCheckpoint=snapshot
+    sendCheckpoint=false
+   }
+  }catch{report('Recovery checkpoint delayed. Keep both tabs open.')}
+ }
+ // Ordered data channel. Frame large history batches and checkpoints by byte size.
+ // Normal small messages retain the original JSON format.
+ function sendText(data,pc,text){
+  const limit=Math.min(pc.sctp?.maxMessageSize||16384,16384)
+  const bytes=new TextEncoder().encode(text)
+  if(bytes.length>2097152||data.bufferedAmount>4194304)throw Error('Connection busy. Wait for synchronization.')
+  if(bytes.length<=limit){data.send(text);return}
+  if(limit<1024)throw Error('The connection cannot carry the table update.')
+  for(let offset=0;offset<bytes.length;offset+=limit-1){
+   const end=Math.min(offset+limit-1,bytes.length)
+   const frame=new Uint8Array(1+end-offset)
+   frame[0]=end===bytes.length?1:0
+   frame.set(bytes.subarray(offset,end),1)
+   data.send(frame)
+  }
+ }
+ function receiveText(data){
+  data.binaryType='arraybuffer'
+  let decoder=null,total=0,parts=[]
+  return raw=>{
+   if(typeof raw==='string'&&!decoder)return raw
+   if(mode!=='guest'||!(raw instanceof ArrayBuffer)||raw.byteLength<2||raw.byteLength>16384||
+      (total+=raw.byteLength-1)>2097152){data.close();return}
+   const bytes=new Uint8Array(raw)
+   decoder??=new TextDecoder()
+   parts.push(decoder.decode(bytes.subarray(1),{stream:!bytes[0]}))
+   if(!bytes[0])return
+   const text=parts.join('')
+   decoder=null;total=0;parts=[]
+   return text
+  }
+ }
+ function settings(){
+  const relay=id('peerTurn').value.trim(),requireRelay=id('peerRelayOnly').checked
+  if(requireRelay&&!relay)throw Error('Enter a TURN URL or turn off relay-only mode.')
+  const iceServers=id('peerStun').checked&&!requireRelay?[{urls:'stun:stun.l.google.com:19302'}]:[]
+  if(relay){
+   if(!/^turns?:[^\s@]+$/i.test(relay))throw Error('Enter a turn: or turns: relay URL without embedded credentials.')
+   iceServers.push({urls:relay,username:id('peerTurnUser').value,credential:id('peerTurnPassword').value})
+  }
+  return {iceServers,iceTransportPolicy:requireRelay?'relay':'all'}
+ }
+ function gather(pc){
+  return new Promise(resolve=>{
+   const done=()=>{
+    pc.removeEventListener('icegatheringstatechange',check)
+    clearTimeout(timer)
+    resolve()
+   }
+   const check=()=>{if(pc.iceGatheringState==='complete')done()}
+   const timer=setTimeout(done,8500)
+   pc.addEventListener('icegatheringstatechange',check)
+   check()
+  })
+ }
+ function describeCandidates(pc){
+  const sdp=pc.localDescription.sdp
+  const relay=/ typ relay\b/.test(sdp),publicAddress=/ typ srflx\b/.test(sdp)
+  id('iceResult').textContent=relay?'Relay available.':publicAddress?'Public address found. Direct play may work.':
+   / typ host\b/.test(sdp)?'Local address only. For internet play try STUN or a TURN relay.':'No connection address found.'
+  if(pc.getConfiguration().iceTransportPolicy==='relay'&&!relay)throw Error('No relay address. Check the TURN URL and credentials on both devices.')
+  if(!/a=candidate:/.test(sdp))throw Error('No network path found. Check connectivity and try again.')
+ }
+ function openConnection(role){
+  const pc=new RTCPeerConnection(settings())
+  mode=role
+  disconnect()
+  connection?.close()
+  connection=pc
+  linkUp=false
+  diagnostics.route='unknown'
+  diagnostics.roundTrips=[]
+  diagnostics.sent=diagnostics.received=0
+  id('networkDetails').hidden=true
+  id('peerPath').textContent=''
+  id('outgoing').hidden=true
+  id('peerOutput').value=''
+  id('sharePeerCode').disabled=id('copyPeerCode').disabled=true
+  channel=null
+  pc.onconnectionstatechange=()=>{
+   if(connection!==pc)return
+   if(pc.connectionState==='connected'&&channel?.readyState==='open'){
+    if(!linkUp){
+     linkUp=true
+     connectedAt=performance.now()
+     diagnostics.connections++
+    }
+    report('Reconnected. Check the current turn before acting.')
+    if(token)request('poll')
+   }
+   if(['disconnected','failed','closed'].includes(pc.connectionState)){
+    linkLost()
+   }
+  }
+  return pc
+ }
+ function bindChannel(data,pc){
+  if(pc!==connection){data.close();return}
+  channel=data
+  data.onopen=async()=>{
+   sendCheckpoint=true
+   if(channel!==data)return
+   id('peerSetup').open=false
+   id('freshTable').hidden=true
+   id('peerInput').value=id('peerOutput').value=''
+   id('outgoing').hidden=true
+   choose(mode)
+   window.scrollTo(0,0)
+   report('Connected. '+(mode==='guest'?'Join the table or resume your seat.':'Your friend can now join.'))
+   if(mode==='guest'){
+    if(token)request('poll')
+    else entry()
+   }
+   diagnostics.connections++
+   linkUp=true
+   connectedAt=performance.now()
+   await measurePath(pc,data)
+  }
+  data.onclose=()=>{if(channel===data&&connection===pc&&pc.connectionState!=='closed')linkLost()}
+  const read=receiveText(data)
+  data.onmessage=event=>{
+   if(channel!==data)return
+   const text=read(event.data)
+   if(!text||mode==='host'&&text.length>4096)return
+   let packet
+   try{packet=JSON.parse(text)}catch{return}
+   if(mode==='guest'){
+    if(packet?.handoff&&packet.handoff.host===token)becomeHost(packet.handoff)
+    else if(Number.isSafeInteger(packet?.lease)){
+     if(packet.checkpoint?.host===token){
+      backup=packet.checkpoint
+      id('peerRecoveryStatus').textContent='This browser has a recovery checkpoint.'
+     }
+     if(backup){
+      lastGrant=Date.now()
+      data.send(JSON.stringify({leaseAck:packet.lease}))
+     }
+    }else pending.get(packet?.id)?.(packet.result)
+    return
+   }
+   if(!hostRoom||!canHost(Date.now()))return
+   if(leasing&&grants.has(packet?.leaseAck)){
+    leaseUntil=Math.max(leaseUntil,grants.get(packet.leaseAck)+4500)
+    grants.delete(packet.leaseAck)
+    return
+   }
+   if(!packet?.message||!Number.isSafeInteger(packet.id))return
+   const msg=packet.message
+   let result
+   try{
+    if(msg.op==='join'){
+     if(guestSeat)throw Error('The guest seat is already taken. Reconnect in the original guest tab.')
+     result=roomRequest(hostRoom,{...msg,token:hostRoom.invite},Date.now())
+     guestSeat=result.token
+     choose('host')
+     id('peerHandoff').hidden=false
+    }else{
+     if(!guestSeat||msg.token!==guestSeat||!['poll','move','chat','react'].includes(msg.op))throw Error('Guest action unavailable.')
+     result=roomRequest(hostRoom,msg,Date.now())
+    }
+   }catch(error){result={error:error.message}}
+   try{sendText(data,pc,JSON.stringify({id:packet.id,result}))}
+   catch{report('Sync delayed. Keep this tab open.') }
+  }
+ }
+ async function localCode(pc,description){
+  await pc.setLocalDescription(description)
+  await gather(pc)
+  describeCandidates(pc)
+  id('sharePeerCode').disabled=false
+  id('peerOutput').value=JSON.stringify(pc.localDescription)
+  id('copyPeerCode').disabled=false
+  id('outgoing').hidden=false
+  id('inviteLink').hidden=description.type!=='offer'||location.protocol!=='https:'
+  choose(mode)
+  id('networkOptions').open=false
+  if(!room?.game)id('outgoing').scrollIntoView({block:'nearest'})
+ }
+ function readCode(type){
+  const raw=id('peerInput').value.trim()
+  if(raw.length>65536)throw Error('Connection code is too long.')
+  let description
+  try{description=JSON.parse(unpackInvite(raw))}catch{throw Error('Paste the complete '+type+' code from your friend.')}
+  if(description?.type!==type||typeof description.sdp!=='string')throw Error('Paste the '+type+' code from your friend.')
+  return description
+ }
+ function choose(role){
+  const host=role==='host'
+  const waiting=host&&connection?.signalingState==='have-local-offer'
+  id('chooseHost').setAttribute('aria-pressed',String(host))
+  id('chooseGuest').setAttribute('aria-pressed',String(!host))
+  id('chooseHost').disabled=!!token&&!hostRoom
+  id('chooseGuest').disabled=!!hostRoom
+  id('hostNameField').hidden=!host||!!hostRoom
+  id('inputField').hidden=host&&!waiting
+  id('inputTitle').textContent=host?'Paste the answer from your friend':'Paste the invite code or link'
+  id('makeOffer').hidden=!host
+  id('makeOffer').textContent=waiting?'Replace invite':hostRoom?'Create reconnect invite':'Create invite'
+  id('makeOffer').classList.toggle('primary',!waiting)
+  id('applyAnswer').hidden=!waiting
+  id('applyAnswer').classList.add('primary')
+  id('makeAnswer').hidden=host
+  id('roleHelp').textContent=host?(waiting?'Send the invite privately. Keep this tab open, then paste the answer below.':'Choose your network, then create a private invite for one friend.'):
+   'Paste your friend’s invite, create an answer and send it back. Enter your name once the host connects.'
+  id('recoveryControls').hidden=!hostRoom||!guestSeat
+ }
+ // The invite goes in the URL fragment. Never put session tokens, a password or
+ // a relay configuration into a share link. Accepting always needs a user action.
+ function linkForOffer(){
+  return location.origin+location.pathname+'#river='+btoa(id('peerOutput').value).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+ }
+ function unpackInvite(raw){
+  if(!raw.includes('#river='))return raw
+  const encoded=raw.slice(raw.indexOf('#river=')+7)
+  if(!/^[a-zA-Z0-9_-]{1,65536}$/.test(encoded))throw Error('Copy the entire invitation again.')
+  return atob(encoded.replaceAll('-','+').replaceAll('_','/'))
+ }
+ function showInvite(){
+  if(!location.hash.startsWith('#river='))return
+  const raw=location.hash
+  history.replaceState(null,'',location.pathname+location.search)
+  if(hostRoom)return report('Open the invite in a separate tab.')
+  try{
+   const code=unpackInvite(raw)
+   if(JSON.parse(code)?.type!=='offer')throw Error()
+   id('peerInput').value=code
+   choose('guest')
+   report('Invite ready. Choose your network, then create an answer.')
+  }catch{report('Incomplete invitation. Ask the host for a fresh invite code.')}
+ }
+ function setup(){
+  setInterval(()=>{if(channel?.readyState==='open')measurePath(connection,channel)},5000)
+  id('saveNetwork').onclick=()=>{
+   const link=document.createElement('a')
+   link.href=URL.createObjectURL(new Blob([JSON.stringify(connectionReport(),null,2)],{type:'application/json'}))
+   link.download='river-network.json'
+   link.click()
+   setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+  }
+  id('chooseHost').onclick=()=>choose('host')
+  id('chooseGuest').onclick=()=>choose('guest')
+  id('inviteLink').onclick=async()=>{
+   try{await navigator.clipboard.writeText(linkForOffer());report('Private link copied. Wait for your friend’s answer.')}
+   catch{report('Copy unavailable. Send the invite code instead.')}
+  }
+  window.addEventListener('hashchange',showInvite)
+  id('sharePeerCode').hidden=!navigator.share
+  id('sharePeerCode').onclick=async()=>{
+   try{await navigator.share(id('inviteLink').hidden?{text:id('peerOutput').value}:{url:linkForOffer()})}
+   catch(error){if(error.name!=='AbortError')report('Sharing unavailable. Copy the code instead.')}
+  }
+  id('checkPath').onclick=async()=>{
+   let probe
+   id('checkPath').disabled=true
+   id('iceResult').textContent='Checking this device…'
+   try{
+    probe=new RTCPeerConnection(settings())
+    probe.createDataChannel('probe')
+    await probe.setLocalDescription(await probe.createOffer())
+    await gather(probe)
+    describeCandidates(probe)
+   }catch(error){id('iceResult').textContent=error.message}
+   finally{probe?.close();id('checkPath').disabled=false}
+  }
+  id('copyPeerCode').onclick=async()=>{
+   const output=id('peerOutput')
+   try{await navigator.clipboard.writeText(output.value);report('Code copied. Send it privately to your friend.')}
+   catch{output.select();report('The code is selected. Use your device’s Copy command.')}
+  }
+  if(typeof RTCPeerConnection==='undefined'){
+   report('This browser does not support direct play. Use a browser with WebRTC enabled.')
+   for(const key of ['checkPath','makeOffer','makeAnswer','applyAnswer'])id(key).disabled=true
+   return
+  }
+  const controls=['makeOffer','makeAnswer','applyAnswer'].map(id)
+  function wrap(action,replace=false){
+   return async()=>{
+    if(replace&&channel?.readyState==='open'&&connection?.connectionState==='connected'&&
+      !confirm('Replace this active connection? Both players will need to exchange new codes.'))return
+    id('peerSetup').open=true
+    controls.forEach(button=>button.disabled=true)
+    try{await action()}
+    catch(error){report('Connection setup failed. '+error.message)}
+    finally{controls.forEach(button=>button.disabled=false)}
+   }
+  }
+  id('makeOffer').onclick=wrap(async()=>{
+   if(mode==='guest'&&token)throw Error('Use a separate tab to host a new game.')
+   if(!hostRoom){
+    const fresh=new Room()
+    token=fresh.join(fresh.host,id('peerName').value)
+    hostRoom=fresh
+    friendSession.directHostSeat=token
+    await request('poll')
+   }
+   id('peerInput').value=''
+   const pc=openConnection('host')
+   bindChannel(pc.createDataChannel('river-friends'),pc)
+   report('Gathering the offer…')
+   await localCode(pc,await pc.createOffer())
+   report('Send your offer code privately. Paste the answer you receive, then apply it.')
+  },true)
+  id('makeAnswer').onclick=wrap(async()=>{
+   if(hostRoom)throw Error('Use a separate tab to join another game.')
+   choose('guest')
+   const offer=readCode('offer'),pc=openConnection('guest')
+   pc.ondatachannel=event=>bindChannel(event.channel,pc)
+   await pc.setRemoteDescription(offer)
+   report('Gathering the answer…')
+   await localCode(pc,await pc.createAnswer())
+   report('Send the answer code privately. Wait for the host to apply it.')
+  },true)
+  id('applyAnswer').onclick=wrap(async()=>{
+   if(mode!=='host'||!connection)throw Error('Create an offer first.')
+   await connection.setRemoteDescription(readCode('answer'))
+   report('Connecting… Recreate the offer if the connection fails.')
+  })
+  id('peerRecovery').onchange=()=>{
+   if(!id('peerRecovery').checked)return
+   try{
+    if(!hostRoom||channel?.readyState!=='open')throw Error('Connect the guest first.')
+    recoveryRoom(hostRoom,guestSeat,Date.now())
+    if(!hostRoom.split&&!hostRoom.side&&hostRoom.phase!=='award'&&hostRoom.phase!=='finished')throw Error('Enable recovery once a single-table hand finishes.')
+    leasing=true
+    leaseUntil=Date.now()+4500
+    lastCheckpoint=''
+    id('peerRecovery').disabled=true
+    recoveryTick()
+    report('Automatic recovery enabled. A disconnected host stops accepting moves.')
+   }catch(error){
+    id('peerRecovery').checked=false
+    report(error.message)
+   }
+  }
+  setInterval(recoveryTick,900)
+  id('peerHandoff').onclick=wrap(async()=>{
+   if(!hostRoom||channel?.readyState!=='open')throw Error('Connect the guest first.')
+   const next=handoffRoom(hostRoom,guestSeat,Date.now())
+   const payload=JSON.stringify({handoff:next})
+   sendText(channel,connection,payload)
+   hostRoom=null
+   guestSeat=null
+   mode='guest'
+   leasing=false
+   backup=null
+   id('peerRecovery').disabled=false
+   id('peerRecovery').checked=false
+   friendSession.removeItem('directHostSeat')
+  friendSession.directSeat=token
+   id('peerHandoff').hidden=true
+   choose('guest')
+   report('Hosting passed to your friend. You are still in the game.')
+  })
+  mode=token?'guest':undefined
+  choose(mode||'host')
+  showInvite()
+  if(token){
+   report('Resume your seat with a new invite from the current host. To start a different game, open a fresh tab.')
+   id('freshTable').hidden=false
+  }
+ }
+ function call(message){
+  if(hostRoom){
+   if(!canHost(Date.now()))throw Error('Waiting for the new host.')
+   if(leasing&&message.op==='rematch')return {error:'Open a fresh Direct Friends tab to start a new room after a recovery-enabled game.'}
+   try{
+    const result=roomRequest(hostRoom,message,Date.now())
+    if(message.op==='remove'){guestSeat=null;id('peerHandoff').hidden=true}
+    return result
+   }catch(error){return {error:error.message}}
+  }
+  if(channel?.readyState!=='open')throw Error('Direct connection unavailable.')
+  return new Promise(resolve=>{
+   const id=++sequence
+   const timeout=setTimeout(()=>finish({error:'Request timed out. The next sync will check the table.'}),4000)
+   function finish(result){clearTimeout(timeout);pending.delete(id);resolve(result)}
+   pending.set(id,finish)
+   try{channel.send(JSON.stringify({id,message}))}catch{finish({error:'Direct connection lost.'})}
+  })
+ }
+ return {setup,call,connectionReport,ready:()=>!!hostRoom||channel?.readyState==='open'}
+})()
