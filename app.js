@@ -330,7 +330,7 @@ function styleView(source='Practice'){
 function friendsPage(){
  if(webEdition){
   main.innerHTML=title('EXPERIMENTAL · PRIVATE INVITE','Play with a friend')+`<div class=grid><section><h2>Invite up to 17 trusted friends</h2>
-  <p>Host up to two 8- or 9-seat tables. Create a separate invite for each player and apply their answer before inviting the next. Exchange codes privately and keep both tabs open.</p>
+  <p>Host up to two 8- or 9-seat tables. Create one tournament link and send it privately to your group. Everyone joins with a display name. Keep your tabs open.</p>
   <p>Connection codes can reveal network addresses. The host controls the deck. Recovery can share hidden game state with the guest. Some networks need a relay. Use play chips only.</p>
   <a class=hostLink target="_blank" rel="noopener noreferrer" href="peer.html">Open Friends beta ↗</a>
   <p>Export completed hands before closing the table, then import them in History.</p></section><section>${friendDirectory()}</section></div>`

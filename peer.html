@@ -2,12 +2,17 @@
 <html lang=en class=peerPage><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <meta name=referrer content=no-referrer>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' wss://broker.hivemq.com:8884; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name=theme-color content="#0d151a"><link rel=icon href="river.svg?v=c175bf22dc30">
 <meta name=description content="Practice tournament poker, study your decisions and play with a trusted friend. Virtual chips only."><title>River • Friends</title>
 <link rel=stylesheet href="style.css?v=2d8b9f9046c9">
 <header><a class=homeMark href="./" target="_blank" rel="noopener"><strong>♠ River</strong></a><small>FRIENDS · BETA</small><div class=row id=audioTools></div></header>
-<main><p id=storageStatus role=status></p><div role=status id=network></div><div id=voiceIssue></div><div id=content></div>
+<main><p id=storageStatus role=status></p><div role=status id=network></div><div id=voiceIssue></div><section id=sharedJoin><small>FRIENDS · UP TO 18 PLAYERS</small><h2 id=sharedHeading>One link for your table</h2>
+<label>Display name<input id=sharedName maxlength=12 placeholder="Your name"></label>
+<button class=primary id=sharedStart>Create tournament link</button>
+<p class=note>Uses HiveMQ for encrypted introductions and Google STUN for address discovery. These services see connection metadata. Only share with trusted friends. Keep this tab open.</p></section>
+<section id=sharedOutput hidden><label>Private tournament link<input id=sharedURL readonly></label><button id=sharedCopy>Copy group link</button></section>
+<div id=content></div>
  <details id=tableChat class=chatPanel hidden><summary>Table chat</summary>
  <label><input id=chatMute type=checkbox style="display:inline;width:auto"> Mute table chat on this device</label>
  <div class=log id=chatMessages role=log aria-live=polite></div>
@@ -18,8 +23,8 @@
  <button type=button data-reaction="Congratulations">🎉 Congratulations</button></div>
  <p id=chatStatus role=status></p>
  <form id=chatForm><label>Message<input id=chatText maxlength=240 autocomplete=off required></label>
- <button>Send</button></form></details><details id=peerSetup class=connectionPanel open>
- <summary>Connect with a friend</summary>
+ <button>Send</button></form></details><details id=peerSetup class=connectionPanel>
+ <summary>Manual codes &amp; network options</summary>
  <div class=peerIntro><small>PRIVATE TABLE · UP TO 18 PLAYERS · TWO TABLES</small><h1>Play together</h1>
  <p>Keep this tab open. Exchange codes privately with someone you trust. Codes can reveal network addresses. The host controls the deck. Groups automatically connect to a standby player for recovery. Use trusted devices and keep tabs active.</p></div>
  <div class="row roleChoice"><button id=chooseHost aria-pressed=true>Host a game</button><button id=chooseGuest aria-pressed=false>Join a game</button></div>
@@ -50,5 +55,5 @@
  <button id=saveNetwork>Download network report</button></details></div></main>
 <footer>PLAY CHIPS ONLY · KEEP THE HOST BROWSER OPEN</footer>
 <script src="poker.js?v=25464da6ba09"></script><script src="reads.js?v=22e8a6479baa"></script><script src="studio.js?v=d3c7072e95a0"></script>
-<script src="voices.js?v=0d7f105318d1"></script><script src="arena.js?v=f637e28b1203"></script><script src="circuit.js?v=bdfeab1fa95f"></script><script src="room.js?v=417485488ad0"></script><script src="peer.js?v=42a8f6927b35"></script><script src="training.js?v=9433d1c8bf7b"></script><script src="friends.js?v=c1b920e36c26"></script>
+<script src="voices.js?v=0d7f105318d1"></script><script src="arena.js?v=f637e28b1203"></script><script src="circuit.js?v=bdfeab1fa95f"></script><script src="room.js?v=417485488ad0"></script><script src="peer.js?v=5e56a875f21c"></script><script src="training.js?v=9433d1c8bf7b"></script><script src="friends.js?v=08829af95d81"></script>
 </html>

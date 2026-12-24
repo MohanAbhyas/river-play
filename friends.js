@@ -225,7 +225,7 @@ function renderLobby(){
  ${host&&!directMode?`<h2>Invite friends</h2><p>Send the private link to friends on your trusted network. Anyone with it can join until you start.</p>
  <label>HOST ADDRESS<select id=address></select></label>
  <div class=row><input id=share readonly aria-label="Join link"><button id=copyLink>Copy invite</button></div>
- <p class=note id=copyStatus></p>`:host?(n>=2?'<p>Open Connect with a friend and create a fresh invite for each additional seat.</p>':'<p>Use the connection controls below to invite your friend.</p>'):'<p>The host will start the tournament. Keep this tab open.</p>'}
+ <p class=note id=copyStatus></p>`:host?(n>=2?'<p>Share the tournament link above or use manual invitations.</p>':'<p>Use the connection controls below to invite your friend.</p>'):'<p>The host will start the tournament. Keep this tab open.</p>'}
  </section><section><small>NO-LIMIT HOLD’EM</small>
  ${host?`<h2>Table setup</h2>
  <div class=two><label>TABLES<select id=friendTables><option value=1>Single table</option><option value=2>Two tables · ${group?'balanced field':'humans together'}</option>${n===2?'<option value=3>Two tables · one human per table</option>':''}</select></label><label>SEATS<select id=capacity><option>9</option><option>8</option></select></label>

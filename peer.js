@@ -350,7 +350,8 @@ const directFriends=(()=>{
   peerPC.set(data,pc)
   data.onopen=async()=>{
    sendCheckpoint=true
-   if(channel!==data)return
+   if(channel!==data&&!automatic.has(data))return
+   id('sharedJoin').hidden=true
    id('peerSetup').open=false
    id('freshTable').hidden=true
    id('peerInput').value=id('peerOutput').value=''
@@ -371,7 +372,7 @@ const directFriends=(()=>{
   data.onclose=()=>{if(channel===data&&connection===pc&&pc.connectionState!=='closed')linkLost()}
   const read=receiveText(data)
   data.onmessage=event=>{
-   if(channel!==data&&!seated.has(data))return
+   if(channel!==data&&!seated.has(data)&&!automatic.has(data))return
    const text=read(event.data)
    if(!text||mode==='host'&&text.length>65536)return
    let packet
@@ -414,7 +415,7 @@ const directFriends=(()=>{
      choose('host')
      id('peerHandoff').hidden=hostRoom.players.length!==2
     }else{
-     if(!seated.has(data)&&channel===data&&msg.token!==hostRoom.host&&hostRoom.players.some(p=>p.token===msg.token)){
+     if(!seated.has(data)&&(channel===data||automatic.has(data))&&msg.token!==hostRoom.host&&hostRoom.players.some(p=>p.token===msg.token)){
       for(const [other,seat] of seated)if(seat===msg.token)seated.delete(other)
       seated.set(data,msg.token)
       if(successor&&msg.token!==successor)prepareSeat(msg.token)
@@ -497,7 +498,163 @@ const directFriends=(()=>{
    report('Invite ready. Choose your network, then create an answer.')
   }catch{report('Incomplete invitation. Ask the host for a fresh invite code.')}
  }
+ // MQTT 3.1.1 clean sessions, QoS 0. Only encrypted ICE descriptions cross
+ // this transport. Topic names and the invitation key are independent.
+ async function rendezvous(secret,hosting,name){
+  const bytes=s=>new TextEncoder().encode(s),decode=b=>new TextDecoder().decode(b)
+  const raw=Uint8Array.from(secret.match(/../g),x=>parseInt(x,16))
+  const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt'])
+  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',raw))
+  const topic='river/v1/'+Array.from(hash.slice(0,16),b=>b.toString(16).padStart(2,'0')).join('')
+  const client=roomKey().slice(0,20),listen=topic+'/'+(hosting?'host':client)
+  const str=s=>[s.length>>8,s.length&255,...bytes(s)]
+  const answers=new Map()
+  let stop=false,offer,guestPC
+  function connect(){
+   if(stop||hosting&&!hostRoom)return
+   const ws=new WebSocket('wss://broker.hivemq.com:8884/mqtt','mqtt')
+   ws.binaryType='arraybuffer'
+   let pending=new Uint8Array(),ready=false
+   function send(type,data){
+    if(ws.readyState!==1)return
+    const header=[type]
+    let n=data.length
+    do{header.push((n%128)+(n>=128?128:0));n>>=7}while(n)
+    ws.send(Uint8Array.from([...header,...data]))
+   }
+   async function publish(dest,description){
+    const iv=crypto.getRandomValues(new Uint8Array(12))
+    const msg=bytes(JSON.stringify({client,description,time:Date.now()}))
+    const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,msg)
+    send(48,[...str(topic+'/'+dest),...iv,...new Uint8Array(encrypted)])
+   }
+   async function receive(body){
+    const start=2+body[0]*256+body[1]
+    if(decode(body.slice(2,start))!==listen)return
+    const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:body.slice(start,start+12)},key,body.slice(start+12))
+    const {client:from,description:d,time}=JSON.parse(decode(clear))
+    if(!/^[a-f0-9]{20}$/.test(from)||Math.abs(time-Date.now())>120000)return
+    if(!hosting){
+     if(d.type==='answer'&&guestPC?.signalingState==='have-local-offer')await guestPC.setRemoteDescription(d)
+     return
+    }
+    if(!hostRoom||d.type!=='offer')return
+    if(answers.has(from)){
+     const cached=answers.get(from)
+     if(cached)await publish(from,cached)
+     return
+    }
+    if(answers.size>=36)return
+    answers.set(from,null)
+    const pc=new RTCPeerConnection(settings())
+    setTimeout(()=>{answers.delete(from);if(pc.connectionState!=='connected')pc.close()},60000)
+    pc.ondatachannel=e=>{
+     if(!hostRoom){pc.close();return}
+     connection=pc
+     automatic.add(e.channel)
+     bindChannel(e.channel,pc)
+     if(e.channel.readyState==='open')e.channel.onopen()
+    }
+    await pc.setRemoteDescription(d)
+    await pc.setLocalDescription(await pc.createAnswer())
+    await gather(pc)
+    answers.set(from,pc.localDescription)
+    await publish(from,pc.localDescription)
+   }
+   async function joined(){
+    ready=true
+    if(hosting){
+     id('sharedURL').value=location.origin+location.pathname+'#table='+secret
+     id('sharedOutput').hidden=false
+     return report('Link ready. Share the same link with every player.')
+    }
+    if(!guestPC){
+     guestPC=openConnection('guest')
+     const data=guestPC.createDataChannel('river-friends')
+     bindChannel(data,guestPC)
+     data.addEventListener('open',()=>{
+      stop=true;ws.close()
+      if(!token){id('nickname').value=name;id('takeSeat').requestSubmit()}
+     })
+     await guestPC.setLocalDescription(await guestPC.createOffer())
+     await gather(guestPC)
+     offer=guestPC.localDescription
+    }
+    if(offer)await publish('host',offer)
+   }
+   ws.onopen=()=>send(16,[...str('MQTT'),4,2,0,45,...str(client)])
+   ws.onmessage=event=>{
+    const incoming=new Uint8Array(event.data)
+    if(pending.length+incoming.length>100000)return ws.close()
+    pending=new Uint8Array([...pending,...incoming])
+    while(pending.length>=2){
+     let i=1,len=0,k=1,x
+     do{
+      if(i>=pending.length)return
+      if(i>4)return ws.close()
+      x=pending[i++];len+=(x&127)*k;k*=128
+     }while(x&128)
+     if(i+len>pending.length)return
+     const type=pending[0]>>4,body=pending.slice(i,i+len)
+     pending=pending.slice(i+len)
+     if(type===2)send(130,[0,1,...str(listen),0])
+     if(type===9)joined().catch(()=>report('Connection setup failed. Check network options and reload.'))
+     if(type===3)receive(body).catch(()=>{})
+    }
+   }
+   const ping=setInterval(()=>{
+    if(stop||hosting&&!hostRoom){ws.close();return}
+    if(ready)send(192,[])
+    if(!hosting&&offer&&guestPC.signalingState==='have-local-offer')publish('host',offer)
+   },hosting?20000:3500)
+   ws.onclose=()=>{
+    clearInterval(ping)
+    if(stop||hosting&&!hostRoom)return
+    report('Invite service disconnected. Retrying…')
+    setTimeout(connect,3500)
+   }
+   if(!hosting)setTimeout(()=>{
+    if(!stop){stop=true;ws.close();guestPC?.close();report('Could not connect. Check that the host is online and reload this link. Restricted networks may need TURN.')}
+   },45000)
+  }
+  connect()
+ }
+ const automatic=new WeakSet()
+ function sharedSetup(){
+  const match=location.hash.match(/^#table=([a-f0-9]{64})$/)
+  id('sharedName').value=friendLocal.friendName||''
+  if(match){
+   id('peerSetup').open=false
+   id('sharedStart').textContent='Join tournament'
+   id('sharedHeading').textContent='Join a private tournament'
+  }
+  id('sharedCopy').onclick=async()=>{
+   try{await navigator.clipboard.writeText(id('sharedURL').value);report('Link copied. Send privately to your group.')}
+   catch{id('sharedURL').select();report('Link selected. Use Copy.')}
+  }
+  id('sharedStart').onclick=async()=>{
+   try{
+    const name=nickname(id('sharedName').value)
+    if(hostRoom||channel?.readyState==='open')throw Error('Open a new tab for a different room.')
+    id('sharedStart').disabled=true
+    id('peerStun').checked=true
+    settings()
+    if(!match){
+     hostRoom=new Room()
+     hostRoom.direct=true
+     token=hostRoom.join(hostRoom.host,name)
+     mode='host'
+     friendSession.directHostSeat=token
+     await request('poll')
+    }
+    id('peerSetup').open=false
+    report(match?'Finding your host…':'Creating a private invite…')
+    await rendezvous(match?match[1]:roomKey()+roomKey().slice(0,16),!match,name)
+   }catch(e){id('sharedStart').disabled=false;report(e.message)}
+  }
+ }
  function setup(){
+  sharedSetup()
   setInterval(()=>{if(channel?.readyState==='open')measurePath(connection,channel)},5000)
   id('saveNetwork').onclick=()=>{
    const link=document.createElement('a')
