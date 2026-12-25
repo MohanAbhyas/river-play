@@ -41,8 +41,31 @@ function legended(){
 function syncNames(){
  for(let i=0;i<names.length;i++)names[i]=entrant(g?.ids?.[i]??i)
 }
+function gameName(variant){
+ return variant==='omaha'?'Pot-limit Omaha':variant==='pineapple'?'NL Pineapple':'NL Hold’em'
+}
+function gameLabel(game){
+ const format=game.field?.format||game.format
+ const cycle=Object.hasOwn(formats,format)?formats[format]:formats.holdem
+ const next=cycle[(cycle.indexOf(game.variant)+1)%cycle.length]
+ return gameName(game.variant)+(cycle.length>1?' · Next level → '+gameName(next):'')
+}
+function gamePicker(){
+ return `<label>GAME<select id=gameFormat>
+ <option value=holdem>No-limit Hold’em</option><option value=omaha>Pot-limit Omaha · 4 cards</option>
+ <option value=pineapple>No-limit Pineapple</option>
+ <optgroup label="Rotate each blind level"><option value=mixed>Hold’em / Omaha</option><option value=fruit>Hold’em / Pineapple</option>
+ <option value=triple>Hold’em / Omaha / Pineapple</option></optgroup></select></label>
+ <p class=note>Omaha uses exactly two hole cards and three board cards. In Pineapple, discard one of three before betting. Mixes switch on the first deal of each new level.</p>`
+}
+function antePicker(){
+ return '<option value=bba>Big blind · 1 BB from L1</option><option value=on>Individual · L3+</option><option value=off>None</option>'
+}
+function discardControls(hand,handler){
+ return `<strong>Discard one card before betting</strong><div class="row discardChoices">${hand.map((c,i)=>`<button onclick="${handler}('discard',${i})">Discard ${display([c])}</button>`).join('')}</div>`
+}
 function tournamentSettings(){
- return {seats:+$('chairs').value||9,tables:+$('fieldSize').value||1,stake:+$('stake').value||0,depth:+$('depth').value||50,seconds:+$('pace').value||300,antes:$('antes').value!=='off',breaks:$('breaks').value!=='off'}
+ return {seats:+$('chairs').value||9,tables:+$('fieldSize').value||1,stake:+$('stake').value||0,depth:+$('depth').value||50,seconds:+$('pace').value||300,format:$('gameFormat')?.value||'holdem',antes:$('antes').value==='bba'?'bba':$('antes').value!=='off',breaks:$('breaks').value!=='off'}
 }
 function bank(){
  return state.wallet??=wallet()
@@ -67,11 +90,11 @@ function lobbyUpdate(){
  <button class="primary register" ${f.cost>w.balance?'disabled':''} onclick="start()">${f.cost?'Enter for '+dollars(f.cost):'Deal first hand'} →</button>`
  $('previewStats').innerHTML=`<div><small>PLAYERS</small><b>${f.entries}</b></div><div><small>PRIZE POOL</small><b>${dollars(f.pool)}</b></div><div><small>PLACES PAID</small><b>${f.pool?f.prizes.length:0}</b></div><div><small>FIRST PLACE</small><b>${dollars(f.prizes[0])}</b></div>`
  $('structure').innerHTML=`<details><summary>Prize ladder &amp; blind schedule</summary>${payoutList(f)}
- <p>${s.seconds/60} min levels · ${s.antes?'Individual antes from level 3':'No ante'} · ${s.breaks?'30-second break every 4 levels':'No breaks'}</p>
+ <p>${s.seconds/60} min levels · ${s.antes==='bba'?'Big blind ante from level 1 · live blind first':s.antes?'Individual antes from level 3':'No ante'} · ${s.breaks?'30-second break every 4 levels':'No breaks'}</p>
  ${levelList({...s,level:1})}</details>`
 }
 function levelList(f){
- return '<div class=levels>'+BLINDS.map((b,i)=>'<div class="'+(i+1===f.level?'now':'')+'">L'+(i+1)+' &nbsp; '+num(b/2)+' / '+num(b)+(f.antes&&i>=2?' · '+blindInfo(f,i+1).ante+' ante':'')+'</div>').join('')+'</div>'
+ return '<div class=levels>'+BLINDS.map((b,i)=>'<div class="'+(i+1===f.level?'now':'')+'">L'+(i+1)+' &nbsp; '+num(b/2)+' / '+num(b)+(f.antes==='bba'||f.antes&&i>=2?' · '+blindInfo(f,i+1).ante+' ante':'')+'</div>').join('')+'</div>'
 }
 function lobby(){
  syncNames()
@@ -84,17 +107,18 @@ function lobby(){
  main.innerHTML=intro+`
  <div class="eventHeader row spread"><h2>Custom tournament</h2><div class=row><button onclick="setPreset(0)">Single table</button><button onclick="setPreset(1)">Turbo MTT</button><button onclick="setPreset(2)">Deep stack</button><button class=jumpSetup onclick="document.getElementById('fieldSize').focus()">Settings ↓</button></div></div>
  <div class="grid lobby"><div><div class=summaryStrip id=previewStats></div><div id=demo></div>${legended()}<div id=structure></div></div>
- <section class=setup><small>NO-LIMIT HOLD’EM · FREEZEOUT</small><h2>Event settings</h2>
- <label>FORMAT<select id=fieldSize onchange="lobbyUpdate()"><option value=1>Single table</option><option value=2>MTT · 2 tables</option><option value=3 selected>MTT · 3 tables</option><option value=5>MTT · 5 tables</option><option value=10>MTT · 10 tables</option></select></label>
+ <section class=setup><small>FREEZEOUT</small><h2>Event settings</h2>
+ ${gamePicker()}<label>TABLES<select id=fieldSize onchange="lobbyUpdate()"><option value=1>Single table</option><option value=2>MTT · 2 tables</option><option value=3 selected>MTT · 3 tables</option><option value=5>MTT · 5 tables</option><option value=10>MTT · 10 tables</option></select></label>
  <div class=two><label>SEATS<select id=chairs onchange="lobbyUpdate()"><option value=9>9-max</option><option value=8>8-max</option></select></label>
  <label>STACK<select id=depth onchange="lobbyUpdate()"><option value=50>50 BB</option><option value=20>20 BB</option><option value=100>100 BB</option></select></label>
  <label>VIRTUAL BUY-IN <select id=stake onchange="lobbyUpdate()" ${selectedSeriesEvent?'disabled':''}><option value=0>Free</option>${(selectedSeriesEvent?[]:[1,5,10,20,50,100,250,500]).map(v=>'<option value="'+v*100+'" '+(v===10?'selected':'')+'>$'+v+'</option>').join('')}</select></label>
  <label>LEVELS<select id=pace onchange="lobbyUpdate()">${[1,3,5,10,15,20,30].map(n=>'<option value="'+n*60+'" '+(n===5?'selected':'')+'>'+n+' min</option>').join('')}</select></label>
- <label>ANTE<select id=antes onchange="lobbyUpdate()"><option value=on>From L3</option><option value=off>None</option></select></label>
+ <label>ANTE<select id=antes onchange="lobbyUpdate()">${antePicker()}</select></label>
  <label>BREAKS<select id=breaks onchange="lobbyUpdate()"><option value=on>Every 4</option><option value=off>Off</option></select></label>
  <label>QUIZZES<select id=interval><option value=5>5 hands</option><option value=3>3 hands</option><option value=10>10 hands</option><option value=0>Off</option></select></label>
  <label>PLAY SPEED<select id=speed>${speeds()}</select></label></div>
- <label><input type=checkbox style="display:inline;width:auto" ${state.rivalEnabled?'checked':''} onchange="state.rivalEnabled=this.checked;save()"> Adaptive rival · learns from your hands</label>
+ <label><input type=checkbox style="display:inline;width:auto" ${state.rivalEnabled?'checked':''} onchange="state.rivalEnabled=this.checked;save()"> Adaptive rival · learns from Hold’em hands</label>
+ <p class=note>Quizzes and adaptive reads use Hold’em hands. Every game supports hand history and replay.</p>
  ${selectedSeriesEvent?'<p>Circuit event · Free entry. Winner receives reserved practice units.</p>':''}
  <div id=lobbyPrice></div><button class="register customize" onclick="openVoices()">Customize voices</button></section></div>`
  lobbyUpdate()
@@ -118,7 +142,7 @@ function clockLabel(f){
 }
 function blindLabel(f){
  const b=blindInfo(f)
- return 'L'+b.level+' · '+num(b.sb)+' / '+num(b.bb)+(b.ante?' · '+b.ante+' ante':'')
+ return 'L'+b.level+' · '+num(b.sb)+' / '+num(b.bb)+(b.ante?' · '+b.ante+(f.antes==='bba'?' BBA':' ante'):'')
 }
 function tourStrip(){
  const f=g.field
@@ -282,7 +306,7 @@ if(typeof document.addEventListener==='function'){
 
 function quickStart(){
  if(g||selectedSeriesEvent)return
- for(const [id,value] of Object.entries({fieldSize:1,chairs:9,stake:0,depth:50,interval:3,pace:180,speed:2,antes:'on',breaks:'off'}))$(id).value=String(value)
+ for(const [id,value] of Object.entries({fieldSize:1,chairs:9,stake:0,depth:50,interval:3,pace:180,speed:2,gameFormat:'holdem',antes:'bba',breaks:'off'}))$(id).value=String(value)
  start()
 }
 

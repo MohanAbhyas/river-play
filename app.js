@@ -88,18 +88,20 @@ const street=b=>['Preflop','','','Flop','Turn','River'][b.length]
 const pct=x=>Math.round(1000*x)/10+'%'
 function log(events,index){
  const actors=state.hands[index]?.players
- return events.map((e,k)=>`<div class=line>${street(e.b)} · ${index===undefined?names[e.i]:e.i?safeText(actors?.[e.i]||'Opponent '+e.i):'You'} ${e.ante?'ante':e.a==='raise'&&e.b.length&&!e.cost?'bet':e.a}${e.to?' to '+e.to:e.x?' '+e.x:''}
+ return events.map((e,k)=>`<div class=line>${street(e.b)} · ${index===undefined?names[e.i]:e.i?safeText(actors?.[e.i]||'Opponent '+e.i):'You'} ${e.bba?'BB ante':e.ante?'ante':e.a==='raise'&&e.b.length&&!e.cost?'bet':e.a}${e.to?' to '+e.to:e.x?' '+e.x:''}
  ${index!==undefined&&!e.i&&e.a!=='post'?btn('Review','review('+index+','+k+')'):''}</div>`).join('')
 }
 function hint(){
  let {cost}=options(g)
  const bettor=g.events.findLast(e=>e.a==='raise'&&e.b.length===g.board.length)
  const size=groupSize(g.order.length)
- const cap=g.paid[0]+cost
- const eligible=sum(g.paid.map(x=>Math.min(x,cap)))
+ const ante=g.events.find(e=>e.bba)
+ const paid=g.paid.map((x,i)=>i===ante?.i?x-ante.x:x)
+ const cap=paid[0]+cost
+ const eligible=sum(paid.map(x=>Math.min(x,cap)))+(ante?.x||0)
  const sample=bettor?profile(g.observations||[],bettor.i,size):null
  $('answer').textContent=cost?'You need '+pct(cost/(eligible+cost))+' if this call closes the action with no further bets. Consider raises behind and future costs.':'Checking is free. Before betting, identify worse hands that call or better ones that fold.'
- if(cost&&bettor?.i){
+ if(cost&&bettor?.i&&(!g.variant||g.variant==='holdem')){
   const s=sample
   $('answer').textContent+=' '+names[bettor.i]+' · '+(g.board.length===0?
    'First-in opens '+counts(s.open,s.first)+'. Re-raises '+counts(s.three,s.vs)+'. Compare the current action with the matching sample.':
@@ -138,6 +140,16 @@ function grade(i,j){
 }
 function review(i,k){
  let h=state.hands[i],e=h.events[k]
+ if(h.variant==='omaha'){
+  omahaLab()
+  $('omahaFirst').value=h.hole.join(' ')
+  $('omahaSecond').value=Object.values(h.shown||{})[0]?.join(' ')||''
+  $('omahaBoard').value=e.b.join(' ')
+  $('omahaPot').value=e.pot
+  $('omahaCost').value=e.cost
+  $('omahaStack').value=e.stack
+  return
+ }
  page(2,h.hole.join(' '),e.b.join(' '),e.pot,e.cost,e.a)
 }
 function lab(h='As Kh',b='Ah 7c 2d',pot=600,cost=200,action=''){
@@ -228,7 +240,7 @@ function renderHistory(limit=50){
   const player=i=>safeText(h.players?.[i]||(i===0?'You':'Seat '+i))
   const receipts=handReceipts(h).map(({i,x})=>`<div class=line>Uncalled bet returned · ${player(i)} received ${x}</div>`).join('')
   const busts=bustedSeats(h).map(player)
-  return `<details><summary>${safeText(h.source)}${Number.isSafeInteger(h.num)?' #'+h.num:''} · ${safeText(h.hole.join(' '))} / ${safeText(h.board.join(' '))} · ${safeText(h.net??'Imported')}</summary>
+  return `<details><summary>${safeText(h.source)}${Number.isSafeInteger(h.num)?' #'+h.num:''}${h.variant?' · '+gameName(h.variant):''} · ${safeText(h.hole.join(' '))} / ${safeText(h.board.join(' '))} · ${safeText(h.net??'Imported')}</summary>
   ${typeof h.tournament==='string'?'<p>Tournament · '+safeText(h.tournament)+'</p>':''}
   ${h.source==='Gambit'?btn('Coach this hand','openGambitCoach('+index+')'):''}${log(h.events,index)}${receipts}${busts.length?'<div class=line>Busted · '+busts.join(', ')+'</div>':''}</details>`
  }).join('')+(matches.length>limit?btn('Show more hands','renderHistory('+(limit+50)+')'):'')
@@ -263,7 +275,7 @@ async function ingest(){
  for(let h of rows){
  if(ids.has(h.id)){duplicates++;continue}
  const valid=a=>Array.isArray(a)&&a.every(c=>deck().includes(c))
- if(typeof h.id!=='string'||!valid(h.hole)||h.hole.length!==2||!valid(h.board)||![0,3,4,5].includes(h.board.length)||new Set([...h.hole,...h.board]).size!==2+h.board.length||!Array.isArray(h.events)||!h.events.length||!h.events.every(e=>valid(e.b)&&e.b.every((c,i)=>h.board[i]===c)&&['post','bet','raise','call','fold','check'].includes(e.a)&&[e.x,e.pot??0,e.cost??0,e.to??0,e.i].every(v=>Number.isFinite(v)&&v>=0)))throw Error('Invalid hand record')
+ if(typeof h.id!=='string'||!valid(h.hole)||h.hole.length!==(h.variant==='omaha'?4:2)||!valid(h.board)||![0,3,4,5].includes(h.board.length)||new Set([...h.hole,...h.board]).size!==h.hole.length+h.board.length||!Array.isArray(h.events)||!h.events.length||!h.events.every(e=>valid(e.b)&&e.b.every((c,i)=>h.board[i]===c)&&['post','bet','raise','call','fold','check'].includes(e.a)&&[e.x,e.pot??0,e.cost??0,e.to??0,e.i].every(v=>Number.isFinite(v)&&v>=0)))throw Error('Invalid hand record')
  if(!validHistoryMetadata(h))throw Error('Invalid hand details. Check hand numbers, seats, cards and payouts.')
  h.source=['Practice','Friends','Gambit','History'].includes(h.source)?h.source:'Device'
  h.events.forEach(e=>{e.cost??=0;e.pot??=0})
@@ -319,9 +331,9 @@ function riverEvidence(source){
 }
 function styleView(source='Practice'){
  const [patterns,strategy,evidence,total]=state.buddyScores||[0,0,0,0]
- let rows=state.hands.filter(h=>h.source===source).map(h=>h.events.filter(e=>!e.i&&!e.b.length&&e.a!=='post')).filter(a=>a.length)
+ let rows=state.hands.filter(h=>h.source===source&&(!h.variant||h.variant==='holdem')).map(h=>h.events.filter(e=>!e.i&&!e.b.length&&e.a!=='post')).filter(a=>a.length)
  let n=rows.length,v=rows.filter(a=>a.some(e=>['raise','call','bet'].includes(e.a))).length,r=rows.filter(a=>a.some(e=>e.a==='raise')).length
- main.innerHTML=title('PREFLOP  /  '+n+' HANDS WITH DECISIONS','Playing style')+`<section><small>POKER BUDDY · ${total} BREAKS</small><p>Reads ${patterns}/${total} · Strategy ${strategy}/${total} · Evidence ${evidence}/${total}</p></section><section><div class=row>${['Practice','Friends','Gambit','History','Device'].map(s=>btn(s,"styleView('"+s+"')",source===s)).join('')}</div>
+ main.innerHTML=title('HOLD’EM PREFLOP  /  '+n+' HANDS WITH DECISIONS','Playing style')+`<section><small>POKER BUDDY · ${total} BREAKS</small><p>Reads ${patterns}/${total} · Strategy ${strategy}/${total} · Evidence ${evidence}/${total}</p></section><section><div class=row>${['Practice','Friends','Gambit','History','Device'].map(s=>btn(s,"styleView('"+s+"')",source===s)).join('')}</div>
  <h2>Voluntary entry · ${n?pct(v/n):'—'} &nbsp; Preflop raise · ${n?pct(r/n):'—'}</h2>
  <p>${n<50?'Small sample. Treat this as a review prompt. ':''}${v-r} hands entered without raising. ${v&&r/v<.5?'Review passive entries. Separate big blind defenses from first-in limps. Try raising playable hands when first in outside the blinds.':'Review steals by position. Check whether you fold marginal hands early and open more often on the button.'}</p>${btn('Position drill','page(1,2)')}</section>`
  if(source==='Practice'||source==='Friends')main.innerHTML+=riverEvidence(source)

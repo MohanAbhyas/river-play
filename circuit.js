@@ -4,7 +4,7 @@ const playerPool='You Mira Otis Kai Lea Ash Dev Nia Jin Riya Sam Max Bea Ben Nee
 const entrant=id=>playerPool[id]||'P'+(id+1)
 function blindInfo(f,level=f.level){
  const bb=BLINDS[Math.min(level-1,BLINDS.length-1)]
- return {level,bb,sb:bb/2,ante:f.antes&&level>=3?Math.round(bb/10):0}
+ return {level,bb,sb:bb/2,ante:f.antes==='bba'?bb:f.antes&&level>=3?Math.round(bb/10):0}
 }
 function eventTerms(seats,tables,stake){
  if(![8,9].includes(seats)||![1,2,3,5,10].includes(tables)||!Number.isSafeInteger(stake)||stake<0||stake>10000000)throw Error('Invalid event settings')
@@ -41,7 +41,7 @@ function enterEvent(w,settings){
  const terms=eventTerms(seats,tables,stake)
  if(![20,50,100].includes(depth)||!Number.isInteger(seconds)||seconds<=0)throw Error('Invalid stack or level duration')
  const id=crypto.randomUUID()
- const f={...terms,id,remaining:terms.entries,level:1,seconds,elapsed:0,total:0,antes,breaks,
+ const f={...terms,format:settings.format,id,remaining:terms.entries,level:1,seconds,elapsed:0,total:0,antes,breaks,
   intermission:0,breakDue:false,outs:[],moves:0,news:[],others:[],totalChips:terms.entries*depth*20}
  function build(t){
   const game=tournament(depth,0,seats)
@@ -84,7 +84,8 @@ function startRound(t,f){
  t.initial=t.stacks.slice()
  t.wait=600+Math.random()*1400
  const level=blindInfo(f)
- deal(t,level.bb,level.ante)
+ t.variant=gameAt(f.format,f.level)
+ deal(t,level.bb,f.antes==='bba'?'bba':level.ante)
 }
 function tablesOf(home){return [home,...home.field.others]}
 function fieldCount(t){return t.stacks.filter(v=>v>0).length}

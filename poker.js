@@ -87,6 +87,18 @@ const sum=a=>a.reduce((x,y)=>x+y,0)
 function tournament(bb=50,level=8,seats=6){
  return {level,profiles:mix(Array.from({length:seats-1},(_,j)=>j%5)),observations:[],plans:{},stacks:Array(seats).fill(bb*20),button:seats-1,num:0,bb:20,finished:false}
 }
+const formats={
+ holdem:['holdem'],omaha:['omaha'],pineapple:['pineapple'],
+ mixed:['holdem','omaha'],fruit:['holdem','pineapple'],triple:['holdem','omaha','pineapple']
+}
+function gameAt(format,level){
+ const games=Object.hasOwn(formats,format)?formats[format]:formats.holdem
+ return games[(level-1)%games.length]
+}
+function pairPower(h){
+ const [a,b]=h.map(c=>ranks.indexOf(c[0])+2).sort((x,y)=>y-x)
+ return a/22+b/40+(a===b?.28:h[0][1]===h[1][1]?.065:0)+(a-b===1?.035:0)
+}
 function deal(g,blind,ante=0,draw){
  g.num++
  g.predictions={}
@@ -95,9 +107,11 @@ function deal(g,blind,ante=0,draw){
  while(!live.includes(g.button=(g.button+1)%g.stacks.length)){}
  let pos=live.indexOf(g.button),order=live.slice(pos).concat(live.slice(0,pos))
  let sb=order.length===2?order[0]:order[1],bb=order[2]??order[1]
+ const count=g.variant==='omaha'?4:g.variant==='pineapple'?3:2
  let d=mix(deck(),draw)
- Object.assign(g,{order,d,hole:g.stacks.map(()=>d.splice(0,2)),board:[],paid:Array(g.stacks.length).fill(0),bet:Array(g.stacks.length).fill(0),out:g.stacks.map(v=>!v),events:[],done:false,high:g.bb,min:g.bb,acted:Array(g.stacks.length).fill(null),actor:bb})
- if(ante)for(const i of order){
+ Object.assign(g,{order,d,hole:g.stacks.map(()=>d.splice(0,count)),board:[],paid:Array(g.stacks.length).fill(0),bet:Array(g.stacks.length).fill(0),out:g.stacks.map(v=>!v),events:[],done:false,high:g.bb,min:g.bb,acted:Array(g.stacks.length).fill(null),actor:bb})
+ g.discards=[]
+ if(ante&&ante!=='bba')for(const i of order){
   const x=Math.min(g.stacks[i],ante)
   g.stacks[i]-=x;g.paid[i]+=x
   g.events.push({i,a:'post',ante:true,x,b:[]})
@@ -107,15 +121,37 @@ function deal(g,blind,ante=0,draw){
   g.stacks[i]-=x;g.paid[i]+=x;g.bet[i]=x
   g.events.push({i,a:'post',x,b:[]})
  }
- advance(g)
+ // A short stack covers the live blind first. The ante belongs to the main pot.
+ if(ante==='bba'){
+  const x=Math.min(g.stacks[bb],g.bb)
+  g.stacks[bb]-=x;g.paid[bb]+=x
+  if(x)g.events.unshift({i:bb,a:'post',ante:true,bba:true,x,b:[]})
+ }
+ if(g.variant==='pineapple'){
+  g.discards=order.slice(1).concat(g.button)
+  g.actor=g.discards[0]
+ }else advance(g)
 }
 function options(g){
+ if(g.discards?.length)return {discard:true,cost:0,raise:false}
  let i=g.actor,max=g.stacks[i]+g.bet[i],cost=Math.min(g.stacks[i],Math.max(0,g.high-g.bet[i]))
- let raise=max>g.high&&(g.acted[i]===null||g.high-g.acted[i]>=g.min)&&g.order.some(j=>j!==i&&!g.out[j]&&g.stacks[j]+g.bet[j]>g.high)
- return {max,cost,raise,min:Math.min(max,g.high+g.min)}
+ const limit=g.high+sum(g.paid)+cost
+ const potCapped=g.variant==='omaha'&&limit<max
+ if(potCapped)max=limit
+ let raise=(!potCapped||max>=g.high+g.min)&&max>g.high&&(g.acted[i]===null||g.high-g.acted[i]>=g.min)&&g.order.some(j=>j!==i&&!g.out[j]&&g.stacks[j]+g.bet[j]>g.high)
+ return {...(potCapped?{potCapped}:{}),max,cost,raise,min:Math.min(max,g.high+g.min)}
 }
 function act(g,a,to){
  let i=g.actor,{cost,raise,min,max}=options(g)
+ if(g.discards?.length){
+  if(g.done||a!=='discard'||!Number.isInteger(to)||to<0||to>=3)throw Error('Choose one card to discard')
+  g.hole[i].splice(to,1)
+  g.discards.shift()
+  if(g.discards.length)g.actor=g.discards[0]
+  else{g.actor=g.order[2]??g.order[1];advance(g)}
+  return
+ }
+ if(a==='discard')throw Error('Discard phase ended')
  if(g.done||a==='raise'&&(!raise||!Number.isInteger(to)||to<min||to>max))throw Error('Invalid bet size')
  let x=a==='raise'?to-g.bet[i]:a==='fold'?0:cost
  g.events.push({i,a:a==='call'&&!cost?'check':a,x,b:g.board.slice(),pot:sum(g.paid),cost,stack:g.stacks[i],to:a==='raise'?to:undefined})
@@ -139,12 +175,15 @@ function advance(g){
   }
  }
  let prev=0,awards=Array(g.stacks.length).fill(0)
- for(let cap of [...new Set(g.paid)].sort((a,b)=>a-b)){
+ const ante=g.events.find(e=>e.bba)
+ const livePaid=g.paid.map((x,i)=>i===ante?.i?x-ante.x:x)
+ const scores=alive.length>1?g.hole.map((h,i)=>g.out[i]?0:g.variant==='omaha'?omahaRank(h,g.board):score(h.concat(g.board))):[]
+ for(let cap of [...new Set(livePaid)].sort((a,b)=>a-b)){
   if(!cap)continue
-  let pot=(cap-prev)*g.paid.filter(x=>x>=cap).length
+  let pot=(cap-prev)*livePaid.filter(x=>x>=cap).length+(prev?0:ante?.x||0)
   prev=cap
-  let pool=alive.filter(i=>g.paid[i]>=cap)
-  const value=i=>score(g.hole[i].concat(g.board))
+  let pool=alive.filter(i=>livePaid[i]>=cap)
+  const value=i=>scores[i]||0
   let winners=pool.filter(i=>value(i)===Math.max(...pool.map(value)))
   winners.sort((i,j)=>(i-g.button+g.stacks.length-1)%g.stacks.length-(j-g.button+g.stacks.length-1)%g.stacks.length)
   winners.forEach((i,k)=>awards[i]+=Math.floor(pot/winners.length)+Number(k<pot%winners.length))
@@ -164,6 +203,10 @@ const personalities=[
 ]
 function bot(g){
  const i=g.actor,h=g.hole[i],{cost,raise,min,max}=options(g)
+ if(g.discards?.length){
+  const strength=h.map((_,k)=>pairPower(h.filter((_,j)=>j!==k)))
+  return act(g,'discard',strength.indexOf(Math.max(...strength)))
+ }
  const [threshold,aggression,sticky,bluff]=personalities[g.types?.[i]??g.profiles?.[i-1]??Math.max(0,i-1)]
  const [a,b]=h.map(c=>ranks.indexOf(c[0])+2).sort((x,y)=>y-x)
  const pot=sum(g.paid),price=cost/(pot+cost)
@@ -172,7 +215,7 @@ function bot(g){
  let attack,defend,size
  if(!g.board.length){
   const raises=g.events.filter(e=>e.a==='raise').length
-  const power=a/22+b/40+(a===b?.28:h[0][1]===h[1][1]?.065:0)+(a-b===1?.035:0)
+  const power=Math.max(...h.flatMap((c,k)=>h.slice(k+1).map(d=>pairPower([c,d]))))-(h.length===4?.12:0)
   const late=i===g.button||g.order.length>3&&i===g.order.at(-1)
   const depth=(g.stacks[i]+g.bet[i])/g.bb
   const cutoff=threshold+Math.max(0,live-6)*.018+(raises?.11+Math.min(.14,(raises-1)*.07):0)
@@ -182,13 +225,17 @@ function bot(g){
   attack=defend&&(raises?power>.885||raises===1&&chance(bluff*.45):chance(aggression)||power>.87)
   size=depth<=10?max:raises?g.high*3:g.bb*2.4+Math.max(0,pot-1.5*g.bb)*.7
  }else{
-  const category=Math.floor(score(h.concat(g.board))/15**5)
+  const category=Math.floor((h.length===4?omahaRank(h,g.board):score(h.concat(g.board)))/15**5)
   const paired=h.filter(c=>g.board.some(x=>x[0]===c[0]))
   const top=Math.max(...g.board.map(c=>ranks.indexOf(c[0])+2))
   const pair=a===b||paired.length>0
   const topPair=a===b?a>=top:paired.some(c=>ranks.indexOf(c[0])+2===top)
-  const draw=g.board.length<5&&h.some(c=>h.concat(g.board).filter(x=>x[1]===c[1]).length===4)
-  const boardOnly=g.board.length===5&&score(g.board)===score(g.board.concat(h))
+  const draw=g.board.length<5&&h.some(c=>{
+   const suited=x=>x[1]===c[1]
+   const holes=h.filter(suited).length,community=g.board.filter(suited).length
+   return h.length===4?holes>=2&&community===2:holes+community===4
+  })
+  const boardOnly=h.length===2&&g.board.length===5&&score(g.board)===score(g.board.concat(h))
   const power=boardOnly?.18:category>=4?.96:category===3?.86:category===2&&pair?.75:topPair?.64:pair?.42:draw?.37:a===14?.22:.11
   const facingRaise=cost&&g.bet[i]>0
   defend=power+sticky+(Math.random()-.5)*.16>=.17+price*.85+(facingRaise?.15:0)
@@ -201,4 +248,4 @@ function bot(g){
  else act(g,cost&&!defend?'fold':'call')
 }
 
-if(typeof module!=='undefined')module.exports={tournament,deal,bot,act,options,cards,score,omahaShowdown,potLimitMaximum}
+if(typeof module!=='undefined')module.exports={formats,gameAt,tournament,deal,bot,act,options,cards,score,omahaShowdown,potLimitMaximum}

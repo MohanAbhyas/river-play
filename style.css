@@ -445,3 +445,18 @@ html:not(.peerPage) main{margin-top:24px}
 #storageStatus:empty{display:none}
 #storageStatus:not(:empty){background:#52361b;color:#ffdfab;border-radius:9px;padding:10px 14px}
 #freshTable{color:var(--mint)}
+
+/* Keep four ranks readable inside the rail, including portrait screens. */
+.room .pockets.many>*{flex:none;transform:none;margin:0}
+.room .pockets.many i+i{margin-left:-1.9cqw}
+.room .person:not(.hero) .pockets.many:has(.card){display:grid;grid-template-columns:repeat(2,auto);top:-9%}
+.room .hero .pockets.many{transform:rotate(2deg)}
+.room .hero .pockets.many .card{width:4.7cqw;font-size:2.2cqw}
+.discardChoices button{display:inline-flex;align-items:center;gap:5px;padding:6px}
+.discardChoices .card{font-size:18px;width:36px;height:44px;margin:0}
+@media(max-width:600px){
+ .room .pockets.many i+i{margin-left:-3.3cqw}
+ .room .person.hero .pockets.many .card{width:6.4cqw;font-size:3cqw}
+ .discardChoices{gap:4px}
+ .discardChoices button{font-size:12px}
+}

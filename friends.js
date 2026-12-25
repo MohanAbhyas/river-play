@@ -216,7 +216,7 @@ function friendLobbyRow(name,index,host){
 }
 function renderLobby(){
  const host=(room.owner??room.viewer===0),n=room.players.length,links=room.links||[],group=directMode&&n>2
- const old=['capacity','depth','pace','bots','friendTables','friendPaid'].map(id=>$(id)?.value)
+ const old=['capacity','depth','pace','bots','friendTables','friendPaid','gameFormat','antes'].map(id=>$(id)?.value)
  g=null;names.fill('')
  room.players.slice(0,9).forEach((s,i)=>names[i]=s)
  $('content').innerHTML=`<small>PRIVATE TABLE · ${n} / ${directMode?18:9} HUMAN SEATS CLAIMED</small><h1>Friends at the table</h1>
@@ -226,16 +226,16 @@ function renderLobby(){
  <label>HOST ADDRESS<select id=address></select></label>
  <div class=row><input id=share readonly aria-label="Join link"><button id=copyLink>Copy invite</button></div>
  <p class=note id=copyStatus></p>`:host?(n>=2?'<p>Share the tournament link above or use manual invitations.</p>':'<p>Use the connection controls below to invite your friend.</p>'):'<p>The host will start the tournament. Keep this tab open.</p>'}
- </section><section><small>NO-LIMIT HOLD’EM</small>
- ${host?`<h2>Table setup</h2>
+ </section><section><small>FREEZEOUT</small>
+ ${host?`<h2>Table setup</h2>${gamePicker()}
  <div class=two><label>TABLES<select id=friendTables><option value=1>Single table</option><option value=2>Two tables · ${group?'balanced field':'humans together'}</option>${n===2?'<option value=3>Two tables · one human per table</option>':''}</select></label><label>SEATS<select id=capacity><option>9</option><option>8</option></select></label>
- <label>BOTS<select id=bots></select></label>
+ <label>ANTE<select id=antes>${antePicker()}</select></label><label>BOTS<select id=bots></select></label>
  <label>STACK<select id=depth><option value=50>50 BB</option><option value=20>20 BB</option><option value=100>100 BB</option></select></label>
  <label>LEVELS<select id=pace>${[1,3,5,10,15].map(m=>'<option value="'+m*60+'" '+(m===5?'selected':'')+'>'+m+' min</option>').join('')}</select></label></div>
  <label id=friendPaidLabel hidden>Practice payout places<input id=friendPaid type=number min=0 value=0 step=1><small>Use 0 for no payout line. The bubble pauses both tables between hands.</small></label>
  ${group?'<p class=note>Group recovery starts automatically. Keep every device awake. A lost host can interrupt hands and cause a redeal.</p>':''}
  <p class=note id=fieldCount></p><button id=startRoom class="primary register">Start tournament →</button>`:'<h2>Waiting for host</h2>'}
- <p>30 seconds to act. A timeout checks when possible and folds otherwise. Antes begin at level 3. Last stack wins.</p></section></div>`
+ <p>30 seconds to act. A timeout checks when possible and folds otherwise. Pineapple discards automatically on timeout. Big blind ante starts at level 1, live blind first. Last stack wins.</p></section></div>`
  if(!host)return
  if(!directMode){
  links.forEach((link,i)=>$('address').add(new Option(i?new URL(link).hostname:'This Mac only',i)))
@@ -256,6 +256,8 @@ function renderLobby(){
  if(old[1])$('depth').value=old[1]
  if(old[2])$('pace').value=old[2]
  if(old[4]&&(old[4]!=='3'||n===2))$('friendTables').value=old[4]
+ if(old[6])$('gameFormat').value=old[6]
+ if(old[7])$('antes').value=old[7]
  if(old[5])$('friendPaid').value=old[5]
  if(group&&n>+$('capacity').value)$('friendTables').value='2'
  $('friendTables').options[0].disabled=n>9
@@ -281,7 +283,7 @@ function renderLobby(){
  $('capacity').onchange=()=>botOptions($('bots').value)
  $('friendTables').onchange=()=>botOptions($('bots').value)
  botOptions(group?0:old[3])
- $('startRoom').onclick=()=>request('start',{paid:$('friendTables').value==='1'?0:Number($('friendPaid').value),tables:$('friendTables').value==='1'?1:2,split:$('friendTables').value==='3',seats:+$('capacity').value,bots:+$('bots').value,depth:+$('depth').value,seconds:+$('pace').value})
+ $('startRoom').onclick=()=>request('start',{format:$('gameFormat').value,anteMode:$('antes').value,paid:$('friendTables').value==='1'?0:Number($('friendPaid').value),tables:$('friendTables').value==='1'?1:2,split:$('friendTables').value==='3',seats:+$('capacity').value,bots:+$('bots').value,depth:+$('depth').value,seconds:+$('pace').value})
 }
 function relative(info){
  if(info.watching)info={...info,seat:0}
@@ -291,7 +293,7 @@ function relative(info){
  names.fill('')
  rotate(info.names).forEach((name,i)=>names[i]=name)
  return {...a,watching:info.watching,online:true,finalTable:!!info.field?.final,ids,voiceKeys:info.names.map(x=>'friend:'+x),
-  stacks:rotate(a.stacks),hole:rotate(a.hole),out:rotate(a.out),awards:a.awards&&rotate(a.awards),
+  discardSeats:a.discardSeats?.map(index),stacks:rotate(a.stacks),hole:rotate(a.hole),out:rotate(a.out),awards:a.awards&&rotate(a.awards),
   button:index(a.button),actor:index(a.actor),order:a.order.map(index),events:a.events.map(e=>({...e,i:index(e.i)}))}
 }
 async function playMove(action,to){
@@ -320,9 +322,9 @@ function renderHand(){
  const event=g.events.at(-1)
  if(!first&&g.stage==='action'&&state.voices&&!document.hidden&&!document.querySelector('dialog[open]'))sayAtTable(liveLabel(event),g.ids[event.i])
  let controls=g.saved?g.awards.map((v,i)=>v?names[i]+' received '+num(v):'').filter(Boolean).join(' · '):'Watch the action'
- if(o)controls=`${sizingButtons(g,o)}<div class=row>${o.cost?'<button onclick="playMove(\'fold\')">Fold</button>':''}<button class=primary onclick="playMove('call')">${o.cost?'Call '+o.cost:'Check'}</button>
+ if(o)controls=o.discard?discardControls(g.hole[0],'playMove'):`${sizingButtons(g,o)}<div class=row>${o.cost?'<button onclick="playMove(\'fold\')">Fold</button>':''}<button class=primary onclick="playMove('call')">${o.cost?'Call '+o.cost:'Check'}</button>
  ${o.raise?`<input aria-label="Total bet" inputmode=numeric type=number id=size min=${o.min} max=${o.max} value=${o.min}>
- <button onclick="playMove('raise',+$('size').value)">${g.high?'Raise to':'Bet'}</button><button onclick="playMove('raise',${o.max})">All in</button>`:''}</div>`
+ <button onclick="playMove('raise',+$('size').value)">${g.high?'Raise to':'Bet'}</button><button onclick="playMove('raise',${o.max})">${o.potCapped?'Pot · '+o.max:'All in'}</button>`:''}</div>`
  const rank=room.finish||room.places[room.seat]
  if(rank)controls='You finished #'+rank+' · '+controls
  if(finished)controls+=' <button onclick="openFriendsReview()">Tournament review</button>'
@@ -332,7 +334,7 @@ function renderHand(){
   rank===1?'You won the tournament.':rank?'You finished #'+rank+'.':'The tournament has finished.',
   '<button onclick="congratulateWinner()">🎉 Send congratulations</button>'):''
  const finalBanner=!finished&&room.field?.final?finalTableBanner(room.game.stacks.filter(Boolean).length):''
- $('content').innerHTML=`${winPanel}${finalBanner}<div class="toolbar row friendTableBar"><small>${room.watching?'SPECTATING · ':''}TABLE ${room.field?.table||1} · HAND ${g.num} · ${g.bb/2} / ${g.bb}</small><b id=level></b><b id=clock></b>
+ $('content').innerHTML=`${winPanel}${finalBanner}<div class="toolbar row friendTableBar"><small>${room.watching?'SPECTATING · ':''}${gameLabel(g)} · TABLE ${room.field?.table||1} · HAND ${g.num} · ${g.bb/2} / ${g.bb}</small><b id=level></b><b id=clock></b>
  <button id=counts>${state.countLabels?'Hide':'Show'} counts</button></div>
  <div class="grid match"><div><div id=felt>${scene(g)}</div>
  <section class="controls ${o?'friendTurn':''}">${controls}</section>${legended()}</div>
@@ -397,7 +399,7 @@ function openHistory(){
   const pot=sum(h.events.map(e=>e.x))
   const net=h.awards[seat]-sum(h.events.filter(e=>e.i===seat).map(e=>e.x))
   const cardsText=cs=>cs.map(c=>c[0]+'♣♦♥♠'[suits.indexOf(c[1])]).join(' ')
-  $('handReview').innerHTML=`<h3>Hand ${h.num} · Blinds ${h.bb/2}/${h.bb}</h3>
+  $('handReview').innerHTML=`<h3>Hand ${h.num} · ${gameName(h.variant)} · Blinds ${h.bb/2}/${h.bb}</h3>
   <p>${h.hole[seat].length?'You · '+cardsText(h.hole[seat])+' · '+position(h.order,seat)+' · Net '+(net>0?'+':'')+net:'Spectating'}</p>
   <p>Board · ${cardsText(h.board)||'No flop'}<br>Pot · ${num(pot)}</p>
   <b>${h.awards.map((v,i)=>v?players[i]+' received '+num(v):'').filter(Boolean).join(' · ')}</b>

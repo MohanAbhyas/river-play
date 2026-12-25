@@ -141,7 +141,7 @@ function start(){
   event.game=g.field.id
   selectedSeriesEvent=null
  }
- if(state.rivalEnabled){
+ if(state.rivalEnabled&&!['omaha','pineapple'].includes(settings.format)){
   g.rival={brief:[],flop:[],attempts:0,pending:[]}
   refreshRivalEvidence(g.rival,state.hands)
  }
@@ -163,12 +163,12 @@ function next(){
 }
 function move(a,to){
  if(g.actor!==0||g.done||g.stage||paused||!tableOpen)return
- try{act(g,a,to);afterAction()}catch(e){alert(e.message)}
+ try{act(g,a,to);afterAction(a==='discard')}catch(e){alert(e.message)}
 }
-function afterAction(){
- g.stage='action'
+function afterAction(discard=false){
+ g.stage=discard?'discard':'action'
  const e=g.events.at(-1)
- if(state.voices)sayAtTable(liveLabel(e),g.ids?.[e.i]??e.i)
+ if(!discard&&state.voices)sayAtTable(liveLabel(e),g.ids?.[e.i]??e.i)
  save();paint()
 }
 function settle(){
@@ -177,8 +177,8 @@ function settle(){
  if(g.field)finishRound(g,bank())
  recordSeriesResult()
  const observation=structuredClone(publicHand(g))
- ;(g.observations??=[]).push(observation)
- const hand={id:crypto.randomUUID(),source:'Practice',num:g.num,tournament:g.field?.id,order:g.order.slice(),bb:g.bb,start:g.stacks.map((s,i)=>s+g.paid[i]-g.awards[i]),awards:g.awards.slice(),players:names.slice(0,g.stacks.length),hole:g.hole[0],board:g.board,events:g.events,net:g.awards[0]-g.paid[0],shown:observation.shown}
+ if(!g.variant||g.variant==='holdem')(g.observations??=[]).push(observation)
+ const hand={id:crypto.randomUUID(),source:'Practice',variant:g.variant,num:g.num,tournament:g.field?.id,order:g.order.slice(),bb:g.bb,start:g.stacks.map((s,i)=>s+g.paid[i]-g.awards[i]),awards:g.awards.slice(),players:names.slice(0,g.stacks.length),hole:g.hole[0],board:g.board,events:g.events,net:g.awards[0]-g.paid[0],shown:observation.shown}
  if(g.payoutSpot)hand.payoutSpot=g.payoutSpot
  completeRivalHand(g,hand)
  state.hands.unshift(hand)
@@ -188,7 +188,7 @@ function settle(){
  }
  if(g.field?.result)state.lastTournamentReview=g.field.result
  if(Object.keys(g.predictions||{}).length)focusSeat=Number(Object.keys(g.predictions)[0])
- scheduleBuddy()
+ if(!g.variant||g.variant==='holdem')scheduleBuddy()
  save()
 }
 function step(){
@@ -206,6 +206,10 @@ function step(){
    if(g.buddy){g.stage='quiz';save()}
   }else g.stage=''
  }else if(!g.done&&g.actor){
+  if(g.variant&&g.variant!=='holdem'){
+   const discard=!!g.discards?.length
+   bot(g);afterAction(discard);return
+  }
   const boardSize=g.board.length
   const adaptation=g.rival&&(boardSize===5?adaptiveRiverBet(g,g.rival.brief):
    boardSize===4?adaptiveStreetBet(g,g.rival.turn||[],4):boardSize===3?adaptiveStreetBet(g,g.rival.flop||[],3):null)
@@ -282,7 +286,7 @@ function avatar(i){
  <g fill="${skin}" class="hands"><ellipse cx="22" cy="78" rx="10" ry="6"/><ellipse cx="78" cy="78" rx="10" ry="6"/></g></svg>`
 }
 function liveLabel(e){
- const action={post:e.ante?'Ante':'Blind',raise:e.b.length&&!e.cost?'Bet':'Raise to',fold:'Fold',check:'Check',call:'Call'}[e.a]
+ const action={post:e.bba?'BB ante':e.ante?'Ante':'Blind',raise:e.b.length&&!e.cost?'Bet':'Raise to',fold:'Fold',check:'Check',call:'Call'}[e.a]
  return (e.x&&e.stack===e.x?'All in':action)+(e.x?' '+(e.to||e.x):'')
 }
 function layout(n,i){
@@ -315,16 +319,17 @@ function scene(game,preview=false){
  const chips=!preview&&!done&&pot?'<span class="potRack">'+towers(pot)+'</span>':''
  return `<div class="room ${game.finalTable||atSoloFinalTable(game)?'finalTableFelt':''} ${motion}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail></div>
  <div class=centerfelt><small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=community>${display(preview?[]:game.board.slice(0,game.visible),5)}</div>
- <div class=announce>${preview?n+' seats':done?'Hand complete':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='ante'?'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0&&!game.watching?'Your move':names[actor]+' is thinking…'}</div></div>
+ <div class=announce>${preview?n+' seats':done?'Hand complete':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='discard'?'Card discarded':game.stage==='ante'?last.bba?'Big blind ante':'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0&&!game.watching?game.discarding||game.discards?.length?'Choose a discard':'Your move':names[actor]+' is thinking…'}</div></div>
  ${game.order.map(i=>{
   const [x,y]=layout(n,i),fold=game.out[i],won=done&&game.awards[i],turn=i===actor
   const e=ev.findLast(m=>m.i===i)
   const recent=e&&e===last&&['action','sb','bb'].includes(game.stage)
   const faced=!preview&&(i===0&&!game.watching||reveal&&!fold)
+  const count=game.variant==='omaha'?4:game.discards?.includes(i)||game.discardSeats?.includes(i)?3:2
   const stack=game.stacks[i]-(game.done&&!done?game.awards[i]:0)+sum(game.events.filter(m=>m.i===i&&m.a==='post'&&!ev.includes(m)).map(m=>m.x))
   const label=won?'Won '+won:turn?i||game.watching?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
   return `<div class="person ${turn?'turn':''} ${fold?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
-  <div class="pockets ${flip&&i&&faced?'showdown':''}">${fold&&i&&(!recent||!fresh)?'':faced?display(game.hole[i]):'<i></i><i></i>'}</div>
+  <div class="pockets ${count>2?'many':''} ${flip&&i&&faced?'showdown':''}">${fold&&i&&(!recent||!fresh)?'':faced?display(game.hole[i]):'<i></i>'.repeat(count)}</div>
   <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span></div>
   ${recent&&fresh&&e.x?'<div class=chip></div>':''}${won&&fresh?'<div class="chip wonChip"></div>':''}</div>${chipBank(stack,i,x,y,game.bb,preview)}`
  }).join('')}</div>`
@@ -350,14 +355,14 @@ function paint(){
  const bet=$('size')
  const draft=ready&&bet&&bet.dataset?.hand===String(g.num)&&bet.dataset?.action===String(g.events.length)?bet.value:null
  const o=options(g),ended=g.done&&g.saved
- let controls=ended?`<div class=row>${btn(g.buddy?'Take Poker Buddy quiz →':g.finished?'New tournament':'Next hand →',g.buddy?"g.stage='';save();renderBuddy()":g.finished?'g=null;save();table()':'next()',true)} ${btn('Review hand','page(3)')} ${g.awards.map((x,i)=>x?names[i]+' received '+x:'').filter(Boolean).join(' · ')}</div>${revealFeedback()}`:ready?
+ let controls=ended?`<div class=row>${btn(g.buddy?'Take Poker Buddy quiz →':g.finished?'New tournament':'Next hand →',g.buddy?"g.stage='';save();renderBuddy()":g.finished?'g=null;save();table()':'next()',true)} ${btn('Review hand','page(3)')} ${g.awards.map((x,i)=>x?names[i]+' received '+x:'').filter(Boolean).join(' · ')}</div>${revealFeedback()}`:ready?o.discard?discardControls(g.hole[0],'move'):
  `${sizingButtons(g,o)}<div class=row>${o.cost?btn('Fold',"move('fold')"):''}${btn(o.cost?'Call '+o.cost:'Check',"move('call')",true)}
- ${o.raise?`<input aria-label="Total bet" inputmode=numeric type=number id=size data-hand=${g.num} data-action=${g.events.length} value="${draft??o.min}" min=${o.min} max=${o.max}>${btn(g.high?'Raise to':'Bet',"move('raise',+$('size').value)")}${btn('All in',"move('raise',"+o.max+")")}`:''}</div>`:
+ ${o.raise?`<input aria-label="Total bet" inputmode=numeric type=number id=size data-hand=${g.num} data-action=${g.events.length} value="${draft??o.min}" min=${o.min} max=${o.max}>${btn(g.high?'Raise to':'Bet',"move('raise',+$('size').value)")}${btn(o.potCapped?'Pot · '+o.max:'All in',"move('raise',"+o.max+")")}`:''}</div>`:
  paused?'Paused · resume or step through the action.':'Watch the table · choose a player to make a read.'
  if(canAutoDeal()&&!paused)controls='<div class="autoNext" style="--dealTime:'+dealDelay()+'ms">Next hand in '+(dealDelay()/1000)+'s</div>'+controls
  if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
  const events=displayedEvents(g)
- $('arena').innerHTML=`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar"><small>HAND ${g.num} · BLINDS ${g.bb/2}/${g.bb} · ${g.order.length} PLAYERS</small>
+ $('arena').innerHTML=`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar"><small>${gameLabel(g)} · HAND ${g.num} · BLINDS ${g.bb/2}/${g.bb} · ${g.order.length} PLAYERS</small>
  <button aria-pressed="${state.autoDeal!==false}" onclick="toggleDeal()">Auto-deal ${state.autoDeal===false?'off':'on'}</button>
  ${speechButton()} <button onclick="openVoices()">Customize voices</button>
  <button onclick="state.countLabels=!state.countLabels;save();paint()">${state.countLabels?'Hide counts':'Show counts'}</button>
@@ -365,7 +370,7 @@ function paint(){
  ${ended&&g.finished?'':btn(paused?'Resume':'Pause','playToggle()')+(!ended&&paused&&(g.actor||g.stage)?btn('Step','step()'):'')}${g.finished&&ended?'':btn('Leave table','leaveGame()')}</div>
  <div id=voiceIssue role=status>${voiceIssue}</div>
  <div class="grid match"><div>${scene(g)}<section class=controls>${controls}</section>${legended()}</div>
- <div class=side><section><small>ACTION LOG</small><div class=log>${log(events)}</div>${ready?btn('Practice hint','hint()')+'<p id=answer></p>':''}</section>${tournamentPanel()}</div></div>`
+ <div class=side><section><small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}</section>${tournamentPanel()}</div></div>`
  document.querySelectorAll?.('.fieldDesk details').forEach((el,i)=>el.open=!!openPanels[i])
  updateClock()
  if(ended&&g.finished)scheduleSoloReview(g)

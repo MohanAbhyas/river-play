@@ -12,6 +12,7 @@ async function importFriendsHand({game:a,names,seat,matchId}){
  requireHand(Number.isSafeInteger(a.bb)&&a.bb>0&&a.bb<=300000&&a.bb%2===0&&Array.isArray(a.order)&&a.order.length>=2&&a.order.every(validSeat))
  requireHand(Array.isArray(a.events)&&a.events.length>0&&a.events.length<5000&&Array.isArray(a.board)&&[0,3,4,5].includes(a.board.length))
  if(!a.order.includes(seat))return null // spectating after elimination
+ requireHand(['holdem','omaha','pineapple'].includes(a.variant??'holdem'))
  const paid=Array(n).fill(0)
  for(const e of a.events){
   requireHand(validSeat(e.i)&&chips(e.x)&&Array.isArray(e.b))
@@ -25,13 +26,14 @@ async function importFriendsHand({game:a,names,seat,matchId}){
  for(let i=0;i<n;i++){
   const publicCards=alive.length>1&&alive.includes(i)
   const cards=a.hole[i]
-  requireHand(Array.isArray(cards)&&cards.length===(publicCards||i===seat?2:0))
+  requireHand(Array.isArray(cards)&&cards.length===(publicCards||i===seat?a.variant==='omaha'?4:2:0))
   known.push(...cards)
   if(publicCards&&i!==seat)shown[map(i)]=cards.slice()
  }
  requireHand(known.every(c=>deck().includes(c))&&new Set(known).size===known.length)
- const sim={stacks:start.slice(),button:(a.button+n-1)%n,num:0}
- const ante=a.events.some(e=>e.ante)?Math.round(a.bb/10):0
+ // Pineapple history starts with the two retained cards. Discards stay private.
+ const sim={variant:a.variant==='omaha'?'omaha':'holdem',stacks:start.slice(),button:(a.button+n-1)%n,num:0}
+ const ante=a.events.some(e=>e.bba)?'bba':a.events.some(e=>e.ante)?Math.round(a.bb/10):0
  deal(sim,a.bb,ante,()=>0)
  requireHand(same(sim.order,a.order))
  // Forced posts may put everyone all-in. Re-run that settlement with the real board.
@@ -47,12 +49,12 @@ async function importFriendsHand({game:a,names,seat,matchId}){
    act(sim,e.a==='check'?'call':e.a,e.to)
   }
   const actual=sim.events[k]
-  requireHand(['i','a','x','ante','to','cost','pot','stack'].every(key=>e[key]===actual[key])&&same(actual.b,e.b))
+  requireHand(['i','a','x','ante','bba','to','cost','pot','stack'].every(key=>e[key]===actual[key])&&same(actual.b,e.b))
   if(e.timeout)requireHand(['check','fold'].includes(e.a))
   events.push({...actual,i:map(e.i),...(e.timeout?{timeout:true}:{})})
  }
  requireHand(sim.done&&sim.events.length===events.length&&same(sim.board,a.board)&&same(sim.out,a.out)&&same(sim.awards,a.awards)&&same(sim.stacks,a.stacks))
- const row={source:'Friends',num:a.num,bb:a.bb,order:a.order.map(map),players:rotate(names),hole:a.hole[seat].slice(),board:a.board.slice(),
+ const row={source:'Friends',...(a.variant?{variant:a.variant}:{}),num:a.num,bb:a.bb,order:a.order.map(map),players:rotate(names),hole:a.hole[seat].slice(),board:a.board.slice(),
   start:rotate(start),awards:rotate(a.awards),net:a.awards[seat]-paid[seat],shown,events}
  if(matchId!==undefined){
   requireHand(typeof matchId==='string'&&/^[a-f0-9]{48}$/.test(matchId))
@@ -72,7 +74,7 @@ function betFoldReview(hands,source,boardSize){
  const groups=new Map(),seen=new Set()
  if(!['Friends','Practice','Gambit'].includes(source))return []
  for(const h of hands){
-  if(h.source!==source||!h.id||seen.has(h.id)||!Array.isArray(h.order)||!h.order.includes(0))continue
+  if(h.variant&&h.variant!=='holdem'||h.source!==source||!h.id||seen.has(h.id)||!Array.isArray(h.order)||!h.order.includes(0))continue
   seen.add(h.id)
   const live=new Set(h.order)
   if(live.size!==h.order.length)continue
@@ -123,6 +125,7 @@ function handReceipts(hand){
  if(!['Practice','Friends'].includes(hand.source)||!Array.isArray(hand.awards))return []
  const contributions=new Map()
  for(const event of hand.events){
+  if(event.bba)continue
   contributions.set(event.i,(contributions.get(event.i)||0)+event.x)
  }
  const highest=[...contributions].sort((a,b)=>b[1]-a[1])
@@ -270,6 +273,12 @@ function eventCoaching(hands){
    first??=index
   }
   if(first===null)continue
+  if(hand.variant&&hand.variant!=='holdem'){
+   const omaha=hand.variant==='omaha'
+   allSpots.push({handIndex,index:first,priority:1,title:omaha?'Pot-limit Omaha':'Pineapple',
+    tip:omaha?'Use exactly two hole cards. Check which draws can make the nuts and how much you can raise after calling.':'Replay starts after your discard. Consider how often opponents who kept their best two cards can dominate your pair.'})
+   continue
+  }
   const event=hand.events[first]
   const prior=hand.events.slice(0,first)
   if(!event.b.length&&hand.order?.includes(0)&&!['BB','SB','BTN/SB'].includes(position(hand.order,0))&&prior.every(e=>e.a==='post'||e.a==='fold')){
@@ -354,12 +363,13 @@ function buildRivalPractice(hand,index){
  game.stacks=hand.start.slice()
  game.button=(hand.order[0]+size-1)%size
  game.types=Array.from({length:size},(_,seat)=>seat%5)
- const ante=hand.events.some(event=>event.ante)?Math.round(hand.bb/10):0
+ game.variant=hand.variant==='omaha'?'omaha':'holdem'
+ const ante=hand.events.some(event=>event.bba)?'bba':hand.events.some(event=>event.ante)?Math.round(hand.bb/10):0
  deal(game,hand.bb,ante)
  game.payoutSpot=hand.payoutSpot
  const known=new Set([...hand.hole,...target.b])
  const remaining=mix(deck().filter(card=>!known.has(card)))
- game.hole=hand.start.map((_,seat)=>seat===0?hand.hole.slice():remaining.splice(0,2))
+ game.hole=hand.start.map((_,seat)=>seat===0?hand.hole.slice():remaining.splice(0,hand.hole.length))
  game.d=[...target.b,...remaining]
  for(const [i,event] of hand.events.slice(0,index).entries()){
   if(game.events[i]){
@@ -478,7 +488,7 @@ function personalizedPlan(hands,source,completed=[]){
  const fresh=(hand,index)=>!completed.includes(JSON.stringify([source,hand.id,index]))
  const eligible=new Map()
  for(const hand of hands){
-  if(hand.source===source&&!eligible.has(hand.id))eligible.set(hand.id,hand)
+  if((!hand.variant||hand.variant==='holdem')&&hand.source===source&&!eligible.has(hand.id))eligible.set(hand.id,hand)
  }
  const priorities=[]
  for(const group of [3,4,5].flatMap(size=>recentFoldEvidence(hands,source,size))){
@@ -584,7 +594,7 @@ function coachingTrends(hands){
   buckets.get(key).answers.push(Number(mistake))
  }
  for(const hand of hands){
-  if(seen.has(hand.id))continue
+  if(hand.variant&&hand.variant!=='holdem'||seen.has(hand.id))continue
   seen.add(hand.id)
   const first=hand.events.findIndex(event=>event.i===0&&event.a!=='post')
   const opening=hand.events[first]
@@ -692,7 +702,7 @@ function renderTournamentCoach(root,hands,{source,finish,unavailable=0,history=h
    try{
     act(game,action,to)
     chosen||=action==='call'&&!cost?'check':action
-    runPracticeRival(game,briefs)
+    runPracticeRival(game,hand.variant&&hand.variant!=='holdem'?{skills:[]}:briefs)
     error=''
    }catch(failure){error=failure.message}
    paint()
@@ -742,7 +752,7 @@ function decisionSkillGroups(hands,source){
   groups.get(keyId).examples.push({hand,index,flag})
  }
  for(const hand of hands){
-  if(hand.source!==source||!hand.id||seen.has(hand.id)||!hand.order||!Array.isArray(hand.start))continue
+  if(hand.variant&&hand.variant!=='holdem'||hand.source!==source||!hand.id||seen.has(hand.id)||!hand.order||!Array.isArray(hand.start))continue
   seen.add(hand.id)
   const response=openResponse(hand),table=groupSize(hand.order.length)
   if(response){
@@ -942,7 +952,7 @@ function validHistoryMetadata(h){
  if(!h.events.every(e=>seat(e.i)&&(!h.order||h.order.includes(e.i))&&
    [0,3,4,5].includes(e.b.length)&&[e.x,e.stack??0,e.cost??0,e.to??0,e.pot??0].every(amount)))return false
  if(h.shown!=null&&(typeof h.shown!=='object'||Object.entries(h.shown).some(([i,cards])=>
-   !seat(+i)||!Array.isArray(cards)||cards.length>2||cards.some(c=>!deck().includes(c)))))return false
+   !seat(+i)||!Array.isArray(cards)||cards.length>(h.variant==='omaha'?4:2)||cards.some(c=>!deck().includes(c)))))return false
  if(h.returns!=null&&(!Array.isArray(h.returns)||h.returns.some(r=>!seat(r?.i)||!amount(r.x))))return false
  if(h.rival!=null&&(!Array.isArray(h.rival)||h.rival.some(s=>!Number.isInteger(s?.index)||!h.events[s.index]||
    ![3,4,5].includes(s.boardSize)||![s.n,s.folds,s.price].every(amount)||!['call','raise','fold'].includes(s.action))))return false

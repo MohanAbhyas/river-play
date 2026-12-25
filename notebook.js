@@ -6,6 +6,12 @@ function chooseSeat(i){
  renderBook()
 }
 function renderBook(){
+ if(g.variant==='omaha'||g.variant==='pineapple'){
+  $('book').innerHTML='<small>'+gameName(g.variant)+'</small><p>'+(g.variant==='omaha'?
+   'Use exactly two hole cards and three board cards. The maximum raise adds the pot after your call.':
+   'Discard one card before betting. The remaining two play like Hold’em. Only the retained pair appears in history.')+'</p>'
+  return
+ }
  const seats=g.order.filter(Boolean)
  if(!seats.includes(focusSeat))focusSeat=seats[0]
  const i=focusSeat

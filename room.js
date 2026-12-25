@@ -1,6 +1,6 @@
 const roomEngine=typeof module!=='undefined'&&module.exports
  ? require('./poker.js')
- : {tournament,deal,bot,act,options}
+ : {formats,gameAt,tournament,deal,bot,act,options}
 const roomBlinds=typeof module!=='undefined'&&module.exports?require('./circuit.js').BLINDS:BLINDS
 // Shared by the LAN server and the browser host.
 const roomKey=()=>Array.from(globalThis.crypto.getRandomValues(new Uint8Array(24)),byte=>byte.toString(16).padStart(2,'0')).join('')
@@ -40,9 +40,11 @@ class Room{
   roomCheck(i>=0,'Seat no longer available. Rejoin with the current invitation.')
   return i
  }
- start({seats,depth,seconds,bots,tables=1,split=false,paid=0},now){
+ start({seats,depth,seconds,bots,tables=1,split=false,paid=0,format='holdem',anteMode='bba'},now){
   roomCheck(this.phase==='lobby'&&this.players.length,'Already started.')
   roomCheck(tables===1||tables===2,'Choose one or two tables.')
+  roomCheck(typeof format==='string'&&Object.hasOwn(roomEngine.formats,format)&&['bba','on','off'].includes(anteMode),'Choose a valid game and ante.')
+  this.format=format;this.anteMode=anteMode
   if(this.direct&&this.players.length>2)return this.startField({seats,depth,seconds,bots,tables,paid},now)
   roomCheck(!split||(tables===2&&this.players.length===2&&bots>=2),'Separate tables require two humans and at least two bots.')
   const featuredBots=split?Math.ceil(bots/2):bots
@@ -71,7 +73,7 @@ class Room{
    const guest=this.players[1]
    child.host=guest.token
    child.join(child.host,guest.name)
-   child.start({seats,depth,seconds,bots:bots-featuredBots},now)
+   child.start({format,anteMode,seats,depth,seconds,bots:bots-featuredBots},now)
    child.splitChild=true
    child.names=child.names.map((name,seat)=>name.startsWith('Bot ·')?'Table 2 '+name:name)
    this.split=child
@@ -95,7 +97,7 @@ class Room{
   this.results=[];this.phase='playing'
   this.fieldGames=Array.from({length:tables},(_,index)=>{
    const t=new Room()
-   t.fieldChild=true;t.splitChild=true;t.holdAtAward=true;t.number=index+1
+   t.format=this.format;t.anteMode=this.anteMode;t.fieldChild=true;t.splitChild=true;t.holdAtAward=true;t.number=index+1
    t.started=now;t.seconds=seconds;t.places={};t.generation=1
    const game=t.game=roomEngine.tournament(depth,0,seats)
    game.types=Array.from({length:seats},()=>roomRandomInt(5))
@@ -258,12 +260,17 @@ class Room{
   this.newHand(now)
  }
  turnId(){
-  return this.phase==='turn'?[this.generation||0,this.splitChild?2:1,this.game.num,this.game.events.length,this.game.actor].join('/'):''
+  return this.phase==='turn'?[this.generation||0,this.splitChild?2:1,this.game.num,this.game.events.length,this.game.discards?.length||0,this.game.actor].join('/'):''
+ }
+ dealTable(g,level,bb){
+  g.variant=roomEngine.gameAt(this.format,level+1)
+  const ante=this.anteMode==='bba'?'bba':this.anteMode!=='off'&&level>=2?Math.round(bb/10):0
+  roomEngine.deal(g,bb,ante,roomRandomInt)
  }
  dealSide(now){
   const level=this.level(now),bb=roomBlinds[level]
   this.side.initial=this.side.stacks.slice()
-  roomEngine.deal(this.side,bb,level>=2?Math.round(bb/10):0,roomRandomInt)
+  this.dealTable(this.side,level,bb)
   this.side.deadline=now+1100
  }
  tickSide(now){
@@ -310,7 +317,7 @@ class Room{
  newHand(now){
   const g=this.game,level=this.level(now),bb=roomBlinds[level]
   this.initial=g.stacks.slice()
-  roomEngine.deal(g,bb,level>=2?Math.round(bb/10):0,roomRandomInt)
+  this.dealTable(g,level,bb)
   this.visible=0;this.set('deal',now,1600)
  }
  isHuman(seat){return this.seats.indexOf(seat)<this.players.length&&this.seats.includes(seat)}
@@ -349,11 +356,11 @@ class Room{
   }
   if(this.phase!=='turn')return this.proceed(now)
   const g=this.game
-  if(this.isHuman(g.actor)){
+  if(this.isHuman(g.actor)&&!g.discards?.length){
    roomEngine.act(g,roomEngine.options(g).cost?'fold':'call')
    g.events.at(-1).timeout=true
   }else roomEngine.bot(g)
-  this.set('action',now,1250)
+  this.set(g.events.every(e=>e.a==='post')?'discard':'action',now,1250)
  }
  command(token,msg,now){
   const i=this.index(token)
@@ -380,9 +387,9 @@ class Room{
   }
   const g=this.game
   roomCheck(msg.op==='move'&&this.phase==='turn'&&g.actor===this.seats[i],'Wait for your turn.')
-  roomCheck(['fold','call','raise'].includes(msg.action),'Invalid action.')
+  roomCheck(['fold','call','raise','discard'].includes(msg.action),'Invalid action.')
   roomEngine.act(g,msg.action,msg.to)
-  this.set('action',now,1250)
+  this.set(g.events.every(e=>e.a==='post')?'discard':'action',now,1250)
  }
  view(token,now,rev){
   if(this.fieldGames)return this.fieldView(token,now,rev)
@@ -408,7 +415,7 @@ class Room{
   const turn=this.phase==='turn'&&g.actor===seat
   // Copy only public fields. Never serialize the deck, other hands, tokens or future streets.
   return {...base,seat,turn:this.turnId(),names:this.names,places:this.places,choices:turn?roomEngine.options(g):null,
-   game:{num:g.num,bb:g.bb,order:g.order,out:g.out,button:g.button,high:g.high,
+   game:{format:this.format,variant:g.variant,discardSeats:g.discards?.slice(),discarding:!!g.discards?.length,num:g.num,bb:g.bb,order:g.order,out:g.out,button:g.button,high:g.high,
     actor:this.phase==='turn'?g.actor:-1,stage:this.phase==='turn'||ended?'':this.phase,
     visible:this.visible,board:g.board.slice(0,this.visible),events:g.events,
     stacks:g.stacks.map((s,j)=>s-(g.done&&!ended?g.awards[j]:0)),
