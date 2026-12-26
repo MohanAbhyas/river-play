@@ -2,6 +2,54 @@
 const directFriends=(()=>{
  const id=name=>document.getElementById(name)
  const seated=new Map()
+ // A browser may sleep or reload between host acceptance and the join reply.
+ // Retain one private retry receipt per guest only on this host.
+ const joinReceipts=new Map(),passes=new Map(),retired=new WeakSet()
+ let pass,deviceKey,retryTimer,displaced=false
+ function resumeAfterDrop(){
+  if(displaced||!token||hostRoom||backup||standbys.size||mode!=='guest'||!room||room.phase==='finished'||friendSession.directInvite!==location.hash||channel?.relay)return
+  clearTimeout(retryTimer)
+  retryTimer=setTimeout(()=>{
+   if(displaced||!token||hostRoom||backup||standbys.size||document.hidden||!navigator.onLine||channel?.readyState==='open'&&connection?.connectionState==='connected')return
+   const start=id('sharedStart')
+   notice('Disconnected · reconnecting to your seat…')
+   if(connection)connection.onconnectionstatechange=null
+   connection?.close()
+   connection=channel=null
+   start.disabled=false
+   start.click()
+  },2500)
+ }
+ function remembered(){
+  try{
+   const list=JSON.parse(friendLocal.returnSeats||'[]')
+   return list.filter(x=>x.until>Date.now()&&/^[a-f0-9]{48}$/.test(x.receipt)).slice(0,12)
+  }catch{return []}
+ }
+ function remember(name){
+  if(!deviceKey||!friendSession.joinReceipt)return
+  friendSession.inviteName=name
+  pass=null
+  const list=remembered().filter(x=>x.key!==deviceKey)
+  if(id('rememberSeat').checked)list.unshift({name,key:deviceKey,receipt:friendSession.joinReceipt,until:Date.now()+86400000})
+  friendLocal.returnSeats=JSON.stringify(list.slice(0,12))
+ }
+ function returnPanel(){
+  if(!hostRoom)return
+  const list=id('returnName'),old=list.value
+  const names=hostRoom.players.filter(p=>p.token!==hostRoom.host).map(p=>p.name)
+  list.replaceChildren(...names.map(n=>new Option(n,n)))
+  if(names.includes(old))list.value=old
+  id('returnPanel').hidden=!names.length
+ }
+ function claim(data,seat){
+  for(const [other,key] of seated)if(key===seat&&other!==data){
+   retired.add(other);seated.delete(other)
+   // Stop the displaced tab from reclaiming the seat on its next poll.
+   try{other.send(JSON.stringify({seatMoved:true}))}catch{}
+  }
+  seated.set(data,seat)
+ }
  const pending=new Map(),grants=new Map()
  let hostRoom,guestSeat,connection,channel,mode,sequence=0
  let leasing=false,leaseUntil=0,heartbeat=0,lastCheckpoint='',backup=null,lastGrant=0,savedCheckpoint=null,sendCheckpoint=false
@@ -49,6 +97,15 @@ const directFriends=(()=>{
   if(linkUp){diagnostics.drops++;linkUp=false}
   disconnect()
   id('peerPath').textContent=''
+  if(hostRoom&&!id('sharedOutput').hidden){
+   report('A guest disconnected. They can reopen this link in the same tab to resume.')
+   return
+  }
+  if(!hostRoom&&friendSession.directInvite===location.hash&&token&&!successor){
+   resumeAfterDrop()
+   report('Connection interrupted. If it stays offline, reload this tab and tap Resume seat.')
+   return
+  }
   id('peerSetup').open=true
   report('Connection lost. Keep both tabs open. Wait for recovery, then exchange fresh codes. If direct play fails, try a TURN relay.')
  }
@@ -376,12 +433,24 @@ const directFriends=(()=>{
   data.onclose=()=>{if(channel===data&&connection===pc&&pc.connectionState!=='closed')linkLost()}
   const read=receiveText(data)
   data.onmessage=event=>{
-   if(channel!==data&&!seated.has(data)&&!automatic.has(data))return
+   if(retired.has(data)||channel!==data&&!seated.has(data)&&!automatic.has(data))return
    const text=read(event.data)
    if(!text||mode==='host'&&text.length>65536)return
    let packet
    try{packet=JSON.parse(text)}catch{return}
    if(mode==='guest'){
+    if(packet?.seatMoved){
+     displaced=true
+     clearTimeout(retryTimer)
+     friendSession.removeItem('directSeat')
+     friendSession.removeItem('joinReceipt')
+     token=null;room=g=null;backup=null
+     disconnect()
+     id('content').textContent='Your seat is active on another tab or device.'
+     notice('Continue there. This tab is disconnected.')
+     data.close()
+     return
+    }
     if(packet?.standby){
      standbyMessage(packet.standby,data).catch(()=>{id('peerRecoveryStatus').textContent='Standby unavailable. Use a new invite after host loss.'})
      return
@@ -412,16 +481,36 @@ const directFriends=(()=>{
    let result
    try{
     if(msg.op==='join'){
-     if(seated.has(data)||leasing)throw Error('Seat unavailable.')
-     result=roomRequest(hostRoom,{...msg,token:hostRoom.invite},Date.now())
+     const key=typeof msg.receipt==='string'&&/^[a-f0-9]{48}$/.test(msg.receipt)?msg.receipt:null
+     let prior=key&&joinReceipts.get(key)
+     if(msg.pass&&!prior){
+      const ticket=passes.get(msg.pass)
+      if(!key||!ticket||ticket.until<=Date.now()||!hostRoom.players.some(p=>p.token===ticket.seat)||seated.has(data))throw Error('Seat link expired or already used. Ask the host for a new private link.')
+      prior=ticket.seat
+      passes.delete(msg.pass)
+      for(const [receipt,seat] of joinReceipts)if(seat===prior)joinReceipts.delete(receipt)
+      joinReceipts.set(key,prior)
+     }
+     if(prior&&hostRoom.players.some(p=>p.token===prior)){
+      if(seated.has(data)&&seated.get(data)!==prior)throw Error('Seat unavailable.')
+      result=roomRequest(hostRoom,{op:'poll',token:prior},Date.now())
+      result.token=prior
+      if(successor===prior)sendCheckpoint=true
+     }else{
+      if(seated.has(data)||leasing)throw Error('Seat unavailable.')
+      result=roomRequest(hostRoom,{...msg,token:hostRoom.invite},Date.now())
+      if(key)joinReceipts.set(key,result.token)
+     }
      guestSeat=result.token
-     seated.set(data,result.token)
+     claim(data,result.token)
+     returnPanel()
+     if(successor&&prior&&prior!==successor)prepareSeat(prior)
      choose('host')
      id('peerHandoff').hidden=hostRoom.players.length!==2
     }else{
      if(!seated.has(data)&&(channel===data||automatic.has(data))&&msg.token!==hostRoom.host&&hostRoom.players.some(p=>p.token===msg.token)){
-      for(const [other,seat] of seated)if(seat===msg.token)seated.delete(other)
-      seated.set(data,msg.token)
+      if(automatic.has(data)&&[...joinReceipts.values()].includes(msg.token)&&joinReceipts.get(msg.receipt)!==msg.token)throw Error('Seat moved to another device.')
+      claim(data,msg.token)
       if(successor&&msg.token!==successor)prepareSeat(msg.token)
       else if(successor){
        sendCheckpoint=true
@@ -574,7 +663,8 @@ const directFriends=(()=>{
    const dest=hosting?from:'host'
    if(hosting&&d.type==='hello'&&hostRoom){
     if(!peers.has(dest)){
-     if(peers.size>=36)return
+     for(const [key,peer] of peers)if(peer.data.readyState==='closed')peers.delete(key)
+    if(peers.size>=36)return
      const peer=await relayPeer(dest,d.pub)
      peers.set(dest,peer)
      attachRelay(peer.data)
@@ -647,8 +737,10 @@ const directFriends=(()=>{
    async function joined(){
     ready=true
     if(hosting){
+     returnPanel()
      id('sharedURL').value=location.origin+location.pathname+'#table='+secret+(relay?'&vpn='+encodeURIComponent(pub):'')
      id('sharedOutput').hidden=false
+     id('sharedJoin').hidden=true
      return report('Link ready. Share the same link with every player.')
     }
     if(fallback){if(!linked)await publish('host',{type:'hello',pub});return}
@@ -657,6 +749,7 @@ const directFriends=(()=>{
      const data=guestPC.createDataChannel('river-friends')
      bindChannel(data,guestPC)
      data.addEventListener('open',()=>{
+      if(fallback||stop){data.close();return}
       stop=true;ws.close()
       if(!token){id('nickname').value=name;id('takeSeat').requestSubmit()}
      })
@@ -668,9 +761,11 @@ const directFriends=(()=>{
     if(!fallback&&offer)await publish('host',offer)
    }
    if(!hosting&&relay&&!fallback)setTimeout(()=>{
-    if(stop||linked||fallback)return
+    if(stop||linked||fallback||ws.readyState===3)return
     fallback=true
+    if(connection===guestPC)connection=null
     guestPC?.close()
+    id('sharedStart').textContent='Connecting via relay…'
     report('Trying encrypted relay…')
     if(ready&&ws.readyState===1)publish('host',{type:'hello',pub})
    },9000)
@@ -709,9 +804,11 @@ const directFriends=(()=>{
    }
    if(!hosting)setTimeout(()=>{
     if(!stop&&!linked&&ws.readyState!==3){
+     id('sharedJoin').hidden=false
      stop=true;ws.close();guestPC?.close()
      id('sharedStart').disabled=false
-     report(relay?'Relay timed out. Check that the host and HiveMQ are reachable.':pinned?'Direct play timed out. Select VPN relay and try joining again.':'Direct play timed out. Ask the host to enable VPN relay on a fresh link or use TURN.')
+     id('sharedStart').textContent='Try again'
+     report(relay?'Connection timed out. Confirm the host tab is open and try again.':'Ask the host for a new tournament link with automatic relay.')
     }
    },45000)
   }
@@ -719,27 +816,110 @@ const directFriends=(()=>{
  }
  const automatic=new WeakSet()
  function sharedSetup(){
+  const ticket=location.hash.match(/^#table=[a-f0-9]{64}&vpn=[a-zA-Z0-9%]+&seat=([a-f0-9]{48})$/)
+  if(ticket){
+   pass=ticket[1]
+   history.replaceState(null,'',location.href.split('&seat=')[0])
+  }
   const match=location.hash.match(/^#table=([a-f0-9]{64})(?:&vpn=([a-zA-Z0-9%]+))?$/)
   const pinned=match?.[2]?decodeURIComponent(match[2]):null
+  // A seat credential may only be resumed on the invitation that issued it.
+  if(match&&(pass||friendSession.directInvite!==match[0])){
+   token=undefined
+   friendSession.removeItem('directSeat')
+   friendSession.removeItem('directHostSeat')
+   friendSession.removeItem('joinReceipt')
+   friendSession.removeItem('inviteName')
+  }
+  if(match)friendSession.directInvite=match[0]
+  let saved
+  const lookup=match&&pinned?crypto.subtle.digest('SHA-256',new TextEncoder().encode(match[0])).then(hash=>{
+   deviceKey=btoa(String.fromCharCode(...new Uint8Array(hash)))
+   if(pass||token||friendSession.joinReceipt)return
+   saved=remembered().find(x=>x.key===deviceKey)
+   if(saved&&document.activeElement!==id('sharedName')&&!id('sharedStart').disabled){
+    id('sharedName').value=saved.name
+    id('sharedStart').textContent='Resume as '+saved.name
+    id('sharedName').oninput=()=>{id('sharedStart').textContent=id('sharedName').value.trim()===saved.name?'Resume as '+saved.name:'Join tournament'}
+   }
+  }):null
+  id('rememberLabel').hidden=!match
+  id('returnName').onchange=()=>{id('returnURL').hidden=true;id('returnURL').value=''}
+  id('returnCopy').onclick=async()=>{
+   const player=hostRoom?.players.find(p=>p.name===id('returnName').value&&p.token!==hostRoom.host)
+   if(!player)return
+   for(const [key,t] of passes)if(t.seat===player.token||t.until<=Date.now())passes.delete(key)
+   const secret=roomKey()
+   passes.set(secret,{seat:player.token,until:Date.now()+600000})
+   const output=id('returnURL')
+   output.value=id('sharedURL').value+'&seat='+secret
+   output.hidden=true
+   try{await navigator.clipboard.writeText(output.value);id('copyNotice').textContent='Private seat link copied for '+player.name+'. Send only to them.'}
+   catch{output.hidden=false;output.select();id('copyNotice').textContent='Copy the selected private link for '+player.name+'.'}
+  }
+  // Mobile browsers can reuse the current document for fragment-only navigation.
+  window.addEventListener('hashchange',event=>{
+   if(!location.hash.startsWith('#table=')&&!new URL(event.oldURL).hash.startsWith('#table='))return
+   if(hostRoom||room||id('sharedStart').disabled){
+    history.replaceState(null,'',event.oldURL)
+    notice('Your table is still open. Use another tab for a different invite.')
+   }else location.reload()
+  })
   if(match&&!pinned)id('vpnLabel').textContent='Direct only. For automatic fallback ask the host for a fresh link.'
-  id('sharedName').value=friendLocal.friendName||''
+  id('sharedName').value=(match&&friendSession.inviteName)||friendLocal.friendName||''
   if(match){
    id('peerSetup').open=false
-   id('sharedStart').textContent='Join tournament'
-   id('sharedHeading').textContent='Join a private tournament'
+   id('sharedStart').textContent=token?'Resume seat':'Join tournament'
+   id('sharedHeading').textContent=pass?'Return to your seat':'Join a private tournament'
+   if(pass){
+    id('sharedName').parentElement.hidden=true
+    id('sharedName').value='Returning'
+    id('sharedStart').textContent='Claim my seat'
+   }
+   if(token&&friendSession.inviteName)setTimeout(()=>id('sharedStart').click(),0)
   }
+  id('sharedName').onkeydown=e=>{
+   if(e.key==='Enter'&&!e.isComposing){e.preventDefault();id('sharedStart').click()}
+  }
+  window.addEventListener('online',resumeAfterDrop)
+  document.addEventListener('visibilitychange',()=>{
+   if(!document.hidden&&channel?.readyState!=='open')resumeAfterDrop()
+  })
+  const share=id('shareGroup')
+  share.hidden=!navigator.share
+  share.onclick=async()=>{
+   try{await navigator.share({title:'River Friends',url:id('sharedURL').value})}
+   catch(e){if(e.name!=='AbortError')id('copyNotice').textContent='Use Copy link to share this invite.'}
+  }
+  window.addEventListener('beforeunload',e=>{
+   if(hostRoom&&!id('sharedOutput').hidden&&hostRoom.phase!=='finished'){
+    e.preventDefault();e.returnValue=true
+   }
+  })
   id('sharedCopy').onclick=async()=>{
-   try{await navigator.clipboard.writeText(id('sharedURL').value);report('Link copied. Send privately to your group.')}
-   catch{id('sharedURL').select();report('Link selected. Use Copy.')}
+   try{await navigator.clipboard.writeText(id('sharedURL').value);id('copyNotice').textContent='Link copied. Send it privately to your group.'}
+   catch{id('linkDetails').open=true;id('sharedURL').select();id('copyNotice').textContent='Link selected. Use Copy.'}
   }
   id('sharedStart').onclick=async()=>{
    try{
+    if(id('sharedStart').disabled)return
     const name=nickname(id('sharedName').value)
     if(hostRoom||channel?.readyState==='open')throw Error('Open a new tab for a different room.')
+    if(match){
+     id('sharedStart').disabled=true
+     await lookup
+     if(saved&&name===saved.name&&!pass)friendSession.joinReceipt=saved.receipt
+     friendSession.inviteName=name
+     if(!friendSession.joinReceipt)friendSession.joinReceipt=roomKey()
+    }
+    id('sharedName').blur()
     id('sharedStart').disabled=true
+    id('sharedStart').textContent=match?'Connecting…':'Creating link…'
     id('peerStun').checked=true
     if(!pinned)settings()
     if(!match){
+     friendSession.removeItem('directInvite')
+     friendSession.removeItem('directSeat')
      hostRoom=new Room()
      hostRoom.direct=true
      token=hostRoom.join(hostRoom.host,name)
@@ -750,7 +930,7 @@ const directFriends=(()=>{
     id('peerSetup').open=false
     report(match?'Finding your host…':'Creating a private invite…')
     await rendezvous(match?match[1]:roomKey()+roomKey().slice(0,16),!match,name,pinned)
-   }catch(e){id('sharedStart').disabled=false;report(e.message)}
+   }catch(e){id('sharedStart').disabled=false;id('sharedStart').textContent='Try again';report(e.message)}
   }
  }
  function setup(){
@@ -847,6 +1027,7 @@ const directFriends=(()=>{
    if(!id('peerRecovery').checked)return
    try{
     if(!hostRoom||channel?.readyState!=='open')throw Error('Connect the guest first.')
+    if(hostRoom.registration(Date.now())?.open||hostRoom.pendingSeats?.length)throw Error('Close registration and let new players take their seats first.')
     if(hostRoom.fieldGames)return armField()
     recoveryRoom(hostRoom,guestSeat,Date.now())
     if(!hostRoom.split&&!hostRoom.side&&hostRoom.phase!=='award'&&hostRoom.phase!=='finished')throw Error('Enable recovery once a single-table hand finishes.')
@@ -894,8 +1075,13 @@ const directFriends=(()=>{
    if(leasing&&message.op==='rematch')return {error:'Open a fresh Direct Friends tab to start a new room after a recovery-enabled game.'}
    try{
     const result=roomRequest(hostRoom,message,Date.now())
-    if(message.op==='start'&&hostRoom.fieldGames&&hostRoom.players.length>1)armField()
+    if(message.op==='start'&&hostRoom.fieldGames&&hostRoom.players.length>1&&!hostRoom.lateLevels){
+     if(id('sharedOutput').hidden||!id('stableHost').checked)armField()
+     else id('peerRecoveryStatus').textContent='Fixed host · guests may reconnect using the same invitation. Keep the host online.'
+    }
     if(message.op==='remove'){
+     returnPanel()
+     for(const [key,seat] of joinReceipts)if(!hostRoom.players.some(p=>p.token===seat))joinReceipts.delete(key)
      for(const [data,key] of seated)if(!hostRoom.players.some(p=>p.token===key)){data.close();seated.delete(data)}
      guestSeat=hostRoom.players[1]?.token;id('peerHandoff').hidden=true
     }
@@ -903,6 +1089,9 @@ const directFriends=(()=>{
    }catch(error){return {error:error.message}}
   }
   if(channel?.readyState!=='open')throw Error('Direct connection unavailable.')
+  if(['join','poll'].includes(message.op)&&friendSession.directInvite===location.hash&&friendSession.joinReceipt){
+   message={...message,receipt:friendSession.joinReceipt,...(message.op==='join'&&pass?{pass}:{})}
+  }
   return new Promise(resolve=>{
    const id=++sequence
    const timeout=setTimeout(()=>finish({error:'Request timed out. The next sync will check the table.'}),4000)
@@ -911,5 +1100,5 @@ const directFriends=(()=>{
    try{sendText(channel,connection,JSON.stringify({id,message}))}catch{finish({error:'Direct connection lost.'})}
   })
  }
- return {setup,call,connectionReport,ready:()=>!!hostRoom||channel?.readyState==='open'}
+ return {setup,call,remember,connectionReport,ready:()=>!!hostRoom||channel?.readyState==='open'}
 })()

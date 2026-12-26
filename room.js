@@ -79,15 +79,55 @@ class Room{
   roomSounds.delete(this)
   this.chat=[];this.chatAt=new Map();this.invite=roomKey();this.players=[];this.game=null;this.phase='lobby';this.deadline=0;this.revision++
  }
- join(token,name){
+ registration(now){
+  if(!this.lateLevels||!this.fieldGames)return null
+  const until=this.started+this.lateLevels*this.seconds*1000
+  const waiting=this.pendingSeats.length
+  const free=Math.max(0,Math.min(18-this.players.length,this.maxEntries-this.entries-waiting))
+  const open=!this.regClosed&&this.phase==='playing'&&now<until&&free>0
+  return {open,free:open?free:0,waiting,level:this.lateLevels,ms:Math.max(0,until-now)}
+ }
+ closeRegistration(){
+  if(this.regClosed)return
+  this.regClosed=true
+  this.revision++
+ }
+ // Add new chips only between hands, after the previous archive is complete.
+ seatPending(t){
+  if(!this.pendingSeats?.length)return
+  let added=0
+  while(this.pendingSeats.length){
+   const seat=t.game.stacks.indexOf(0)
+   if(seat<0)break
+   const player=this.players[this.pendingSeats.shift()]
+   t.names[seat]=player.name
+   t.game.stacks[seat]=this.initialChips
+   delete t.places[seat]
+   added++
+  }
+  if(!added)return
+  this.entries+=added
+  for(const r of this.results)r.place+=added
+  for(const table of this.fieldGames)for(const seat in table.places)table.places[seat]+=added
+  this.prizes=friendsPrizes(this.entries,this.paidPlaces,this.tableCount)
+  this.seatTable(t)
+  t.generation++
+ }
+ join(token,name,now=Date.now()){
   const host=token===this.host
   roomCheck(host||token===this.invite,'Invalid invitation.')
   if(host&&this.players.length)return this.host
-  roomCheck(this.phase==='lobby'&&this.players.length<(this.direct?18:9),'Tournament started or full.')
+  const late=this.phase!=='lobby'
+  roomCheck(!late||this.registration(now)?.open,'Registration closed or full. Existing players can resume their seat.')
+  roomCheck(this.players.length<(this.direct?18:9),'Tournament started or full.')
   roomCheck(host?!this.players.length:this.players.length>0,'Host must open the table first.')
   name=nickname(name)
   roomCheck(!this.players.some(p=>p.name.toLowerCase()===name.toLowerCase()),'That name is taken.')
   const player={name,token:host?token:roomKey()}
+  if(late){
+   this.pendingSeats.push(this.players.length)
+   this.history.push([]);this.historyOffsets.push(0)
+  }
   this.players.push(player);this.revision++
   return player.token
  }
@@ -96,16 +136,25 @@ class Room{
   roomCheck(i>=0,'Seat no longer available. Rejoin with the current invitation.')
   return i
  }
- start({seats,depth,seconds,bots,tables=1,split=false,paid=0,format='holdem',anteMode='bba'},now){
+ start({seats,depth,seconds,bots,tables=1,split=false,paid=0,lateLevels=0,format='holdem',anteMode='bba'},now){
   roomCheck(this.phase==='lobby'&&this.players.length,'Already started.')
   roomCheck(Number.isInteger(paid)&&paid>=0&&paid<=90,'Invalid places.')
   roomCheck([1,2,3,5,10].includes(tables),'Choose a supported number of tables.')
   roomCheck(typeof format==='string'&&Object.hasOwn(roomEngine.formats,format)&&['bba','on','off'].includes(anteMode),'Choose a valid game and ante.')
+  roomCheck([0,1,2,3,5].includes(lateLevels)&&(!lateLevels||this.direct),'Invalid late registration.')
+  this.lateLevels=lateLevels;this.regClosed=false;this.pendingSeats=[]
+  this.maxEntries=seats*tables
   this.format=format;this.anteMode=anteMode
   this.initialChips=depth*20
   this.entries=this.players.length+bots+(tables===2&&!split&&!(this.direct&&this.players.length>2)?seats:0)
   this.prizes=friendsPrizes(this.entries,paid,tables)
-  if(tables>2||this.direct&&this.players.length>2)return this.startField({seats,depth,seconds,bots,tables,paid},now)
+  if(lateLevels){
+   roomCheck(!split,'Use balanced tables for late registration.')
+   this.entries=this.players.length+bots
+   roomCheck(this.entries<this.maxEntries&&this.players.length<18,'Leave a seat open for late registration.')
+   this.prizes=friendsPrizes(this.entries,paid,tables)
+  }
+  if(lateLevels||tables>2||this.direct&&this.players.length>2)return this.startField({seats,depth,seconds,bots,tables,paid},now)
   roomCheck(!split||(tables===2&&this.players.length===2&&bots>=2),'Separate tables require two humans and at least two bots.')
   const featuredBots=split?Math.ceil(bots/2):bots
   const count=(split?1:this.players.length)+featuredBots
@@ -225,7 +274,7 @@ class Room{
     if(t.game.order.includes(t.seats[i]))this.history[this.index(t.players[i].token)].push(...list)
     list.length=0
    })
-   if(games.length===1&&t.liveCount()===1){
+   if(games.length===1&&t.liveCount()===1&&!this.pendingSeats?.length){
     const winner=t.game.stacks.findIndex(Boolean)
     t.places[winner]=1
     t.phase=this.phase='finished';t.ended=now
@@ -234,12 +283,15 @@ class Room{
   }
   const total=games.reduce((n,t)=>n+t.liveCount(),0)
   const ready=t=>t.phase==='award'&&now>=t.deadline
-  const needed=Math.ceil(total/games[0].game.stacks.length)
+  const pending=this.pendingSeats?.length||0
+  const needed=Math.ceil((total+pending)/games[0].game.stacks.length)
   const counts=games.map(t=>t.liveCount())
   this.regrouping=games.length>1&&(needed<games.length||Math.max(...counts)-Math.min(...counts)>1||Math.min(...counts)<2)
   if(games.length>1&&(this.regrouping||total===this.paidPlaces+1)){
    if(!games.every(ready))return
+   for(const t of games)this.seatPending(t)
    if(this.regrouping){
+    if(needed<games.length&&this.lateLevels)this.closeRegistration()
     const num=Math.max(...games.map(t=>t.game.num))
     const sorted=()=>games.slice().sort((a,b)=>a.liveCount()-b.liveCount())
     function move(from,to){
@@ -265,7 +317,10 @@ class Room{
     this.regrouping=false
    }
   }
-  for(const t of games)if(ready(t)){t.newHand(now);this.revision++}
+  for(const t of games)if(ready(t)){
+   this.seatPending(t)
+   t.newHand(now);this.revision++
+  }
  }
  liveCount(){
   if(!this.game)return 0
@@ -465,6 +520,9 @@ class Room{
   }
   roomCheck(this.revision===msg.rev||(msg.op==='move'&&msg.turn&&msg.turn===this.turnId()),'Table changed. Check the latest action.')
   if(msg.op==='start'&&token===this.host)return this.start(msg,now)
+  if(msg.op==='closeRegistration'&&token===this.host&&this.registration(now)?.open){
+   this.closeRegistration();return
+  }
   if(msg.op==='rematch'&&token===this.host&&this.phase==='finished'){
    this.fast=false;this.fastTime=0;this.requestDeal=false;this.dealVote=this.dealResult=null;this.retryAt=0
    this.fieldGames=null;this.game=null;this.history=[];this.historyOffsets=[];this.matchId=null
@@ -698,6 +756,8 @@ function offerSplit(r,now){
 function finishCommand(r,msg,now){
  const player=r.players[r.index(msg.token)],t=lastTable(r)
  roomCheck(r.matchId&&r.matchId===msg.matchId&&r.phase!=='finished','This tournament has changed.')
+ const reg=r.registration(now)
+ roomCheck(!reg?.open&&!reg?.waiting,'Wait for registration and seating to finish.')
  const {humans}=tournamentSummary(r)
  if(msg.op==='fast'){
   roomCheck(!humans.length,'A human is still playing.')
@@ -723,6 +783,7 @@ function finishCommand(r,msg,now){
  r.revision++
 }
 function tickTournament(r,msg,now){
+ if(r.lateLevels&&r.fieldGames&&!r.regClosed&&!r.registration(now).open)r.closeRegistration()
  if(r.dealVote){
   if(now<r.dealVote.until)return
   r.dealVote=null;r.retryAt=now+60000;r.revision++
@@ -749,7 +810,7 @@ function roomRequest(room,msg,now){
  tickTournament(room,msg,now)
  let token=msg.token
  if(msg.op==='voice')return soundRequest(room,msg,now)
- if(msg.op==='join')token=room.join(token,msg.name)
+ if(msg.op==='join')token=room.join(token,msg.name,now)
  else if(msg.op==='chat'||msg.op==='react'){
   const player=room.players[room.index(token)]
   const reaction=msg.op==='react'
@@ -769,6 +830,8 @@ function roomRequest(room,msg,now){
   result.matchId=room.matchId
   if(result.game){
    result.summary=tournamentSummary(room)
+   result.registration=room.registration(now)
+   result.waitingSeat=!!room.pendingSeats?.includes(result.viewer)
    result.fast=!!room.fast
    result.vote=room.dealVote
    result.deal=room.dealResult

@@ -585,4 +585,138 @@ html{scrollbar-gutter:stable}
  animation:voiceNotice 6s forwards
 }
 @keyframes voiceNotice{0%,90%{opacity:1}100%{opacity:0;visibility:hidden}}
-main:has(.friendTableBar) #sharedOutput{display:none}
+
+/* Short paths to play. Keep advanced choices available on narrow screens. */
+.phoneToggle{display:none}
+.rulesInfo,#linkDetails{padding:8px 0;margin:5px 0;background:none;border:0;box-shadow:none;font-size:14px;color:#b9d3ca}
+#sharedJoin,#sharedOutput{max-width:560px;margin:0 auto 18px}
+#sharedJoin{padding:clamp(20px,5vw,36px);border-color:#736140;background:radial-gradient(ellipse at top right,#274941,#101f23 75%)}
+#sharedJoin h2{font-size:clamp(29px,5vw,38px);margin:8px 0 24px}
+#sharedName,#sharedStart{width:100%;min-height:50px;font-size:16px}
+#sharedStart{margin:4px 0 12px}
+#sharedOutput .row{gap:6px}
+#sharedOutput #copyNotice{display:block;margin-top:8px}
+main:has(.friendTableBar) #sharedOutput{display:block;margin:14px auto}
+main:has(.friendTableBar){display:flex;flex-direction:column}
+main:has(.friendTableBar)>*{min-width:0}
+main:has(.friendTableBar) #sharedOutput{order:1}
+#returnPanel{margin:8px 0 0;font-size:14px}
+#returnPanel select{width:100%;margin-bottom:8px}
+@media(max-width:640px){
+ .phoneToggle{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;color:#d7e9dd;min-height:40px}
+ .phoneToggle:after{content:'+';color:#e5c987;font-size:16px}
+ .phoneToggle[aria-expanded=true]:after{content:'−'}
+ .customToggle,#handTools{width:100%;padding:14px;margin:2px 0 10px;font-size:15px;min-height:48px}
+ .customToggle[aria-expanded=false]+#customSetup,#handTools[aria-expanded=false]~*,#friendTools[aria-expanded=false]~*,#soloTools[aria-expanded=false]~:is(select,button:not([onclick="playToggle()"]):not([onclick="step()"])),#audioMenu[aria-expanded=false]~button:not(#chatButton){display:none}
+ .eventHeader h2,.jumpSetup{display:none}
+ .eventHeader .row{grid-template-columns:repeat(3,1fr)}
+ #customSetup .lobby{display:flex;flex-direction:column-reverse;gap:6px}
+ #customSetup .lobby>*{min-width:0}
+ .welcome{padding:22px 18px;margin-bottom:12px}
+ .welcome h1{font-size:36px;margin:8px 0}
+ .welcome>div:first-child{width:100%}
+ .welcome #quickPlay{width:100%;min-height:50px;font-size:16px}
+ .welcome select,#content select,.setup select{font-size:16px}
+ .welcome .row button:not(:first-child){flex:1;padding:8px 0}
+ .welcome .quickOptions{display:block}
+ .welcome .quickOptions label{display:block;margin-top:10px}
+ .welcome .quickOptions select{width:100%}
+ #sharedOutput{padding:14px}
+ #sharedOutput button{padding:10px;font-size:14px}
+ #sharedOutput strong{font-size:14px}
+ .peerPage header:has(#audioTools){gap:6px;justify-content:space-between}
+ .peerPage #audioTools{margin:0;justify-content:flex-end}
+ .peerPage #audioTools:has(#audioMenu[aria-expanded=true]){flex-basis:100%;justify-content:flex-start}
+ .peerPage header small,html:has(#arena) header>small,html:has(#arena) header>strong{display:none}
+ .peerPage:has(#sharedJoin:not([hidden])) #audioTools{display:none}
+ .lobbyTitle{font-size:26px;margin:12px 0}
+ main:has(#arena),.peerPage main{margin-top:8px;padding-inline:9px}
+ html:has(#arena) header{padding:2px 9px}
+ #tourStrip{grid-template-columns:1.6fr 1fr 1fr;padding:8px 0;gap:0;min-height:55px}
+ #tourStrip>div{padding:0 7px}
+ #tourStrip small{font-size:10px;letter-spacing:0}
+ #tourStrip b{font-size:15px}
+ #arena:not(:has(#soloTools[aria-expanded=true])) #tourStrip>div:nth-child(n+4){display:none}
+ .match .room,.peerPage .match .room{height:clamp(340px,52svh,465px)}
+ #arena .toolbar,.friendTableBar{gap:5px;margin:4px 0;padding:3px 0}
+ .toolbar small,.friendTableBar small{width:100%;font-size:10px;letter-spacing:.3px}
+ .friendTableBar{padding:6px 9px;font-size:12px}
+ .friendTableBar #clock{margin:0;min-width:9ch}
+ .friendTableBar #level{min-width:0}
+ .toolbar button,.toolbar select{padding:8px 10px;min-height:38px}
+ #arena .toolbar #soloTools{margin-right:auto}
+ .match .controls,#content .match .controls{padding:10px;margin-bottom:8px;min-height:0}
+ .match .controls .row{gap:6px}
+ .match .controls .row button,.match .controls .row input{flex:auto;font-size:14px;min-height:44px;padding:8px}
+ .match .controls .row input,#content .match .controls .row input{width:72px;min-width:62px;font-size:16px;margin:0}
+ .match .sizes{gap:5px;margin-bottom:6px}
+ .match .sizes button{min-height:38px;flex:1;padding:7px 2px}
+ .match .chipGuide{font-size:12px;margin:6px 0}
+ .match .chipGuide:not(:has(#countReadout b)){display:none}
+ .match .side section{padding:12px}
+ .match .fieldNumbers{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .match .fieldNumbers b{overflow-wrap:anywhere}
+}
+@media(max-width:640px){
+ .room .rack[data-lane=left]{left:26%!important}
+ .room .rack[data-lane=right]{left:74%!important}
+ .room .rack[data-lane=left],.room .rack[data-lane=right]{top:60%!important}
+ .room .person:not(.hero) .pockets:not(.many){left:0}
+ .room .person[data-seat="seat-1"] .pockets:not(.many){left:66%}
+ .room .person[data-seat="seat-2"] .pockets:not(.many),.room .person[data-seat="seat-3"] .pockets:not(.many){left:62%}
+ .room .person[data-seat="seat-4"] .pockets:not(.many){left:0}
+ #content .friendTableBar{display:grid;grid-template-columns:auto 1fr auto;align-items:center}
+ #content .friendTableBar small{grid-column:1/-1}
+ #content .friendTableBar #clock{min-width:0}
+ #content .friendTableBar button{margin:0}
+ #content .friendTableBar #oddsSwitch{grid-column:1/3}
+ #content .friendTableBar #friendTools[aria-expanded=false]~button{display:none}
+}
+
+/* Multi-card games reserve the avatar space for the hand on phones. */
+@media(max-width:640px){
+ .room .person:has(.pockets.many .card) svg,
+ .room .person:has(.pockets.showdown .card) svg{display:none}
+ .room .person:has(.pockets.many .card) .nameplate em,
+ .room .person:has(.pockets.showdown .card) .nameplate em{top:4px;right:-9px;font-size:9px;width:17px;line-height:14px}
+ .room .person.hero .pockets.many,
+ .room .person:not(.hero) .pockets.many:has(.card),
+ .room .person:not(.hero) .pockets.showdown:has(.card){
+  position:relative;left:50%;top:0;transform:translateX(-50%);
+  display:flex;gap:2px;width:max-content;margin:0 0 4px;justify-content:center
+ }
+ .room .person.hero .pockets.many .card{
+  width:min(7.65cqw,9cqh);height:min(10.8cqw,12cqh);font-size:min(3.85cqw,4.7cqh);
+  border-radius:4px;box-shadow:0 2px 6px #0005
+ }
+ .room .person:not(.hero) .pockets.many:has(.card){display:grid;grid-template-columns:repeat(2,auto);gap:2px}
+ .room .person:not(.hero) .pockets:has(.card) .card{margin:0;transform:none}
+ .room .person:not(.hero) .pockets.many .card{
+  width:min(6.8cqw,7.5cqh);height:min(6.9cqw,6.65cqh);font-size:min(3.2cqw,3.5cqh);border-radius:3px
+ }
+ .room .person:not(.hero) .pockets.many:has(i){left:13%;top:0;gap:1px;transform:none}
+ .room .person:not(.hero) .pockets.many i{width:3.1cqw;height:4.65cqw;margin:0;border-radius:2px}
+ .match .controls:has(.discardChoices) strong{display:block;font:600 14px system-ui;letter-spacing:0;margin:0 0 8px}
+ .match .controls .discardChoices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ .match .controls .discardChoices button{padding:5px 2px;justify-content:center;font-size:12px;min-height:48px}
+ .discardChoices .card{width:29px;height:36px;font-size:15px}
+}
+@media(max-width:640px){
+ .match .room:has(.pockets.many){min-height:410px}
+ .match .room:has(.person:not(.hero) .pockets.many .card){min-height:468px}
+ .room .person:not(.hero) .pockets.many:has(i){top:-12%}
+ .room.seats9:has(.pockets.many .card) .person:is([data-seat="seat-2"],[data-seat="seat-7"]){top:52%!important}
+ .room:has(.person:not(.hero) .pockets.many .card) .rack[data-owner=rival]{visibility:hidden}
+ .room:has(.pockets.many) .dealerCards{right:calc(100% - 5cqw)}
+}
+@media(max-width:640px){
+ .match .room[data-multi=true]{min-height:410px}
+ .room[data-multi=true] .person:has(.pockets .card) svg{display:none}
+ .room[data-multi=true] .person .pockets:not(.many):has(.card){
+  position:relative;display:flex;left:50%;top:0;width:max-content;transform:translateX(-50%);gap:3px;margin:0 0 5px
+ }
+ .room[data-multi=true] .person .pockets:not(.many) .card{margin:0;transform:none}
+ .room[data-multi=true] .person.hero .pockets:not(.many) .card{width:8cqw;font-size:3.8cqw;height:10cqw}
+ .room[data-multi=true] .person:has(.pockets .card) .nameplate em{top:4px;right:-8px;font-size:9px;width:17px;line-height:14px}
+ .room[data-multi=true]:has(.person:not(.hero) .pockets .card) .rack[data-owner=rival]{visibility:hidden}
+}

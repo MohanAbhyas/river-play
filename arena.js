@@ -233,7 +233,9 @@ function waitTime(){
  if(g.stage==='street'&&g.done)return streetDelay(g.visible,true)
  const delay=g.stage?({deal:1500,sb:420,bb:420,ante:420,discard:400,
   action:g.events.at(-1)?.a==='raise'?750:460,street:streetDelay(g.visible,false)})[g.stage]||500:botDelay(g)
- return delay/(g.speed||1)
+ // Even at 4× give each seat a visible turn and leave its action on screen.
+ const floor=g.stage==='action'?430:!g.stage||g.stage==='discard'?280:0
+ return Math.max(floor,delay/(g.speed||1))
 }
 function schedule(){
  stopClock()
@@ -309,6 +311,13 @@ function displayedEvents(game){
 }
 // Reconcile the live table in place. Keep controls, focus, scroll positions
 // and animated seats alive even as optional panels appear and disappear.
+function togglePhone(button){
+ button.setAttribute('aria-expanded',String(button.getAttribute('aria-expanded')!=='true'))
+}
+function phoneToggle(id,label){
+ const open=$(id)?.getAttribute?.('aria-expanded')==='true'
+ return `<button class=phoneToggle id=${id} aria-expanded="${open}" onclick="togglePhone(this)">${label}</button>`
+}
 function updateTable(root,html){
  if(!root.firstElementChild||!document.createElement){root.innerHTML=html;return}
  const template=document.createElement('template')
@@ -421,7 +430,7 @@ function scene(game,preview=false){
  const motion=fresh?(game.stage==='deal'?'dealing':game.stage==='street'?'street'+game.visible:''):''
  const final=game.finalTable||atSoloFinalTable(game)
  const chips=!preview&&!done&&pot?'<span class="potRack">'+towers(pot)+'</span>':''
- return `<div id=showdownFelt><div class="room ${final?'finalTableFelt':''} seats${n} ${motion}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail></div>
+ return `<div id=showdownFelt><div class="room ${final?'finalTableFelt':''} seats${n} ${motion}" data-multi="${game.variant==="omaha"||game.variant==="crazy"}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail></div>
  <div class=tableCrest aria-hidden=true><svg viewBox="0 0 54 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 17h12L9 7l11 6 7-11 7 11 11-6-5 10h12M16 21h22"/></svg>${final?'FINAL TABLE':'RIVER'}</div>
  <div class=centerfelt><small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=boardRow>${dealerCards(preview?0:game.visible)}<div class=community>${feltCards(preview?[]:game.board.slice(0,game.visible),5,show)}</div></div>
  <div class=announce>${preview?n+' seats':done?'Hand complete':game.stage==='showdown'?'All in · Cards up':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='discard'?'Card discarded':game.stage==='ante'?last.bba?'Big blind ante':'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0&&!game.watching?game.discarding||game.discards?.length?'Choose a discard':'Your move':names[actor]+' is thinking…'}</div></div>
@@ -469,6 +478,7 @@ function paint(){
  if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
  const events=displayedEvents(g)
  updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar"><small>${gameLabel(g)} · HAND ${g.num} · BLINDS ${g.bb/2}/${g.bb} · ${g.order.length} PLAYERS</small>
+ ${phoneToggle('soloTools','Settings')}
  <button aria-pressed="${state.autoDeal!==false}" onclick="toggleDeal()">Auto-deal ${state.autoDeal===false?'off':'on'}</button>
  ${oddsSwitch()} ${speechButton()} <button onclick="openVoices()">Customize voices</button>
  <button onclick="state.countLabels=!state.countLabels;save();paint()">${state.countLabels?'Hide counts':'Show counts'}</button>
@@ -476,7 +486,7 @@ function paint(){
  ${ended&&g.finished?'':btn(paused?'Resume':'Pause','playToggle()')+(!ended&&paused&&(g.actor||g.stage)?btn('Step','step()'):'')}${g.finished&&ended?'':btn('Leave table','leaveGame()')}</div>
  <div id=voiceIssue role=status>${voiceIssue}</div>
  <div class="grid match"><div><div id=felt>${scene(g)}</div><section class=controls>${controls}</section>${legended()}</div>
- <div class=side><section><small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}</section>${tournamentPanel()}</div></div>`)
+ <div class=side>${phoneToggle('handTools','Action log & tournament')}<section><small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}</section>${tournamentPanel()}</div></div>`)
  document.querySelectorAll?.('.fieldDesk details').forEach((el,i)=>el.open=!!openPanels[i])
  updateClock()
  if(ended&&g.finished)scheduleSoloReview(g)

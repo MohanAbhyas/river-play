@@ -5,14 +5,25 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' wss://broker.hivemq.com:8884; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name=theme-color content="#0d151a"><link rel=icon href="river.svg?v=c175bf22dc30">
 <meta name=description content="Practice tournament poker, study your decisions and play with a trusted friend. Virtual chips only."><title>River • Friends</title>
-<link rel=stylesheet href="style.css?v=8fa4613bf4ff">
+<link rel=stylesheet href="style.css?v=e9825a2eb64e">
 <header><a class=homeMark href="./" target="_blank" rel="noopener"><strong>♠ River</strong></a><small>FRIENDS · BETA</small><div class=row id=audioTools></div></header>
-<main><p id=storageStatus role=status></p><div role=status id=network></div><div id=voiceIssue></div><section id=sharedJoin><small>FRIENDS · UP TO 18 PLAYERS</small><h2 id=sharedHeading>One link for your table</h2>
-<label>Display name<input id=sharedName maxlength=12 placeholder="Your name"></label>
-<p class=note id=vpnLabel>Direct first. If that fails, River automatically routes encrypted play through the free public HiveMQ relay. Keep the host online. Automatic host recovery requires direct play.</p>
-<button class=primary id=sharedStart>Create tournament link</button>
-<p class=note>Uses HiveMQ for encrypted introductions and Google STUN for address discovery. These services see connection metadata. Only share with trusted friends. Keep this tab open.</p></section>
-<section id=sharedOutput hidden><label>Private tournament link<input id=sharedURL readonly></label><button id=sharedCopy>Copy group link</button></section>
+<main><p id=storageStatus role=status></p><div role=status id=network></div><div id=voiceIssue></div><section id=sharedJoin><small>FRIENDS · UP TO 18 PLAYERS</small><h2 id=sharedHeading>Play with friends</h2>
+<label>Display name<input id=sharedName autocomplete=nickname maxlength=12 placeholder="Your name"></label>
+<p class=note id=vpnLabel>One private link · Automatic encrypted relay if needed</p>
+<label id=rememberLabel hidden><input type=checkbox checked id=rememberSeat style="display:inline;width:auto"> Remember seat on this device for 24 hours</label>
+ <button class=primary id=sharedStart>Create tournament link</button>
+<details class=rulesInfo><summary>Privacy &amp; connection</summary><p>Share only with people you trust. HiveMQ and Google STUN see network metadata. After nine seconds River tries encrypted play via HiveMQ. Keep the host tab open. Standby recovery requires direct connections.</p></details></section>
+<section id=sharedOutput hidden>
+ <div class="row spread"><strong>Private invite</strong><div class=row><button id=sharedCopy>Copy link</button><button id=shareGroup class=primary hidden>Share</button></div></div>
+ <span class=note id=copyNotice role=status>Keep this host tab open.</span>
+ <details id=linkDetails><summary>Show link</summary><input id=sharedURL readonly aria-label="Tournament link"></details>
+ <label id=hostMode><input type=checkbox checked id=stableHost style="display:inline;width:auto"> Keep this host when guests leave</label>
+ <details id=returnPanel hidden><summary>Send a private seat link</summary>
+ <p class=note>For a player changing devices. Only send to the seat owner. Anyone with this link can take over that seat once within 10 minutes.</p>
+ <select id=returnName aria-label="Returning player"></select>
+ <button id=returnCopy>Copy private seat link</button>
+ <input readonly hidden id=returnURL aria-label="Private seat link">
+ </details></section>
 <div id=content></div>
  <details id=tableChat class=chatPanel hidden><summary>Table chat</summary>
  <label><input id=chatMute type=checkbox style="display:inline;width:auto"> Mute table chat on this device</label>
@@ -26,7 +37,7 @@
  <form id=chatForm><label>Message<input id=chatText maxlength=240 autocomplete=off required></label>
  <button>Send</button></form></details><details id=peerSetup class=connectionPanel>
  <summary>Manual codes &amp; network options</summary>
- <div class=peerIntro><small>PRIVATE TABLE · UP TO 18 PLAYERS · TWO TABLES</small><h1>Play together</h1>
+ <div class=peerIntro><small>PRIVATE TABLE · UP TO 18 HUMANS · 10 TABLES</small><h1>Play together</h1>
  <p>Keep this tab open. Exchange codes privately with someone you trust. Codes can reveal network addresses. The host controls the deck. Groups automatically connect to a standby player for recovery. Use trusted devices and keep tabs active.</p></div>
  <div class="row roleChoice"><button id=chooseHost aria-pressed=true>Host a game</button><button id=chooseGuest aria-pressed=false>Join a game</button></div>
  <p class=roleHelp id=roleHelp></p><a href="peer.html" id=freshTable target=_blank rel="noopener noreferrer" hidden>Start a different game in a fresh tab ↗</a>
@@ -55,6 +66,6 @@
  <p class=note>Recent network round trips and transfer totals for this connection. The report excludes addresses, names, cards, codes and messages.</p>
  <button id=saveNetwork>Download network report</button></details></div></main>
 <footer>PLAY CHIPS ONLY · KEEP THE HOST BROWSER OPEN</footer>
-<script src="poker.js?v=58d2d8d7cc12"></script><script src="reads.js?v=22e8a6479baa"></script><script src="studio.js?v=ed2013afdfa5"></script>
-<script src="voices.js?v=f76c72e91549"></script><script src="arena.js?v=e73e52930cd0"></script><script src="circuit.js?v=f40f92bc1ccf"></script><script src="room.js?v=632f5d911f26"></script><script src="peer.js?v=6ab588fbb65e"></script><script src="training.js?v=1c4ffd2b1620"></script><script src="friends.js?v=094384a26e9d"></script>
+<script src="poker.js?v=ce956567a330"></script><script src="reads.js?v=22e8a6479baa"></script><script src="studio.js?v=97a87dbe87fb"></script>
+<script src="voices.js?v=f76c72e91549"></script><script src="arena.js?v=99650d7a4d7d"></script><script src="circuit.js?v=f40f92bc1ccf"></script><script src="room.js?v=9b8098f3a561"></script><script src="peer.js?v=394944a22e4a"></script><script src="training.js?v=1c4ffd2b1620"></script><script src="friends.js?v=56c318b2076c"></script>
 </html>

@@ -25,7 +25,7 @@ function chipBank(amount,i,x,y,bb,preview){
  const py=i?(x===9||x===91?59:49+(y-49)*.61):88
  const hero=i===0&&!g?.watching
  const marker=hero?'<strong>YOUR STACK</strong>':''
- return `<button type="button" class="rack" data-owner="${hero?'hero':'rival'}" style="left:${px}%;top:${py}%" title="${desc}" aria-label="${desc}" onclick="inspectStack(${i},${amount},${bb})">${marker}${amount?towers(amount):'<b>ALL IN</b>'}${!preview&&state.countLabels?'<span>'+num(amount)+'</span>':''}</button>`
+ return `<button type="button" class="rack" data-lane="${x===9?"left":x===91?"right":""}" data-owner="${hero?'hero':'rival'}" style="left:${px}%;top:${py}%" title="${desc}" aria-label="${desc}" onclick="inspectStack(${i},${amount},${bb})">${marker}${amount?towers(amount):'<b>ALL IN</b>'}${!preview&&state.countLabels?'<span>'+num(amount)+'</span>':''}</button>`
 }
 function legend(){
  return '<div class=key>'+units.map((v,i)=>'<span><i style="--ink:'+paintColors[i]+'"></i>'+num(v)+'</span>').join('')+'</div>'
@@ -59,8 +59,8 @@ function gameOptions(){
 }
 function gamePicker(){
  return `<label>GAME<select id=gameFormat>${gameOptions()}</select></label>
- <p class=note>Omaha uses exactly two hole cards and three board cards. Crazy Pineapple keeps three cards through flop betting. Discard one before the turn. Mixes switch on the first deal of each new level.</p>
- <details><summary>Meet the bots</summary><p>Two fictional opponents take cues from poker pros. The durrrr bot applies pressure in position, inspired by Tom Dwan. The Isildur1 bot reraises often and bets big, inspired by Viktor Blom. These are practice styles, not replicas.</p></details>`
+ <details class=rulesInfo><summary>Game rules</summary><p class=note>Omaha uses exactly two hole cards and three board cards. Crazy Pineapple keeps three cards through flop betting. Discard one before the turn. Mixes switch on the first deal of each new level.</p></details>
+ <details class=rulesInfo><summary>Meet the bots</summary><p>Two fictional opponents take cues from poker pros. The durrrr bot applies pressure in position, inspired by Tom Dwan. The Isildur1 bot reraises often and bets big, inspired by Viktor Blom. These are practice styles, not replicas.</p></details>`
 }
 function antePicker(){
  return '<option value=bba>Big blind · 1 BB from L1</option><option value=on>Individual · L3+</option><option value=off>None</option>'
@@ -131,14 +131,15 @@ function lobby(){
  syncNames()
  const intro=selectedSeriesEvent?title('RIVER  /  CIRCUIT','Take your seat'):`<div class=welcome>
  <div><small>TOURNAMENT STUDIO &nbsp; / &nbsp; PLAY CHIPS</small><h1>Take your seat</h1>
- <p>Choose a game for a free nine-player tournament. Mixes rotate each blind level.</p>
+ <p>9 seats · 3 minute levels · Play chips</p>
  <div class="two quickOptions"><label>GAME<select id=quickGame>${gameOptions()}</select></label>
  <label>ANTE<select id=quickAnte>${antePicker()}</select></label></div>
  <div class=row><button class=primary id=quickPlay onclick="quickStart()">Quick play · Free →</button>
  ${btn('Play with a friend','page(8)')}${state.hands.length?btn('My training plan','page(11)'):btn('Learn the basics','page(1)')}</div></div>
  <div class=welcomeArt aria-hidden=true><i>A<span>♠</span></i><i>K<span>♥</span></i></div></div>`
  main.innerHTML=intro+`
- <div class="eventHeader row spread"><h2>Custom tournament</h2><div class=row><button onclick="setPreset(0)">Single table</button><button onclick="setPreset(1)">Turbo MTT</button><button onclick="setPreset(2)">Deep stack</button><button class=jumpSetup onclick="document.getElementById('fieldSize').focus()">Settings ↓</button></div></div>
+ ${selectedSeriesEvent?'':'<button class="phoneToggle customToggle" aria-expanded="false" aria-controls="customSetup" onclick="togglePhone(this)">Custom tournament</button>'}
+ <div id=customSetup><div class="eventHeader row spread"><h2>Custom tournament</h2><div class=row><button onclick="setPreset(0)">Single table</button><button onclick="setPreset(1)">Turbo MTT</button><button onclick="setPreset(2)">Deep stack</button><button class=jumpSetup onclick="document.getElementById('fieldSize').focus()">Settings ↓</button></div></div>
  <div class="grid lobby"><div><div class=summaryStrip id=previewStats></div><div id=demo></div>${legended()}<div id=structure></div></div>
  <section class=setup><small>FREEZEOUT</small><h2>Event settings</h2>
  ${gamePicker()}<label>TABLES<select id=fieldSize onchange="lobbyUpdate()"><option value=1>Single table</option><option value=2>MTT · 2 tables</option><option value=3 selected>MTT · 3 tables</option><option value=5>MTT · 5 tables</option><option value=10>MTT · 10 tables</option></select></label>
@@ -153,7 +154,7 @@ function lobby(){
  <label><input type=checkbox style="display:inline;width:auto" ${state.rivalEnabled?'checked':''} onchange="state.rivalEnabled=this.checked;save()"> Adaptive rival · learns from Hold’em hands</label>
  <p class=note>Quizzes and adaptive reads use Hold’em hands. Every game supports hand history and replay.</p>
  ${selectedSeriesEvent?'<p>Circuit event · Free entry. Winner receives reserved practice units.</p>':''}
- <div id=lobbyPrice></div><button class="register customize" onclick="openVoices()">Customize voices</button></section></div>`
+ <div id=lobbyPrice></div><button class="register customize" onclick="openVoices()">Customize voices</button></section></div></div>`
  if(!selectedSeriesEvent){
   for(const [quick,custom] of [['quickGame','gameFormat'],['quickAnte','antes']]){
    $(quick).onchange=()=>{$(custom).value=$(quick).value;lobbyUpdate()}
@@ -345,7 +346,7 @@ if(typeof document.addEventListener==='function'){
 
 function quickStart(){
  if(g||selectedSeriesEvent)return
- for(const [id,value] of Object.entries({fieldSize:1,chairs:9,stake:0,depth:50,interval:3,pace:180,speed:2,breaks:'off'}))$(id).value=String(value)
+ for(const [id,value] of Object.entries({fieldSize:1,chairs:9,stake:0,depth:50,interval:3,pace:180,speed:1,breaks:'off'}))$(id).value=String(value)
  start()
 }
 

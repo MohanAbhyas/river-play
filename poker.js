@@ -331,7 +331,7 @@ function botDecision(g,timing){
   if(timing){
    const close=Math.abs(power-cutoff)<.09
    if(close&&cost>g.bb)return wait(1450,1800)
-   return close&&cost?wait(430,480):wait(160,320)
+   return close&&cost?wait(430,480):wait(430,450)
   }
   defend=power>=cutoff+(Math.random()-.5)*.10
   attack=defend&&(raises?power>.885||raises===1&&chance(bluff*.45):chance(aggression)||power>.87)
