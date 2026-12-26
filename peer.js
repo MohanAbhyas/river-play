@@ -69,6 +69,10 @@ const directFriends=(()=>{
  }
  function armField(){
   if(leasing)return
+  if([...seated.keys()].some(c=>c.relay)){
+   id('peerRecoveryStatus').textContent='VPN relay active. Keep this host online. Automatic migration requires direct connections.'
+   return
+  }
   const next=hostRoom.players.find(p=>p.token!==hostRoom.host&&bySeat(p.token))
   if(!next){report('No connected successor. Reconnect a player and enable recovery.');return}
   successor=next.token
@@ -251,6 +255,7 @@ const directFriends=(()=>{
  // Ordered data channel. Frame large history batches and checkpoints by byte size.
  // Normal small messages retain the original JSON format.
  function sendText(data,pc,text){
+  if(data.relay)return data.send(text)
   const limit=Math.min(pc.sctp?.maxMessageSize||16384,16384)
   const bytes=new TextEncoder().encode(text)
   if(bytes.length>2097152||data.bufferedAmount>4194304)throw Error('Connection busy. Wait for synchronization.')
@@ -357,8 +362,7 @@ const directFriends=(()=>{
    id('peerInput').value=id('peerOutput').value=''
    id('outgoing').hidden=true
    choose(mode)
-   if(room?.game)document.querySelector('.friendTableBar')?.scrollIntoView({block:'start'})
-   else window.scrollTo(0,0)
+   if(!room?.game)window.scrollTo(0,0)
    report('Connected. '+(mode==='guest'?'Join the table or resume your seat.':'Your friend can now join.'))
    if(mode==='guest'){
     if(token)request('poll')
@@ -425,7 +429,7 @@ const directFriends=(()=>{
        for(const p of hostRoom.players)prepareSeat(p.token)
       }
      }
-     if(!seated.has(data)||msg.token!==seated.get(data)||!['poll','move','chat','react','voice'].includes(msg.op))throw Error('Guest action unavailable.')
+     if(!seated.has(data)||msg.token!==seated.get(data)||!['poll','move','chat','react','voice','fast','vote','offer'].includes(msg.op))throw Error('Guest action unavailable.')
      result=roomRequest(hostRoom,msg,Date.now())
     }
    }catch(error){result={error:error.message}}
@@ -498,9 +502,8 @@ const directFriends=(()=>{
    report('Invite ready. Choose your network, then create an answer.')
   }catch{report('Incomplete invitation. Ask the host for a fresh invite code.')}
  }
- // MQTT 3.1.1 clean sessions, QoS 0. Only encrypted ICE descriptions cross
- // this transport. Topic names and the invitation key are independent.
- async function rendezvous(secret,hosting,name){
+ // MQTT clean sessions. Relay traffic requires explicit opt-in at both ends.
+ async function rendezvous(secret,hosting,name,pinned){
   const bytes=s=>new TextEncoder().encode(s),decode=b=>new TextDecoder().decode(b)
   const raw=Uint8Array.from(secret.match(/../g),x=>parseInt(x,16))
   const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt'])
@@ -510,6 +513,77 @@ const directFriends=(()=>{
   const str=s=>[s.length>>8,s.length&255,...bytes(s)]
   const answers=new Map()
   let stop=false,offer,guestPC
+  // The invitation pins the host public key. Keep private snapshots off the
+  // shared introduction key by deriving a different session key per peer.
+  const relay=id('vpnRelay').checked,peers=new Map()
+  const ec={name:'ECDH',namedCurve:'P-256'}
+  const keys=relay?await crypto.subtle.generateKey(ec,false,['deriveKey']):null
+  const to64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf)))
+  const from64=text=>Uint8Array.from(atob(text),c=>c.charCodeAt(0))
+  const pub=relay?to64(await crypto.subtle.exportKey('raw',keys.publicKey)):''
+  let transmit,linked=false,queue=Promise.resolve()
+  async function relayPeer(dest,remote){
+   const publicKey=await crypto.subtle.importKey('raw',from64(remote),ec,false,[])
+   const secretKey=await crypto.subtle.deriveKey({name:'ECDH',public:publicKey},keys.privateKey,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+   let serial=0,last=0,tx=Promise.resolve(),parts=[],part=0,message=0
+   const address=hosting?dest:client
+   function cipher(iv,n,outgoing){
+    return {name:'AES-GCM',iv,additionalData:bytes(JSON.stringify([address,hosting===outgoing,n]))}
+   }
+   const data={relay:true,readyState:'open',bufferedAmount:0,
+    close(){this.readyState='closed';this.onclose?.()},
+    send(text){
+     if(this.readyState!=='open'||typeof text!=='string'||text.length>2097152||this.bufferedAmount>4194304)throw Error('Relay busy.')
+     this.bufferedAmount+=text.length
+     tx=tx.then(async()=>{
+      const seq=++message
+      for(let j=0;j<text.length;j+=9000){
+       const iv=crypto.getRandomValues(new Uint8Array(12)),n=++serial
+       const chunk=JSON.stringify([seq,j/9000,j+9000>=text.length,text.slice(j,j+9000)])
+       const box=await crypto.subtle.encrypt(cipher(iv,n,true),secretKey,bytes(chunk))
+       await transmit(dest,{type:'frame',n,iv:to64(iv),box:to64(box)})
+      }
+     }).catch(()=>report('Relay interrupted. Retrying…')).finally(()=>{this.bufferedAmount-=text.length})
+    }}
+   return {data,remote,async read(frame){
+    if(frame.n<=last||!Number.isSafeInteger(frame.n)||data.readyState!=='open')return
+    const raw=await crypto.subtle.decrypt(cipher(from64(frame.iv),frame.n,false),secretKey,from64(frame.box))
+    const [seq,index,end,body]=JSON.parse(decode(raw))
+    last=frame.n
+    if(index===0){part=seq;parts=[]}
+    if(part!==seq||index!==parts.length||index>233||typeof body!=='string'||body.length>9000)return
+    parts.push(body)
+    if(!end)return
+    const text=parts.join('');parts=[]
+    if(!hosting&&!linked){
+     if(text!=='ready')return
+     linked=true;mode='guest'
+     attachRelay(data)
+     if(!token){id('nickname').value=name;id('takeSeat').requestSubmit()}
+    }else data.onmessage?.({data:text})
+   }}
+  }
+  function attachRelay(data){
+   const pc={close:()=>data.close(),connectionState:'connected',getStats:async()=>new Map()}
+   connection=pc;automatic.add(data);bindChannel(data,pc);data.onopen()
+   diagnostics.route='Encrypted VPN relay'
+   report('VPN relay connected. Keep the host tab open.')
+  }
+  async function relayMessage(from,d){
+   if(!relay)return
+   const dest=hosting?from:'host'
+   if(hosting&&d.type==='hello'&&hostRoom){
+    if(!peers.has(dest)){
+     if(peers.size>=36)return
+     const peer=await relayPeer(dest,d.pub)
+     peers.set(dest,peer)
+     attachRelay(peer.data)
+    }
+    const peer=peers.get(dest)
+    if(peer.remote===d.pub)peer.data.send('ready')
+   }else if(d.type==='frame')await peers.get(dest)?.read(d)
+  }
+  if(relay&&!hosting)peers.set('host',await relayPeer('host',pinned))
   function connect(){
    if(stop||hosting&&!hostRoom)return
    const ws=new WebSocket('wss://broker.hivemq.com:8884/mqtt','mqtt')
@@ -528,12 +602,17 @@ const directFriends=(()=>{
     const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,msg)
     send(48,[...str(topic+'/'+dest),...iv,...new Uint8Array(encrypted)])
    }
+   transmit=publish
    async function receive(body){
     const start=2+body[0]*256+body[1]
     if(decode(body.slice(2,start))!==listen)return
     const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:body.slice(start,start+12)},key,body.slice(start+12))
     const {client:from,description:d,time}=JSON.parse(decode(clear))
     if(!/^[a-f0-9]{20}$/.test(from)||Math.abs(time-Date.now())>120000)return
+    if(d.type==='frame'||d.type==='hello'){
+     await relayMessage(from,d)
+     return
+    }
     if(!hosting){
      if(d.type==='answer'&&guestPC?.signalingState==='have-local-offer')await guestPC.setRemoteDescription(d)
      return
@@ -546,6 +625,9 @@ const directFriends=(()=>{
     }
     if(answers.size>=36)return
     answers.set(from,null)
+    answerOffer(from,d).catch(()=>answers.delete(from))
+   }
+   async function answerOffer(from,d){
     const pc=new RTCPeerConnection(settings())
     setTimeout(()=>{answers.delete(from);if(pc.connectionState!=='connected')pc.close()},60000)
     pc.ondatachannel=e=>{
@@ -564,10 +646,11 @@ const directFriends=(()=>{
    async function joined(){
     ready=true
     if(hosting){
-     id('sharedURL').value=location.origin+location.pathname+'#table='+secret
+     id('sharedURL').value=location.origin+location.pathname+'#table='+secret+(relay?'&vpn='+encodeURIComponent(pub):'')
      id('sharedOutput').hidden=false
      return report('Link ready. Share the same link with every player.')
     }
+    if(relay){if(!linked)await publish('host',{type:'hello',pub});return}
     if(!guestPC){
      guestPC=openConnection('guest')
      const data=guestPC.createDataChannel('river-friends')
@@ -599,12 +682,14 @@ const directFriends=(()=>{
      pending=pending.slice(i+len)
      if(type===2)send(130,[0,1,...str(listen),0])
      if(type===9)joined().catch(()=>report('Connection setup failed. Check network options and reload.'))
-     if(type===3)receive(body).catch(()=>{})
+     // Preserve MQTT order across asynchronous decryption of relay fragments.
+     if(type===3)queue=queue.then(()=>receive(body)).catch(()=>{})
     }
    }
    const ping=setInterval(()=>{
     if(stop||hosting&&!hostRoom){ws.close();return}
     if(ready)send(192,[])
+    if(!hosting&&relay&&ready&&!linked)publish('host',{type:'hello',pub})
     if(!hosting&&offer&&guestPC.signalingState==='have-local-offer')publish('host',offer)
    },hosting?20000:3500)
    ws.onclose=()=>{
@@ -614,14 +699,21 @@ const directFriends=(()=>{
     setTimeout(connect,3500)
    }
    if(!hosting)setTimeout(()=>{
-    if(!stop){stop=true;ws.close();guestPC?.close();report('Could not connect. Check that the host is online and reload this link. Restricted networks may need TURN.')}
+    if(!stop&&!linked&&ws.readyState!==3){
+     stop=true;ws.close();guestPC?.close()
+     id('sharedStart').disabled=false
+     report(relay?'Relay timed out. Check that the host and HiveMQ are reachable.':pinned?'Direct play timed out. Select VPN relay and try joining again.':'Direct play timed out. Ask the host to enable VPN relay on a fresh link or use TURN.')
+    }
    },45000)
   }
   connect()
  }
  const automatic=new WeakSet()
  function sharedSetup(){
-  const match=location.hash.match(/^#table=([a-f0-9]{64})$/)
+  const match=location.hash.match(/^#table=([a-f0-9]{64})(?:&vpn=([a-zA-Z0-9%]+))?$/)
+  const pinned=match?.[2]?decodeURIComponent(match[2]):null
+  if(match&&!pinned)id('vpnRelay').disabled=true
+  if(pinned)id('vpnLabel').textContent='Use VPN relay for this connection'
   id('sharedName').value=friendLocal.friendName||''
   if(match){
    id('peerSetup').open=false
@@ -637,8 +729,8 @@ const directFriends=(()=>{
     const name=nickname(id('sharedName').value)
     if(hostRoom||channel?.readyState==='open')throw Error('Open a new tab for a different room.')
     id('sharedStart').disabled=true
-    id('peerStun').checked=true
-    settings()
+    id('peerStun').checked=!match||!id('vpnRelay').checked
+    if(!match||!id('vpnRelay').checked)settings()
     if(!match){
      hostRoom=new Room()
      hostRoom.direct=true
@@ -649,7 +741,7 @@ const directFriends=(()=>{
     }
     id('peerSetup').open=false
     report(match?'Finding your host…':'Creating a private invite…')
-    await rendezvous(match?match[1]:roomKey()+roomKey().slice(0,16),!match,name)
+    await rendezvous(match?match[1]:roomKey()+roomKey().slice(0,16),!match,name,pinned)
    }catch(e){id('sharedStart').disabled=false;report(e.message)}
   }
  }
@@ -794,7 +886,7 @@ const directFriends=(()=>{
    if(leasing&&message.op==='rematch')return {error:'Open a fresh Direct Friends tab to start a new room after a recovery-enabled game.'}
    try{
     const result=roomRequest(hostRoom,message,Date.now())
-    if(message.op==='start'&&hostRoom.fieldGames)armField()
+    if(message.op==='start'&&hostRoom.fieldGames&&hostRoom.players.length>1)armField()
     if(message.op==='remove'){
      for(const [data,key] of seated)if(!hostRoom.players.some(p=>p.token===key)){data.close();seated.delete(data)}
      guestSeat=hostRoom.players[1]?.token;id('peerHandoff').hidden=true

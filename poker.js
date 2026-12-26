@@ -273,13 +273,21 @@ function advance(g){
 }
 // Independent parameters for entry, raising, calling down and bluffing.
 // These are simulator inputs. The notebook only sees the public transcript.
+// Text-only training references. Avatars and decisions are fictional.
+const botNames='durrrr Aanya João Yuki Isildur1 Nia Kenji Sofía Ravi Maeve Lukas Hana Thabo Zeynep Mateo Noor Min-jun Amina Enzo Valeria Tariq Lucía Hugo Mei Idris Isla Arjun Léa Aziz Chloé Emre Akira Amara Pablo Zofia Omar Mila Bruno Anika Dalia Erik Rina Kofi Freya Wei Miguel Nimal Ada Deniz Zara Noura Theo Aisha Luka Inés Yusuf Soraya Finn Amélie Samir Katya Rohan Jin Carla Leo Sorin Fatima Niko Maya Diego Farah Ren Lila André Sora Imani Leila Ivan Neel Lin Amir Lars Aya Kai Tenzin Esra Aoife Vinh Selin Luca'.split(' ')
+function botIdentity(index){
+ const name=botNames[index]||'Seat'+(index+1)
+ return {name:name+' · AI',type:index===0?5:index===4?6:(index*3+Math.floor(index/5))%5}
+}
 const personalities=[
  // entry threshold, open aggression, postflop call bias, bluff probability
  [.79,.85,-.09,.025],
  [.70,.91, .00,.105],
  [.55,.28, .25,.025],
  [.58,.86, .05,.36],
- [.735,.55,-.04,.065]
+ [.735,.55,-.04,.065],
+ [.59,.90,.06,.25], // pressure in position
+ [.54,.93,.03,.29]  // frequent reraises and larger bets
 ]
 // No future cards or opponents' hands enter the decision clock.
 function botDelay(g){return botDecision(g,true)}
@@ -356,8 +364,14 @@ function botDecision(g,timing){
     chance(power>=.72?.78:power>=.6?.35+aggression*.3:power>=.4?.15:pressure)
   size=g.high+(pot+cost)*(chance(.5)?.45:.75)
  }
+ const style=g.types?.[i]
+ if(style===5&&i===g.button&&raise&&!attack&&chance(.19))attack=true
+ if(style===6&&raise){
+  if(g.high>g.bb&&defend&&chance(.27))attack=true
+  if(g.board.length&&chance(.38))size=g.high+(pot+cost)*1.14
+ }
  if(raise&&attack)act(g,'raise',Math.min(max,Math.max(min,Math.round(size))))
  else act(g,cost&&!defend?'fold':'call')
 }
 
-if(typeof module!=='undefined')module.exports={exposedEquity,winningFive,botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options,cards,score,omahaShowdown,potLimitMaximum}
+if(typeof module!=='undefined')module.exports={botIdentity,exposedEquity,winningFive,botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options,cards,score,omahaShowdown,potLimitMaximum}

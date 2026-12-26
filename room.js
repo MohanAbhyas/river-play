@@ -1,6 +1,6 @@
 const roomEngine=typeof module!=='undefined'&&module.exports
  ? require('./poker.js')
- : {botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options}
+ : {botIdentity,botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options}
 const roomBlinds=typeof module!=='undefined'&&module.exports?require('./circuit.js').BLINDS:BLINDS
 // Shared by the LAN server and the browser host.
 const roomKey=()=>Array.from(globalThis.crypto.getRandomValues(new Uint8Array(24)),byte=>byte.toString(16).padStart(2,'0')).join('')
@@ -98,10 +98,14 @@ class Room{
  }
  start({seats,depth,seconds,bots,tables=1,split=false,paid=0,format='holdem',anteMode='bba'},now){
   roomCheck(this.phase==='lobby'&&this.players.length,'Already started.')
-  roomCheck(tables===1||tables===2,'Choose one or two tables.')
+  roomCheck(Number.isInteger(paid)&&paid>=0&&paid<=90,'Invalid places.')
+  roomCheck([1,2,3,5,10].includes(tables),'Choose a supported number of tables.')
   roomCheck(typeof format==='string'&&Object.hasOwn(roomEngine.formats,format)&&['bba','on','off'].includes(anteMode),'Choose a valid game and ante.')
   this.format=format;this.anteMode=anteMode
-  if(this.direct&&this.players.length>2)return this.startField({seats,depth,seconds,bots,tables,paid},now)
+  this.initialChips=depth*20
+  this.entries=this.players.length+bots+(tables===2&&!split&&!(this.direct&&this.players.length>2)?seats:0)
+  this.prizes=friendsPrizes(this.entries,paid,tables)
+  if(tables>2||this.direct&&this.players.length>2)return this.startField({seats,depth,seconds,bots,tables,paid},now)
   roomCheck(!split||(tables===2&&this.players.length===2&&bots>=2),'Separate tables require two humans and at least two bots.')
   const featuredBots=split?Math.ceil(bots/2):bots
   const count=(split?1:this.players.length)+featuredBots
@@ -115,7 +119,11 @@ class Room{
   g.types=Array.from({length:seats},()=>roomRandomInt(5))
   this.names=Array(seats).fill('')
   this.seats=Array.from({length:count},(_,i)=>Math.floor(i*seats/count))
-  this.seats.forEach((seat,i)=>{this.names[seat]=(split?i===0&&this.players[0].name:this.players[i]?.name)||'Bot · '+(1+i-(split?1:this.players.length))})
+  this.seats.forEach((seat,i)=>{
+   const human=split?i===0&&this.players[0]:this.players[i]
+   if(human)this.names[seat]=human.name
+   else this.setBot(seat,i-(split?1:this.players.length),g)
+  })
   g.stacks=g.stacks.map((n,i)=>this.names[i]?n:0)
   g.button=(this.seats[roomRandomInt(count)]+seats-1)%seats
   this.matchId=roomKey();this.history=this.players.map(()=>[]);this.historyOffsets=this.players.map(()=>0)
@@ -131,23 +139,31 @@ class Room{
    child.join(child.host,guest.name)
    child.start({format,anteMode,seats,depth,seconds,bots:bots-featuredBots},now)
    child.splitChild=true
-   child.names=child.names.map((name,seat)=>name.startsWith('Bot ·')?'Table 2 '+name:name)
+   child.seats.slice(1).forEach((seat,i)=>child.setBot(seat,featuredBots+i,child.game))
    this.split=child
   }else if(tables===2){
    this.side=roomEngine.tournament(depth,0,seats)
    this.side.types=Array.from({length:seats},()=>roomRandomInt(5))
-   this.side.names=Array.from({length:seats},(_,seat)=>'Table 2 bot '+(seat+1))
+   this.side.names=Array.from({length:seats},(_,seat)=>{
+    const bot=roomEngine.botIdentity(bots+seat)
+    this.side.types[seat]=bot.type
+    return bot.name
+   })
    this.dealSide(now)
   }
   this.newHand(now)
+ }
+ setBot(seat,index,game){
+  const bot=roomEngine.botIdentity(index)
+  game.types[seat]=bot.type;this.names[seat]=bot.name
  }
  // A field owns the roster and standings. Each table runs a normal Room hand
  // engine, with its own clock for actions and a shared blind schedule.
  startField({seats,depth,seconds,bots,tables,paid},now){
   const count=this.players.length+bots
   roomCheck([8,9].includes(seats)&&[20,50,100].includes(depth)&&[60,180,300,600,900].includes(seconds),'Invalid structure.')
-  roomCheck(Number.isInteger(bots)&&bots>=0&&count>=tables*2&&count<=seats*tables,'Choose a field that fits the tables.')
-  roomCheck(Number.isInteger(paid)&&paid>=0&&paid<count&&(tables===2||!paid),'Choose a valid payout line.')
+  roomCheck(Number.isInteger(bots)&&bots>=0&&count>=tables*2&&count<=seats*tables&&(tables<=2||count>(tables-1)*seats),'Choose a field that fits the tables.')
+  roomCheck(Number.isInteger(paid)&&paid>=0&&paid<count&&(tables>1||!paid),'Choose a valid payout line.')
   this.started=now;this.seconds=seconds;this.paidPlaces=paid;this.tableCount=tables
   this.matchId=roomKey();this.history=this.players.map(()=>[]);this.historyOffsets=this.players.map(()=>0)
   this.results=[];this.phase='playing'
@@ -159,7 +175,9 @@ class Room{
    game.types=Array.from({length:seats},()=>roomRandomInt(5))
    t.names=Array(seats).fill('')
    for(let i=index;i<count;i+=tables){
-    t.names[Math.floor(i/tables)]=this.players[i]?.name||'Bot · '+(i-this.players.length+1)
+    const seat=Math.floor(i/tables)
+    if(this.players[i])t.names[seat]=this.players[i].name
+    else t.setBot(seat,i-this.players.length,game)
    }
    game.stacks=game.stacks.map((x,i)=>t.names[i]?x:0)
    game.button=roomRandomInt(t.names.filter(Boolean).length)
@@ -184,12 +202,12 @@ class Room{
   const result=t.view(local?token:null,now,rev===this.revision?t.revision:undefined)
   result.rev=this.revision
   if(rev===this.revision)return result
-  const other=this.fieldGames.find(a=>a!==t)
-  const bubble=!!other&&other.liveCount()+t.liveCount()===this.paidPlaces+1
+  const other=this.fieldGames.reduce((n,a)=>n+(a===t?0:a.liveCount()),0)
+  const bubble=!!other&&other+t.liveCount()===this.paidPlaces+1
   return {...result,viewer,owner:token===this.host,hostIndex:this.fieldChild?-1:this.index(this.host),players:this.players.map(p=>p.name),
    turn:result.turn&&t.number+':'+result.turn,watching:!local,
    finish:this.results.find(r=>r.name===this.players[viewer].name)?.place,
-   field:{table:t.number,side:other?.liveCount()||0,sideBusts:this.results.filter(r=>!t.names.includes(r.name)),
+   field:{table:t.number,side:other,sideBusts:this.results.filter(r=>!t.names.includes(r.name)),
     final:this.tableCount>1&&!other,paid:this.paidPlaces,bubble,waiting:!!other&&t.phase==='award'&&(bubble||this.regrouping)}}
  }
  tickField(now){
@@ -197,7 +215,7 @@ class Room{
   const games=this.fieldGames
   for(const t of games){
    const rev=t.revision
-   t.externalLive=games.find(other=>other!==t)?.liveCount()||0
+   t.externalLive=games.reduce((n,a)=>n+(a===t?0:a.liveCount()),0)
    t.tick(now)
    if(t.revision===rev)continue
    this.revision++
@@ -214,26 +232,31 @@ class Room{
     return
    }
   }
-  const [a,b]=games,total=a.liveCount()+(b?.liveCount()||0)
+  const total=games.reduce((n,t)=>n+t.liveCount(),0)
   const ready=t=>t.phase==='award'&&now>=t.deadline
-  const merge=b&&total<=a.game.stacks.length
-  this.regrouping=!!b&&(merge||Math.abs(a.liveCount()-b.liveCount())>1)
-  if(b&&(this.regrouping||total===this.paidPlaces+1)){
+  const needed=Math.ceil(total/games[0].game.stacks.length)
+  const counts=games.map(t=>t.liveCount())
+  this.regrouping=games.length>1&&(needed<games.length||Math.max(...counts)-Math.min(...counts)>1||Math.min(...counts)<2)
+  if(games.length>1&&(this.regrouping||total===this.paidPlaces+1)){
    if(!games.every(ready))return
    if(this.regrouping){
-    // Reuse busted seats only at a boundary. Eliminated players become
-    // spectators without inheriting their replacement's cards or actions.
-    const [from,to]=merge||b.liveCount()>a.liveCount()?[b,a]:[a,b]
-    const moves=merge?from.liveCount():Math.floor((from.liveCount()-to.liveCount())/2)
-    for(let i=0;i<moves;i++){
-     const src=from.game.order.find(s=>from.game.stacks[s]),dest=to.game.stacks.indexOf(0)
-     to.game.stacks[dest]=from.game.stacks[src]
-     to.game.types[dest]=from.game.types[src]
-     to.names[dest]=from.names[src]
-     from.game.stacks[src]=0
+    const num=Math.max(...games.map(t=>t.game.num))
+    const sorted=()=>games.slice().sort((a,b)=>a.liveCount()-b.liveCount())
+    function move(from,to){
+     const src=from.game.order.find(s=>from.game.stacks[s])??from.game.stacks.findIndex(Boolean)
+     const dest=to.game.stacks.indexOf(0)
+     roomCheck(src>=0&&dest>=0,'Invalid table balance.')
+     to.game.stacks[dest]=from.game.stacks[src];from.game.stacks[src]=0
+     to.game.types[dest]=from.game.types[src];to.names[dest]=from.names[src]
     }
-    if(merge)games.pop()
-    const num=Math.max(a.game.num,b.game.num)
+    while(games.length>needed){
+     const from=games.pop()
+     while(from.liveCount())move(from,sorted()[0])
+    }
+    let list=sorted()
+    while(list.at(-1).liveCount()-list[0].liveCount()>1){
+     move(list.at(-1),list[0]);list=sorted()
+    }
     for(const t of games){
      t.names=t.names.map((name,i)=>t.game.stacks[i]?name:'')
      t.places={};t.generation++;t.game.num=num
@@ -368,6 +391,11 @@ class Room{
  }
  level(now){return Math.min(roomBlinds.length-1,Math.floor((now-this.started)/(1000*this.seconds)))}
  set(phase,now,delay){
+  if(phase==='action'){
+   this.actionId=roomKey()
+   this.audioLimit=now+8000
+   delay=Math.max(delay,1150)
+  }
   this.phase=phase;this.deadline=now+delay;this.revision++
  }
  newHand(now){
@@ -438,6 +466,7 @@ class Room{
   roomCheck(this.revision===msg.rev||(msg.op==='move'&&msg.turn&&msg.turn===this.turnId()),'Table changed. Check the latest action.')
   if(msg.op==='start'&&token===this.host)return this.start(msg,now)
   if(msg.op==='rematch'&&token===this.host&&this.phase==='finished'){
+   this.fast=false;this.fastTime=0;this.requestDeal=false;this.dealVote=this.dealResult=null;this.retryAt=0
    this.fieldGames=null;this.game=null;this.history=[];this.historyOffsets=[];this.matchId=null
    this.phase='lobby';this.deadline=0;this.revision++;return
   }
@@ -476,7 +505,7 @@ class Room{
   const show=g.done&&(ended||this.phase==='showdown'||this.phase==='street')&&g.order.filter(i=>!g.out[i]).length>1
   const turn=this.phase==='turn'&&g.actor===seat
   // Copy only public fields. Never serialize the deck, other hands, tokens or future streets.
-  return {...base,seat,turn:this.turnId(),names:this.names,places:this.places,choices:turn?roomEngine.options(g):null,
+  return {...base,seat,actionId:this.phase==='action'?this.actionId:null,turn:this.turnId(),names:this.names,places:this.places,choices:turn?roomEngine.options(g):null,
    game:{format:this.format,variant:g.variant,discardSeats:g.discards?.slice(),discarding:!!g.discards?.length,num:g.num,bb:g.bb,order:g.order,out:g.out,button:g.button,high:g.high,
     actor:this.phase==='turn'?g.actor:-1,stage:this.phase==='turn'||ended?'':this.phase,
     visible:this.visible,board:g.board.slice(0,this.visible),events:g.events,
@@ -628,8 +657,96 @@ function restoreRecoveryRoom(snapshot,now,previousRevision=0){
  restore(next)
  return next
 }
+function friendsPrizes(entries,paid,tables){
+ // Sponsored virtual freeroll. No entry deduction or cash conversion.
+ const n=tables===1?Math.min(entries,3):paid||1
+ const weights=n===3?[50,30,20]:Array.from({length:n},(_,i)=>1/(i+1))
+ const total=weights.reduce((a,b)=>a+b,0)
+ const prizes=weights.map(w=>Math.floor(w/total*entries*100))
+ prizes[0]+=entries*100-prizes.reduce((a,b)=>a+b,0)
+ return prizes
+}
+function tournamentSummary(r){
+ const tables=r.fieldGames||[r,...(r.split?[r.split]:[])]
+ const remaining=tables.reduce((v,t)=>v+t.liveCount(),0)+(r.side?r.otherLive():0)
+ const humans=tables.flatMap(t=>t.players.filter((p,i)=>{
+  const seat=t.seats[i]
+  return seat>=0&&t.game.order.includes(seat)&&(!['award','finished'].includes(t.phase)||t.game.stacks[seat])
+ }).map(p=>p.name))
+ return {entries:r.entries,remaining,humans,tables:tables.length+Number(!!r.side),
+  average:Math.round(r.entries*r.initialChips/remaining),prizes:r.prizes}
+}
+function lastTable(r){
+ if(r.fieldGames)return r.fieldGames.length===1?r.fieldGames[0]:null
+ return r.side||r.split?null:r
+}
+function offerSplit(r,now){
+ const t=lastTable(r)
+ if(!t||t.phase!=='award'||!r.requestDeal)return
+ const stacks=t.game.stacks,live=stacks.map((x,i)=>x?i:-1).filter(i=>i>=0)
+ const voters=tournamentSummary(r).humans
+ r.requestDeal=false
+ if(!voters.length||live.length<2)return
+ const prizes=r.prizes.slice(0,live.length)
+ const calculate=typeof module!=='undefined'&&module.exports?require('./training.js').prizeEquity:prizeEquity
+ const rows=live.map(i=>({name:t.names[i],chips:stacks[i],amount:Math.floor(calculate([stacks[i],...stacks.filter((_,j)=>i!==j)],prizes))}))
+ rows.sort((a,b)=>b.chips-a.chips)
+ rows[0].amount+=prizes.reduce((a,b)=>a+b,0)-rows.reduce((s,x)=>s+x.amount,0)
+ r.dealVote={id:roomKey(),rows,voters,yes:[],until:now+35000}
+ r.revision++
+}
+function finishCommand(r,msg,now){
+ const player=r.players[r.index(msg.token)],t=lastTable(r)
+ roomCheck(r.matchId&&r.matchId===msg.matchId&&r.phase!=='finished','This tournament has changed.')
+ const {humans}=tournamentSummary(r)
+ if(msg.op==='fast'){
+  roomCheck(!humans.length,'A human is still playing.')
+  r.fast=true
+ }else if(msg.op==='offer'){
+  roomCheck(t&&humans.includes(player.name)&&!r.dealVote&&!r.requestDeal&&now>=(r.retryAt||0),'Offer unavailable.')
+  r.requestDeal=true
+  offerSplit(r,now)
+ }else{
+  const vote=r.dealVote
+  roomCheck(vote&&vote.id===msg.vote&&vote.voters.includes(player.name)&&typeof msg.yes==='boolean','Vote unavailable.')
+  if(!msg.yes){
+   r.dealVote=null;r.retryAt=now+60000;t.deadline=now+1500
+  }else{
+   if(!vote.yes.includes(player.name))vote.yes.push(player.name)
+   if(vote.yes.length===vote.voters.length){
+    r.dealResult=vote.rows;r.dealVote=null
+    t.phase=r.phase='finished';r.ended=t.ended=now;t.deadline=now
+    t.revision++
+   }
+  }
+ }
+ r.revision++
+}
+function tickTournament(r,msg,now){
+ if(r.dealVote){
+  if(now<r.dealVote.until)return
+  r.dealVote=null;r.retryAt=now+60000;r.revision++
+  lastTable(r).deadline=now+1500
+ }
+ if(r.fast){
+  // Bound each burst so the tab still handles input and recovery heartbeats.
+  for(let k=0;k<160&&r.phase!=='finished';k++){
+   r.fastTime=Math.max(now,r.fastTime||0)+1500
+   r.tick(r.fastTime)
+  }
+  return
+ }
+ if(msg.reading&&r.players.some(p=>p.token===msg.token)){
+  const viewer=r.index(msg.token)
+  const table=r.fieldGames?r.fieldLocation(viewer)||r.fieldGames[0]:r.split&&viewer===1?r.split:r
+  if(table.phase==='action'&&msg.reading===table.actionId)
+   table.deadline=Math.max(table.deadline,Math.min(now+850,table.audioLimit))
+ }
+ r.tick(now)
+ if(r.requestDeal)offerSplit(r,now)
+}
 function roomRequest(room,msg,now){
- room.tick(now)
+ tickTournament(room,msg,now)
  let token=msg.token
  if(msg.op==='voice')return soundRequest(room,msg,now)
  if(msg.op==='join')token=room.join(token,msg.name)
@@ -645,10 +762,23 @@ function roomRequest(room,msg,now){
   room.chat.push({name:player.name,text,...(reaction?{reaction:true}:{})})
   if(room.chat.length>30)room.chat.shift()
  }
+ else if(['offer','vote','fast'].includes(msg.op))finishCommand(room,msg,now)
  else if(msg.op!=='poll')room.command(token,msg,now)
  const result=room.view(token,now,msg.op==='poll'?msg.rev:undefined)
  if(room.game||room.fieldGames){
   result.matchId=room.matchId
+  if(result.game){
+   result.summary=tournamentSummary(room)
+   result.fast=!!room.fast
+   result.vote=room.dealVote
+   result.deal=room.dealResult
+   result.canOffer=!!lastTable(room)&&!room.requestDeal&&!room.dealVote&&now>=(room.retryAt||0)
+   result.requestDeal=room.requestDeal
+   if(result.phase==='award'&&result.summary.tables>1){
+    const here=room.fieldGames?.find(t=>t.number===result.field.table)||(result.field.table===2?room.split:room)
+    result.field.waiting=!!(result.field.waiting||here?.holdAtAward&&!here.fieldChild||here?.liveCount()===1)
+   }
+  }
   const from=msg.matchId===room.matchId&&Number.isSafeInteger(msg.after)&&msg.after>=0?msg.after:0
   const index=room.index(token),history=room.history[index]
   const localFrom=Math.max(0,from-(room.historyOffsets?.[index]||0))

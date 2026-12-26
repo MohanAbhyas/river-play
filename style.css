@@ -559,3 +559,30 @@ input,select,textarea{background:#0c191f;border-color:#36474c}
 .match .controls{border-color:#ba9b5a57}
 .championPanel{background:radial-gradient(circle at 10% 40%,#59472d7a,transparent 55%),linear-gradient(115deg,#132741,#071325);border-color:#dab568}
 .finalTableBanner{border-color:#bd9552;background:linear-gradient(110deg,#202f47,#0e192b 80%)}
+
+/* The board stays put while the action log and clocks update. */
+html{scrollbar-gutter:stable}
+.match,.friendTableBar,#arena{overflow-anchor:none}
+.match .log{height:178px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.match .controls{min-height:132px}
+.fieldNumbers{display:grid;gap:6px;font-variant-numeric:tabular-nums;margin:10px 0}
+.fieldNumbers span{display:flex;justify-content:space-between;gap:6px;font-size:13px;color:#bcd2cd}
+.fieldNumbers b{color:#fff6df}
+.fieldSummary details{padding:9px;margin:10px 0 0}
+.friendTableBar #clock{min-width:18ch;font-variant-numeric:tabular-nums}
+.friendTableBar #level{min-width:15ch;font-variant-numeric:tabular-nums}
+@media(max-width:960px){
+ .match .log{height:135px}
+ .fieldNumbers{grid-template-columns:repeat(3,1fr)}
+ .fieldNumbers span{display:grid}
+ .friendTableBar #clock,.friendTableBar #level{min-width:0;font-size:13px}
+ .friendTableBar #clock{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+#voiceIssue:not(:empty){
+ position:fixed;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+ z-index:40;width:max-content;max-width:92vw;padding:9px 14px;border-radius:12px;
+ background:#302719;box-shadow:0 3px 14px #0006;pointer-events:none;
+ animation:voiceNotice 6s forwards
+}
+@keyframes voiceNotice{0%,90%{opacity:1}100%{opacity:0;visibility:hidden}}
+main:has(.friendTableBar) #sharedOutput{display:none}

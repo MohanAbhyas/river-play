@@ -596,7 +596,7 @@ async function resizeProfileAvatar(file){
  }finally{bitmap.close()}
 }
 function playerDashboard(){
- const walletState=state.wallet||wallet(),results=cashStats(walletState)
+ const walletState=bank(),results=cashStats(walletState)
  const events=state.series?.events||[]
  const points=events.reduce((total,event)=>total+(event.result?.points||0),0)
  const lessonsPassed=Object.values(state.quiz||{}).filter(Boolean).length
@@ -617,7 +617,7 @@ function playerDashboard(){
 }
 function profileView(){
  const profile=readProfile()
- main.innerHTML=title('ON THIS DEVICE','Profile')+playerDashboard()+`<section class=localProfile>
+ main.innerHTML=title('ON THIS DEVICE','Profile')+playerDashboard()+performanceCard(bank())+`<section class=localProfile>
  <p>Save a profile in this browser.</p>
  <label>Display name<input id=profileName maxlength=32></label>
  <label>Bio<textarea id=profileBio maxlength=240 rows=3></textarea></label>

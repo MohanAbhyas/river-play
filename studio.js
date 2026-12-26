@@ -59,7 +59,8 @@ function gameOptions(){
 }
 function gamePicker(){
  return `<label>GAME<select id=gameFormat>${gameOptions()}</select></label>
- <p class=note>Omaha uses exactly two hole cards and three board cards. Crazy Pineapple keeps three cards through flop betting. Discard one before the turn. Mixes switch on the first deal of each new level.</p>`
+ <p class=note>Omaha uses exactly two hole cards and three board cards. Crazy Pineapple keeps three cards through flop betting. Discard one before the turn. Mixes switch on the first deal of each new level.</p>
+ <details><summary>Meet the bots</summary><p>Two fictional opponents take cues from poker pros. The durrrr bot applies pressure in position, inspired by Tom Dwan. The Isildur1 bot reraises often and bets big, inspired by Viktor Blom. These are practice styles, not replicas.</p></details>`
 }
 function antePicker(){
  return '<option value=bba>Big blind · 1 BB from L1</option><option value=on>Individual · L3+</option><option value=off>None</option>'
@@ -70,8 +71,35 @@ function discardControls(hand,handler){
 function tournamentSettings(){
  return {seats:+$('chairs').value||9,tables:+$('fieldSize').value||1,stake:+$('stake').value||0,depth:+$('depth').value||50,seconds:+$('pace').value||300,format:$('gameFormat')?.value||'holdem',antes:$('antes').value==='bba'?'bba':$('antes').value!=='off',breaks:$('breaks').value!=='off'}
 }
+function mergeFriendsResults(w){
+ try{
+  const updates=[]
+  for(const key of Object.keys(localStorage)){
+   if(!/^riverResult\.[a-f0-9]{48}$/.test(key)||w.ledger.some(x=>x.id===key))continue
+   const [entries,place,amount,time,split]=JSON.parse(localStorage[key])
+   if(!Number.isInteger(entries)||entries<2||entries>90||!Number.isFinite(place)||place<1||place>entries||
+    !Number.isSafeInteger(amount)||amount<0||amount>entries*100||!Number.isSafeInteger(time))continue
+   updates.push({id:key,entries,place,amount,time,split:!!split})
+  }
+  for(const item of updates.sort((a,b)=>a.time-b.time)){
+   bookCash(w,'result',item.amount,{id:item.id,source:'Friends',entries:item.entries,place:item.place,split:item.split,cost:0,fee:0})
+   w.ledger[0].date=new Date(item.time).toISOString()
+  }
+ }catch{} // Storage may be disabled.
+ return w
+}
+function performanceCard(w){
+ const results=w.ledger.filter(x=>x.kind==='result'&&x.entries>1)
+ const rating=results.length?Math.round(1000*sum(results.map(x=>x.exit?0:(x.entries-x.place)/(x.entries-1)))/results.length):'—'
+ const wins=results.filter(x=>x.place===1&&!x.split&&!x.exit).length
+ const friends=results.filter(x=>x.source==='Friends').length
+ return `<section class=career><small>TOURNAMENT RECORD · THIS BROWSER</small>
+ <h2>${wins} wins · ${results.length} events</h2>
+ <b>Finish rating ${rating} / 1,000</b> · ${results.length-friends} solo · ${friends} Friends
+ <p class=note>Average fraction of the field you outlasted. First scores 1,000, last or retired scores 0. A split uses the average remaining place.</p></section>`
+}
 function bank(){
- return state.wallet??=wallet()
+ return mergeFriendsResults(state.wallet??=wallet())
 }
 function eventLabel(f){return f.tables>1?'MTT · '+f.tables+' tables':'Single table'}
 function payoutList(f){
@@ -253,8 +281,8 @@ function bankrollPage(){
  <p class=note id=budgetInfo>At this target, a full entry consumes up to ${w.limit}% of your virtual balance.</p>
  <details><summary>Adjust practice funds</summary><p class=note>Virtual funds only. Adjustments stay visible in your ledger.</p><input aria-label="Virtual amount" id=adjust type=number min=.01 max=1000000 step=.01 placeholder="Amount">
  <div class=row>${btn('Add','changeFunds(1)')}${btn('Withdraw','changeFunds(-1)')}</div></details></section></div>
- <section><small>TRANSACTIONS · NEWEST FIRST</small>
- ${w.ledger.map(r=>`<div class="line ledger"><span>${new Date(r.date).toLocaleString()}</span><span>${r.kind==='fund'?'Practice funds':r.kind==='entry'?'Entry · '+r.entries+' players · '+dollars(r.fee)+' fee':(r.exit?'Retired':'Finished')+' #'+r.place+' / '+r.entries+' · net '+signed(r.amount-r.cost)}</span><b>${signed(r.amount)}</b><span>${dollars(r.balance)}</span></div>`).join('')}
+ ${performanceCard(w)}<section><small>TRANSACTIONS · NEWEST FIRST</small>
+ ${w.ledger.map(r=>`<div class="line ledger"><span>${new Date(r.date).toLocaleString()}</span><span>${r.kind==='fund'?'Practice funds':r.kind==='entry'?'Entry · '+r.entries+' players · '+dollars(r.fee)+' fee':(r.source==='Friends'?'Friends · ':'Solo · ')+(r.split?'ICM split · average place':r.exit?'Retired':'Finished')+' #'+r.place+' / '+r.entries+' · net '+signed(r.amount-r.cost)}</span><b>${signed(r.amount)}</b><span>${dollars(r.balance)}</span></div>`).join('')}
  <p>Starting practice balance · ${dollars(w.opening)}</p></section>`
 }
 function changeBudget(){

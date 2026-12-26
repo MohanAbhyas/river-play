@@ -628,6 +628,22 @@ function coachingTrends(hands){
 }
 
 const reviewText=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+function explainDecision(hand,spot){
+ const e=hand.events[spot.index]
+ if(!e)return ''
+ const street=['Preflop','','','Flop','Turn','River'][e.b.length]
+ const action=e.a==='raise'?(e.cost?'raised to ':'bet ')+e.to:e.a==='fold'?'folded':e.a==='call'?'called '+e.x:'checked'
+ const price=e.cost&&e.pot?Math.round(100*e.cost/(e.pot+e.cost)):0
+ const takeaway={
+  'First-in limp':'Calling first invites more opponents. Open for a raise with playable hands or fold weak ones.',
+  'Value 3-bet candidate':'You may have missed value. Try a 3-bet with this premium hand when worse hands can call. Check stack depth first.',
+  'Big blind defense':'Check the price before folding to a small late-position raise. Defend more suited and connected hands against wide opens.',
+  'Loss consistent with variance':'Your equity against the shown hand covered the price. Losing this runout alone is no reason to change your call.',
+  'Review the call':'Against the hand shown, the price was too high. Identify enough bluffs or weaker hands to justify calling again.'
+ }[spot.title]
+ return `<p><b>${street} · You ${reviewText(action)}.</b> ${price?'A closing call needs '+price+'% equity before payout pressure and side pots.':''}</p>
+ <p>${reviewText(takeaway||spot.tip)}</p>`
+}
 function renderTournamentCoach(root,hands,{source,finish,unavailable=0,history=hands,assigned=null,onPracticeComplete}={}){
  const trends=coachingTrends(history)
  const report=eventCoaching(hands)
@@ -646,7 +662,7 @@ function renderTournamentCoach(root,hands,{source,finish,unavailable=0,history=h
       (trend.recent<trend.prior?' · Less frequent':trend.recent>trend.prior?' · More frequent':' · Same frequency'):
       'Need six comparable opportunities · '+trend.n+' recorded'}</p></div>`).join('')}</div>`:'<p>There are no comparable opportunities yet.</p>'}
   <h3>Key hands</h3>
-  ${report.spots.map((spot,i)=>`<div class=line><b>Hand ${hands[spot.handIndex].num??'recorded'} · ${reviewText(spot.title)}</b><p>${reviewText(spot.tip)}</p>
+  ${report.spots.map((spot,i)=>`<div class=line><b>Hand ${hands[spot.handIndex].num??'recorded'} · ${reviewText(spot.title)}</b>${explainDecision(hands[spot.handIndex],spot)}
    <div class=row><button data-replay=${i}>Replay hand</button><button class=primary data-practice=${i}>Practice against rival</button></div></div>`).join('')||'<p>No recorded decision is available to replay.</p>'}`
   root.querySelectorAll('[data-replay]').forEach(button=>button.onclick=()=>replay(report.spots[Number(button.dataset.replay)]))
   root.querySelectorAll('[data-practice]').forEach(button=>button.onclick=()=>practice(report.spots[Number(button.dataset.practice)]))
@@ -927,7 +943,7 @@ function prizeEquity(stacks,prizes){
   memo.set(mask,value)
   return value
  }
- return visit((1<<active.length)-1,sum(stacks),0)
+ return visit((1<<active.length)-1,stacks.reduce((a,b)=>a+b,0),0)
 }
 function payoutLesson(stacks,villain,event,prizes,refund){
  const fold=stacks.slice(),win=stacks.slice(),lose=stacks.slice()
@@ -971,3 +987,5 @@ function validHistoryMetadata(h){
  }
  return true
 }
+
+if(typeof module!=='undefined'&&module.exports)module.exports.prizeEquity=prizeEquity

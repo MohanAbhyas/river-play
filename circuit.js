@@ -1,7 +1,6 @@
 // Tournament rules. Money is always integer virtual cents. Chips never convert to cash.
 const BLINDS=[20,30,40,60,80,100,150,200,300,400,600,800,1000,1500,2000,3000,4000,6000,8000,10000,15000,20000,30000,40000,60000,80000,100000,150000,200000,300000]
-const playerPool='You Mira Otis Kai Lea Ash Dev Nia Jin Riya Sam Max Bea Ben Neel Tara Luca Zac Finn Asha Kat Rio Eva Mel Amira Ada Jay Uma Zoey Isha Ken Liz Avi Ian Zara Tarae Bo Felix Sia Dan Jules Leo Ana Arun Ren Noah Dee Ali Eli Maya Kira Malik Ira Ola Ari Kit Oli Lana Kim Kay Alex Tim Ned Hiro Noor Val Sunny Josh Lou Remy Aditi Sal Aya Ted Rue Drew Yu Nico Kimmy Joy Seb Sai Emil June Jake Rosa Amy Zed Eve Cole Lin Alix Mina Cam Joye Eliott Lia'.split(' ')
-const entrant=id=>playerPool[id]||'P'+(id+1)
+const entrant=id=>id?botIdentity(id-1).name:'You'
 function blindInfo(f,level=f.level){
  const bb=BLINDS[Math.min(level-1,BLINDS.length-1)]
  return {level,bb,sb:bb/2,ante:f.antes==='bba'?bb:f.antes&&level>=3?Math.round(bb/10):0}
@@ -34,7 +33,7 @@ function cashStats(w){
   peak=Math.max(peak,equity)
   drawdown=Math.max(drawdown,peak-equity)
  }
- return {results,entries,gross,net:gross-entries,drawdown,roi:entries?(gross-entries)/entries:null}
+ return {results,entries,gross,net:gross-entries,drawdown,roi:entries?(sum(results.filter(x=>x.cost).map(x=>x.amount))-entries)/entries:null}
 }
 function enterEvent(w,settings){
  const {seats,tables,stake,depth,seconds,antes,breaks}=settings
@@ -47,7 +46,7 @@ function enterEvent(w,settings){
   const game=tournament(depth,0,seats)
   game.number=t+1
   game.ids=Array.from({length:seats},(_,i)=>t*seats+i)
-  game.types=mix(Array.from({length:seats},(_,i)=>i%5))
+  game.types=game.ids.map(id=>id?botIdentity(id-1).type:0)
   return game
  }
  const home=build(0)

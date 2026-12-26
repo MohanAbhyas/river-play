@@ -247,7 +247,7 @@ function schedule(){
  }
  if(g.stage==='quiz'){turnClock=setTimeout(()=>{g.stage='';save();renderBuddy()},4200);return}
  if(g.buddy||g.done&&!g.stage||!g.stage&&!g.actor)return
- const line=g.stage==='action'?speaking:null,until=performance.now()+3500
+ const line=g.stage==='action'?speaking:null,until=performance.now()+8000
  turnClock=setTimeout(()=>waitForAction(line,until),waitTime())
 }
 if(typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{
@@ -307,6 +307,38 @@ function displayedEvents(game){
  if(game.stage==='sb')return game.events.slice(0,n+1)
  return game.events
 }
+// Reconcile the live table in place. Keep controls, focus, scroll positions
+// and animated seats alive even as optional panels appear and disappear.
+function updateTable(root,html){
+ if(!root.firstElementChild||!document.createElement){root.innerHTML=html;return}
+ const template=document.createElement('template')
+ template.innerHTML=html
+ const key=n=>n.nodeType===1?n.tagName+':'+(n.id||n.getAttribute('data-seat')||n.classList[0]||''):n.nodeType
+ function sync(target,source){
+  if(target.isEqualNode(source))return
+  if(target.nodeType===3){target.data=source.data;return}
+  if(target.nodeType===1&&source.nodeType===1){
+   for(const attr of [...target.attributes]){
+    if(!source.hasAttribute(attr.name)&&attr.name!=='open'&&attr.name!=='data-turn')target.removeAttribute(attr.name)
+   }
+   for(const attr of source.attributes)if(target.getAttribute(attr.name)!==attr.value)target.setAttribute(attr.name,attr.value)
+  }
+  let at=target.firstChild
+  for(const next of [...source.childNodes]){
+   if(!at||key(at)!==key(next)){
+    let match=at
+    while(match&&key(match)!==key(next))match=match.nextSibling
+    if(!match){target.insertBefore(next,at);continue}
+    // Drop obsolete siblings without detaching an active input.
+    while(at!==match){const old=at;at=at.nextSibling;old.remove()}
+   }
+   sync(at,next)
+   at=at.nextSibling
+  }
+  while(at){const old=at;at=at.nextSibling;old.remove()}
+ }
+ sync(root,template.content)
+}
 let lastScene=null
 function oddsSwitch(){
  return `<button id=oddsSwitch role=switch aria-checked="${state.showOdds!==false}" onclick="toggleOdds(this)" title="Show each exposed hand’s equity. Tied pots count proportionally.">All-in odds <i></i></button>`
@@ -319,7 +351,7 @@ function toggleOdds(button){
 }
 function refreshShowdown(){
  // Updating only the felt preserves the action clock, speech and auto-deal timer.
- $('showdownFelt').outerHTML=scene(g)
+ updateTable($('felt'),scene(g))
 }
 let oddsCache
 function chooseShowdown(pool,seat){
@@ -401,7 +433,7 @@ function scene(game,preview=false){
   const count=game.variant==='omaha'?4:game.discards?.includes(i)||game.discardSeats?.includes(i)||game.variant==='crazy'&&game.visible<4&&!game.discards?.length&&!game.discarding&&!game.done?3:2
   const stack=game.stacks[i]-(game.done&&!done?game.awards[i]:0)+sum(game.events.filter(m=>m.i===i&&m.a==='post'&&!ev.includes(m)).map(m=>m.x))
   const label=won?'Won '+won:reveal&&!fold?exposedHand(game,i):turn?i||game.watching?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
-  return `<div class="person ${turn?'turn':''} ${fold?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
+  return `<div data-seat="seat-${i}" class="person ${turn?'turn':''} ${fold?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
   <div class="pockets ${count>2?'many':''} ${flip&&i&&faced?'showdown':''}">${fold&&i&&(!recent||!fresh)?'':faced?feltCards(game.hole[i],0,show):'<i></i>'.repeat(count)}</div>
   <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span>${show?.badge(i)||''}</div>
   ${recent&&fresh&&e.x?'<div class=chip></div>':''}${won&&fresh?'<div class="chip wonChip"></div>':''}</div>${chipBank(stack,i,x,y,game.bb,preview)}`
@@ -419,7 +451,7 @@ function table(){
  syncNames()
  previousTick=performance.now()
  if(g.visible===undefined){g.visible=g.board.length;g.saved=g.done}
- main.innerHTML='<div id=arena></div><section id=book></section>'
+ if(!main.querySelector?.('#arena')||!main.querySelector('#book'))main.innerHTML='<div id=arena></div><section id=book></section>'
  renderBook();paint()
 }
 function paint(){
@@ -427,6 +459,7 @@ function paint(){
  const ready=!g.stage&&!g.done&&!g.actor&&!paused
  const bet=$('size')
  const draft=ready&&bet&&bet.dataset?.hand===String(g.num)&&bet.dataset?.action===String(g.events.length)?bet.value:null
+ if(bet&&draft===null)bet.remove?.()
  const o=options(g),ended=g.done&&g.saved
  let controls=ended?`<div class=row>${btn(g.buddy?'Take Poker Buddy quiz →':g.finished?'New tournament':'Next hand →',g.buddy?"g.stage='';save();renderBuddy()":g.finished?'g=null;save();table()':'next()',true)} ${btn('Review hand','page(3)')} ${g.awards.map((x,i)=>x?names[i]+' received '+x:'').filter(Boolean).join(' · ')}</div>${revealFeedback()}`:ready?o.discard?discardControls(g.hole[0],'move'):
  `${sizingButtons(g,o)}<div class=row>${o.cost?btn('Fold',"move('fold')"):''}${btn(o.cost?'Call '+o.cost:'Check',"move('call')",true)}
@@ -435,15 +468,15 @@ function paint(){
  if(canAutoDeal()&&!paused)controls='<div class="autoNext" style="--dealTime:'+dealDelay()+'ms">Next hand in '+(dealDelay()/1000)+'s</div>'+controls
  if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
  const events=displayedEvents(g)
- $('arena').innerHTML=`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar"><small>${gameLabel(g)} · HAND ${g.num} · BLINDS ${g.bb/2}/${g.bb} · ${g.order.length} PLAYERS</small>
+ updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar"><small>${gameLabel(g)} · HAND ${g.num} · BLINDS ${g.bb/2}/${g.bb} · ${g.order.length} PLAYERS</small>
  <button aria-pressed="${state.autoDeal!==false}" onclick="toggleDeal()">Auto-deal ${state.autoDeal===false?'off':'on'}</button>
  ${oddsSwitch()} ${speechButton()} <button onclick="openVoices()">Customize voices</button>
  <button onclick="state.countLabels=!state.countLabels;save();paint()">${state.countLabels?'Hide counts':'Show counts'}</button>
  <select aria-label="Play speed" onchange="changeSpeed(this.value)">${speeds(g.speed)}</select>
  ${ended&&g.finished?'':btn(paused?'Resume':'Pause','playToggle()')+(!ended&&paused&&(g.actor||g.stage)?btn('Step','step()'):'')}${g.finished&&ended?'':btn('Leave table','leaveGame()')}</div>
  <div id=voiceIssue role=status>${voiceIssue}</div>
- <div class="grid match"><div>${scene(g)}<section class=controls>${controls}</section>${legended()}</div>
- <div class=side><section><small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}</section>${tournamentPanel()}</div></div>`
+ <div class="grid match"><div><div id=felt>${scene(g)}</div><section class=controls>${controls}</section>${legended()}</div>
+ <div class=side><section><small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}</section>${tournamentPanel()}</div></div>`)
  document.querySelectorAll?.('.fieldDesk details').forEach((el,i)=>el.open=!!openPanels[i])
  updateClock()
  if(ended&&g.finished)scheduleSoloReview(g)
