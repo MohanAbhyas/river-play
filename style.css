@@ -491,3 +491,71 @@ html:not(.peerPage) main{margin-top:24px}
 .showdownInfo span{color:#b4d6c8;font-size:13px}
 .showdownInfo button{font-size:13px;padding:7px 10px}
 .showdownInfo button[aria-pressed=true]{border-color:#eabf6e;color:#ffda8a;background:#332d23}
+
+/* Tournament felt and brushed brass rail */
+.room{
+ --gold:#d1af75;--felt:#176551;--shade:#07372f;--trim:#885f36;
+ border:1px solid #3a4748;border-radius:22px;
+ background:radial-gradient(ellipse at 50% 40%,#2b4241,#101e23 68%,#091115);
+ box-shadow:inset 0 0 42px #0005
+}
+.room.finalTableFelt{
+ --gold:#ffdf92;--felt:#214c76;--shade:#081e39;--trim:#c9984f;
+ border-color:#b69152;background:radial-gradient(ellipse at 50% 0,#354360,transparent 65%),linear-gradient(150deg,#101e32,#050e1a);
+ box-shadow:inset 0 0 0 4px #101925,inset 0 0 0 5px #bb945349,inset 0 0 62px #010612
+}
+.room .rail{
+ border:1.45cqw solid transparent;border-radius:50% / 49%;
+ background:radial-gradient(ellipse at 50% 46%,var(--felt) 0%,var(--shade) 82%) padding-box,
+ linear-gradient(160deg,#485056,#11181d 28%,#252b2d 64%,#060b10) border-box;
+ box-shadow:0 0 0 1px var(--gold),0 0 0 .38cqw #1e1b1a,0 0 0 .54cqw var(--trim),0 .9cqw 0 #070d12,0 2.1cqw 4cqw #000b,inset 0 0 0 1px var(--gold),inset 0 .65cqw 2cqw #0007
+}
+.room .rail:before{inset:7% 6%;border:1px solid #f6e7c134;box-shadow:0 0 0 4px #fff1;opacity:.62}
+.room .rail:after{background:repeating-linear-gradient(35deg,#fff2 0 1px,transparent 1px 3px);opacity:.14}
+.tableCrest{position:absolute;top:2.4%;left:50%;transform:translateX(-50%);color:var(--gold);font:600 clamp(10px,1.55cqw,16px) Georgia;letter-spacing:.32em;text-indent:.32em;text-shadow:0 2px 4px #0009}
+.tableCrest svg{display:none;width:4.8cqw;margin:0 auto 3px}
+.finalTableFelt .tableCrest svg{display:block}
+.seats8 .tableCrest,.seats6 .tableCrest{left:30%;top:4%}
+.room .nameplate{background:linear-gradient(#19262c,#101a20);border-color:#455358;box-shadow:0 3px 8px #0006}
+.room .hero .nameplate{background:#0e3931;border-color:#a8dbc4}
+.finalTableFelt .nameplate{background:linear-gradient(#162e49,#0a1422);border-color:#85724e}
+.finalTableFelt .hero .nameplate{background:#15375a;border-color:#ffdc90}
+.room .turn .nameplate,.room .won .nameplate{border-color:#ffe1a3;background:linear-gradient(#51381e,#241e19);box-shadow:0 0 0 1px #ffdc8a55,0 0 18px #fabe504d}
+.room .folded:not(.acted) .nameplate{opacity:.58}
+.room .community .empty{background:#06191525;border:1px solid #e5f8e91f}
+.room .potLabel{background:#101c1eeb;border-color:var(--trim);color:#ffdda1;box-shadow:0 3px 8px #0004}
+.finalTableBanner{border-color:#bd9552;background:linear-gradient(110deg,#202f47,#0e192b 80%);box-shadow:inset 0 1px #ffe5a744}
+.finalTableBanner h2{font:normal 27px Georgia;letter-spacing:.04em}
+#recordClip{color:#ffb7aa}
+#recordClip.recording{background:#9b3037;color:white}
+.voicePanel button:disabled{opacity:.45;cursor:default}
+.voicePanel #hearShared{display:inline-block;width:auto;accent-color:var(--mint)}
+#sharedStatus{color:#ffda94}
+@media(max-width:570px){
+ .tableCrest{font-size:9px;letter-spacing:.18em}
+ .finalTableFelt .tableCrest{font-size:8px}
+ .seats8 .tableCrest{left:24%;top:1.5%}
+}
+
+/* Shared tournament, study and Friends surfaces */
+body{background:radial-gradient(ellipse at 48% 0,#14292b,transparent 680px),#091216;color:#f6f3eb;--mint:#a5e0c8;--edge:#2c3e40}
+header{background:#0a1519ed;border-bottom:1px solid #b798603d}
+header strong,.homeMark,header .homeMark strong{color:#edcf95;letter-spacing:-.04em}
+h1,h2{font-family:Georgia,serif;font-weight:400;letter-spacing:-.02em;color:#fff6e3}
+h2{font-size:clamp(23px,2vw,29px)}
+h3{font-weight:600}
+nav button.active,.primary{background:linear-gradient(120deg,#f5dfac,#d8b77a);color:#1c201e;border-color:#f1d29c;box-shadow:0 4px 14px #0002}
+button{transition:background-color .16s,border-color .16s,filter .16s}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #efcf90;outline-offset:3px}
+section,details,.voicePanel,.summaryStrip{background:linear-gradient(140deg,#17272b,#111e24);border-color:#304347;box-shadow:0 8px 26px #0002}
+input,select,textarea{background:#0c191f;border-color:#36474c}
+.welcome,.joinCard,.peerIntro{background:radial-gradient(ellipse at 85% 0,#29594c70,transparent 60%),linear-gradient(115deg,#162627,#0c3030);border:1px solid #a88b543f;border-radius:19px;box-shadow:inset 0 1px #e3c68819,0 10px 28px #0002}
+.peerIntro{padding:clamp(15px,2vw,26px);margin-bottom:18px}
+.welcomeArt:before,.welcomeArt:after{border-color:#debd7a40}
+.welcomeArt i{border:1px solid #f9e9c2;box-shadow:0 14px 26px #0006,inset 0 0 0 4px #fffbef,inset 0 0 0 5px #cfb887}
+.welcome small,.setup>small,.joinCard small,.peerIntro small,.summaryStrip small{color:#d8c399}
+.summaryStrip b{color:#fff6df;font-variant-numeric:tabular-nums}
+.toolbar button,.toolbar select{background-color:#17262c;border-color:#36474b}
+.match .controls{border-color:#ba9b5a57}
+.championPanel{background:radial-gradient(circle at 10% 40%,#59472d7a,transparent 55%),linear-gradient(115deg,#132741,#071325);border-color:#dab568}
+.finalTableBanner{border-color:#bd9552;background:linear-gradient(110deg,#202f47,#0e192b 80%)}

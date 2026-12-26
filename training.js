@@ -282,7 +282,7 @@ function eventCoaching(hands){
     if(index>=0)allSpots.push({handIndex,index,priority:1,title:'Crazy Pineapple',tip:'These are the two cards you kept. Reassess your draw against opponents who also saw the flop with three cards.'})
     continue
    }
-   allSpots.push({handIndex,index:first,priority:1,title:omaha?'Pot-limit Omaha':'Pineapple',
+   allSpots.push({handIndex,index:first,priority:1,title:omaha?'Pot-limit Omaha':'Pineapple (archive)',
     tip:omaha?'Use exactly two hole cards. Check which draws can make the nuts and how much you can raise after calling.':'Replay starts after your discard. Consider how often opponents who kept their best two cards can dominate your pair.'})
    continue
   }

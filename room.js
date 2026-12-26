@@ -11,9 +11,64 @@ function roomRandomInt(min,max){
  return min+sample[0]%range
 }
 function roomCheck(ok,message){if(!ok)throw new Error(message)}
+// English and Hindi table language. Check common disguises without matching
+// harmless embedded words such as "class", "pass" and "Scunthorpe".
+function checkTableLanguage(text){
+ const clean=text.normalize('NFKD').toLowerCase().replace(/[\p{M}\p{Cf}]/gu,'')
+  .replace(/[013457@$!]/g,c=>({'0':'o','1':'i','3':'e','4':'a','5':'s','7':'t','@':'a','$':'s','!':'i'})[c])
+ const words=clean.replace(/[^a-z]+/g,' ').trim(),joined=words.replace(/\b(?:[a-z] ){2,}[a-z]\b/g,s=>s.replaceAll(' ','')).replace(/\b(fu ck|sh it|bi tch)\b/g,s=>s.replace(' ',''))
+ const blocked=/f+u+c+k+|s+h+i+t+|b+i+t+c+h+|a+s+s+h+o+l+e+|m+a+d+a+r+c+h+o+d+|b+[ae]+h?[ae]?n+c+h+o+d+|c+h+u+t+i+y+a+|n+i+g+g+[ae]+r*|f+a+g+g+o+t+/
+ roomCheck(!blocked.test(joined)&&!/(^| )(ass|dick|cunt|bastard|whore|slut|prick|pussy|randi|bhosdike)( |$)/.test(words)&&
+  !/मादरचोद|बहनचोद|चूतिया|भोसड़ीके/.test(text),'Please remove offensive language.')
+}
+
+// Ephemeral clips stay out of exports, history and recovery checkpoints.
+const roomSounds=new WeakMap()
+function soundLibrary(table){
+ if(!roomSounds.has(table))roomSounds.set(table,{rev:roomKey(),items:[],last:new Map()})
+ return roomSounds.get(table)
+}
+function soundRequest(table,msg,now){
+ const player=table.players[table.index(msg.token)],host=msg.token===table.host
+ const lib=soundLibrary(table)
+ const clip=lib.items.find(c=>c.id===msg.id)
+ if(msg.task==='submit'){
+  roomCheck(['Fold','Check','Call','Bet','Raise to','All in'].includes(msg.action),'Choose an action.')
+  roomCheck(typeof msg.samples==='string'&&msg.samples.length>=800&&msg.samples.length<=32000&&
+   msg.samples.length%4===0&&/^[a-zA-Z0-9+/]+={0,2}$/.test(msg.samples),'Invalid recording.')
+  roomCheck(now-(lib.last.get(player.token)??-Infinity)>=1500,'Wait a moment before sharing again.')
+  lib.last.set(player.token,now)
+  lib.items=lib.items.filter(c=>c.owner!==player.token||c.action!==msg.action)
+  lib.items.push({owner:player.token,name:player.name,id:roomKey(),action:msg.action,samples:msg.samples,approved:false})
+ }else{
+  roomCheck(clip,'Recording unavailable.')
+  if(msg.task==='listen'){
+   roomCheck(host||clip.approved||clip.owner===msg.token,'Awaiting host review.')
+   if(host)clip.previewed=true
+   return {samples:clip.samples}
+  }
+  if(msg.task==='approve'){
+   roomCheck(host&&clip.previewed,'The host must preview this recording first.')
+   clip.approved=true
+  }else{
+   roomCheck(msg.task==='remove'&&(host||msg.token===clip.owner),'Cannot remove this recording.')
+   lib.items=lib.items.filter(c=>c!==clip)
+  }
+ }
+ lib.rev=roomKey()
+ return {ok:true}
+}
+function soundUpdates(table,token,rev){
+ const lib=soundLibrary(table)
+ if(rev===lib.rev)return
+ const host=token===table.host
+ return {rev:lib.rev,items:lib.items.filter(c=>host||c.owner===token||c.approved)
+  .map(({name,id,action,approved})=>({name,id,action,approved}))}
+}
 function nickname(value){
  const name=typeof value==='string'?value.trim():''
  roomCheck(/^[\p{L}\p{N} _-]{1,12}$/u.test(name),'Choose a name of 1–12 letters, numbers, spaces or dashes.')
+ checkTableLanguage(name)
  return name
 }
 class Room{
@@ -21,6 +76,7 @@ class Room{
   this.host=roomKey();this.revision=0;this.reset()
  }
  reset(){
+  roomSounds.delete(this)
   this.chat=[];this.chatAt=new Map();this.invite=roomKey();this.players=[];this.game=null;this.phase='lobby';this.deadline=0;this.revision++
  }
  join(token,name){
@@ -386,6 +442,8 @@ class Room{
    this.phase='lobby';this.deadline=0;this.revision++;return
   }
   if(msg.op==='remove'&&this.phase==='lobby'&&Number.isInteger(msg.index)&&msg.index>=0&&this.players[msg.index]&&this.players[msg.index].token!==this.host&&(token===this.host||msg.index===i)){
+   const lib=soundLibrary(this),owner=this.players[msg.index].token
+   lib.items=lib.items.filter(c=>c.owner!==owner);lib.last.delete(owner);lib.rev=roomKey()
    this.players.splice(msg.index,1);this.revision++;return
   }
   const g=this.game
@@ -573,6 +631,7 @@ function restoreRecoveryRoom(snapshot,now,previousRevision=0){
 function roomRequest(room,msg,now){
  room.tick(now)
  let token=msg.token
+ if(msg.op==='voice')return soundRequest(room,msg,now)
  if(msg.op==='join')token=room.join(token,msg.name)
  else if(msg.op==='chat'||msg.op==='react'){
   const player=room.players[room.index(token)]
@@ -580,6 +639,7 @@ function roomRequest(room,msg,now){
   const text=typeof msg.text==='string'?msg.text.trim():''
   if(reaction)roomCheck(['Nice hand','Good luck','Good game','Congratulations'].includes(text),'Choose a table reaction.')
   else roomCheck(text.length>0&&text.length<=240,'Enter a message of up to 240 characters.')
+  if(!reaction)checkTableLanguage(text)
   roomCheck(now-(room.chatAt.get(token)??-Infinity)>=1000,'Wait a moment before sending again.')
   room.chatAt.set(token,now)
   room.chat.push({name:player.name,text,...(reaction?{reaction:true}:{})})
@@ -596,6 +656,7 @@ function roomRequest(room,msg,now){
  }
  if(msg.op==='join')result.token=token
  result.chat=room.chat
+ result.sounds=soundUpdates(room,token,msg.soundRev)
  return result
 }
 

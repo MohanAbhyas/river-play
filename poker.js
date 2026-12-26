@@ -159,10 +159,11 @@ function tournament(bb=50,level=8,seats=6){
  return {level,profiles:mix(Array.from({length:seats-1},(_,j)=>j%5)),observations:[],plans:{},stacks:Array(seats).fill(bb*20),button:seats-1,num:0,bb:20,finished:false}
 }
 const formats={
- holdem:['holdem'],omaha:['omaha'],pineapple:['pineapple'],crazy:['crazy'],
- mixed:['holdem','omaha'],fruit:['holdem','pineapple'],triple:['holdem','omaha','pineapple']
+ holdem:['holdem'],omaha:['omaha'],crazy:['crazy'],
+ mixed:['holdem','omaha'],fruit:['holdem','crazy'],triple:['holdem','omaha','crazy']
 }
 function gameAt(format,level){
+ if(format==='pineapple')return 'crazy' // previous solo settings
  const games=Object.hasOwn(formats,format)?formats[format]:formats.holdem
  return games[(level-1)%games.length]
 }
@@ -178,7 +179,8 @@ function deal(g,blind,ante=0,draw){
  while(!live.includes(g.button=(g.button+1)%g.stacks.length)){}
  let pos=live.indexOf(g.button),order=live.slice(pos).concat(live.slice(0,pos))
  let sb=order.length===2?order[0]:order[1],bb=order[2]??order[1]
- const count=g.variant==='omaha'?4:['pineapple','crazy'].includes(g.variant)?3:2
+ if(g.variant==='pineapple')g.variant='crazy'
+ const count=g.variant==='omaha'?4:g.variant==='crazy'?3:2
  let d=mix(deck(),draw)
  Object.assign(g,{order,d,hole:g.stacks.map(()=>d.splice(0,count)),board:[],paid:Array(g.stacks.length).fill(0),bet:Array(g.stacks.length).fill(0),out:g.stacks.map(v=>!v),events:[],done:false,high:g.bb,min:g.bb,acted:Array(g.stacks.length).fill(null),actor:bb})
  g.discards=[]
@@ -198,10 +200,7 @@ function deal(g,blind,ante=0,draw){
   g.stacks[bb]-=x;g.paid[bb]+=x
   if(x)g.events.unshift({i:bb,a:'post',ante:true,bba:true,x,b:[]})
  }
- if(g.variant==='pineapple'){
-  g.discards=order.slice(1).concat(g.button)
-  g.actor=g.discards[0]
- }else advance(g)
+ advance(g)
 }
 function options(g){
  if(g.discards?.length)return {discard:true,cost:0,raise:false}

@@ -269,8 +269,8 @@ const directFriends=(()=>{
   let decoder=null,total=0,parts=[]
   return raw=>{
    if(typeof raw==='string'&&!decoder)return raw
-   if(mode!=='guest'||!(raw instanceof ArrayBuffer)||raw.byteLength<2||raw.byteLength>16384||
-      (total+=raw.byteLength-1)>2097152){data.close();return}
+   if(!(raw instanceof ArrayBuffer)||raw.byteLength<2||raw.byteLength>16384||
+      (total+=raw.byteLength-1)>(mode==='guest'?2097152:34000)){data.close();return}
    const bytes=new Uint8Array(raw)
    decoder??=new TextDecoder()
    parts.push(decoder.decode(bytes.subarray(1),{stream:!bytes[0]}))
@@ -403,7 +403,7 @@ const directFriends=(()=>{
     grants.delete(packet.leaseAck)
     return
    }
-   if(text.length>4096||!packet?.message||!Number.isSafeInteger(packet.id))return
+   if(text.length>(packet?.message?.op==='voice'?34000:4096)||!packet?.message||!Number.isSafeInteger(packet.id))return
    const msg=packet.message
    let result
    try{
@@ -425,7 +425,7 @@ const directFriends=(()=>{
        for(const p of hostRoom.players)prepareSeat(p.token)
       }
      }
-     if(!seated.has(data)||msg.token!==seated.get(data)||!['poll','move','chat','react'].includes(msg.op))throw Error('Guest action unavailable.')
+     if(!seated.has(data)||msg.token!==seated.get(data)||!['poll','move','chat','react','voice'].includes(msg.op))throw Error('Guest action unavailable.')
      result=roomRequest(hostRoom,msg,Date.now())
     }
    }catch(error){result={error:error.message}}
@@ -808,7 +808,7 @@ const directFriends=(()=>{
    const timeout=setTimeout(()=>finish({error:'Request timed out. The next sync will check the table.'}),4000)
    function finish(result){clearTimeout(timeout);pending.delete(id);resolve(result)}
    pending.set(id,finish)
-   try{channel.send(JSON.stringify({id,message}))}catch{finish({error:'Direct connection lost.'})}
+   try{sendText(channel,connection,JSON.stringify({id,message}))}catch{finish({error:'Direct connection lost.'})}
   })
  }
  return {setup,call,connectionReport,ready:()=>!!hostRoom||channel?.readyState==='open'}

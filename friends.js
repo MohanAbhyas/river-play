@@ -1,3 +1,94 @@
+// Shared sounds are room-only. Use authenticated table requests, separate
+// from betting so a clip transfer cannot hold a player's action controls.
+let sharedSounds={rev:null,items:[]}
+const soundCache=new Map(),reviewedSounds=new Set()
+function mySoundKey(){return room?'friend:'+room.players[room.viewer]:''}
+async function voiceRequest(task,data={}){
+ const payload={op:'voice',token,task,...data}
+ const result=directMode?await directFriends.call(payload):await (await fetch('/table',{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(5000)
+ })).json()
+ if(result.error)throw Error(result.error)
+ return result
+}
+async function fetchSound(item){
+ const result=await voiceRequest('listen',{id:item.id})
+ if(!sharedSounds.items.includes(item)||typeof result.samples!=='string'||result.samples.length>32000)return
+ const blob=actionWave(Uint8Array.from(atob(result.samples),c=>c.charCodeAt(0)))
+ soundCache.set(item.id,blob)
+ return blob
+}
+function tableSound(slot,action){
+ if(!state.hearShared)return
+ const item=sharedSounds.items.find(c=>c.approved&&'friend:'+c.name===slot&&c.action===action)
+ if(item&&!state.mutedPlayers.includes(item.name))return soundCache.get(item.id)
+}
+let fetchingSound=false
+function receiveSounds(update){
+ if(update){
+  sharedSounds=update
+  const ids=new Set(update.items.map(c=>c.id))
+  for(const key of soundCache.keys())if(!ids.has(key))soundCache.delete(key)
+  for(const key of reviewedSounds)if(!ids.has(key))reviewedSounds.delete(key)
+  renderSounds()
+ }
+ if(fetchingSound||!state.hearShared||!state.voices)return
+ const item=sharedSounds.items.find(c=>c.approved&&!soundCache.has(c.id)&&!state.mutedPlayers.includes(c.name))
+ if(!item)return
+ fetchingSound=true
+ fetchSound(item).catch(()=>{}).finally(()=>{fetchingSound=false})
+}
+async function submitSound(key,blob){
+ if(!key.startsWith(mySoundKey()+'|'))return
+ const say=text=>{if($('voiceMessage'))$('voiceMessage').textContent=text}
+ try{
+  const samples=btoa(String.fromCharCode(...new Uint8Array(await blob.slice(44).arrayBuffer())))
+  await voiceRequest('submit',{action:key.split('|')[1],samples})
+  say('Sent to the host for review. Approval applies only to this recording.')
+  await request('poll')
+ }catch(e){say(e.message)}
+}
+function renderSounds(){
+ const owner=room?.owner??(room?.viewer===0)
+ const pending=sharedSounds.items.filter(c=>!c.approved).length
+ if($('customVoices'))$('customVoices').textContent=owner&&pending?'Review clips · '+pending:'Player voices'
+ const box=$('sharedClips')
+ if(!box||!room)return
+ box.replaceChildren()
+ const status=text=>{if($('sharedStatus'))$('sharedStatus').textContent=text}
+ for(const item of sharedSounds.items){
+  const row=document.createElement('div')
+  row.className='line row'
+  row.append(item.name+' · '+item.action+' · '+(item.approved?'Approved':'Pending'))
+  function button(label,fn){
+   const b=document.createElement('button')
+   b.textContent=label
+   b.onclick=async()=>{
+    b.disabled=true
+    try{await fn()}catch(e){status(e.message)}finally{b.disabled=false}
+   }
+   row.append(b)
+   return b
+  }
+  button(item.approved?'Play':'Review',async()=>{
+   const clip=soundCache.get(item.id)||await fetchSound(item)
+   if(!clip||!box.isConnected||!sharedSounds.items.includes(item))return
+   silenceTable()
+   playClip(clip,()=>{
+    if(!item.approved&&owner&&box.isConnected){reviewedSounds.add(item.id);renderSounds()}
+   })
+  })
+  async function change(task){
+   await voiceRequest(task,{id:item.id})
+   status(task==='approve'?'Approved for this room.':'Removed from the room.')
+   await request('poll')
+  }
+  if(owner&&!item.approved)button('Approve',()=>change('approve')).disabled=!reviewedSounds.has(item.id)
+  if(owner||mySoundKey()==='friend:'+item.name)
+   button(owner&&!item.approved?'Reject':'Withdraw',()=>change('remove'))
+  box.append(row)
+ }
+}
 // The server owns the game. Rotate its public snapshot so this viewer sits at the bottom.
 const $=id=>document.getElementById(id),companion=false
 // Storage may be disabled on a guest device. Keep a session in memory if a write
@@ -70,7 +161,7 @@ async function request(op,data={}){
  else requesting=true
  try{
   const sent=performance.now()
-  const message={op,rev:room?.rev,turn:room?.turn,token,matchId:archive.id,after:archive.hands.length,...data}
+  const message={op,soundRev:sharedSounds.rev,rev:room?.rev,turn:room?.turn,token,matchId:archive.id,after:archive.hands.length,...data}
   const info=directMode?await directFriends.call(message):await (await fetch('/table',{
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(message),signal:AbortSignal.timeout(5000)
   })).json()
@@ -103,6 +194,7 @@ async function request(op,data={}){
    if(info.game)renderHand()
    else renderLobby()
   }
+  receiveSounds(info.sounds)
   updateTime(info.level)
   if(room?.phase==='finished'&&(info.completed?.length||0)<50)scheduleFriendsReview()
   return true
@@ -204,7 +296,7 @@ function togglePlayerChat(index){
  button.setAttribute('aria-pressed',String(muted.has(name)))
 }
 function tools(){
- $('audioTools').innerHTML=speechButton()+' <button onclick="openVoices()">Customize voices</button> <button id=archiveButton onclick="openHistory()">Hand history</button> <button id=chatButton hidden aria-expanded=false aria-controls=tableChat>Table chat</button>'
+ $('audioTools').innerHTML=speechButton()+' <button id=customVoices onclick="openVoices()">Player voices</button> <button id=archiveButton onclick="openHistory()">Hand history</button> <button id=chatButton hidden aria-expanded=false aria-controls=tableChat>Table chat</button>'
 }
 function friendLobbyRow(name,index,host){
  const role=index===(room.hostIndex??0)?'<small>HOST</small>':''
@@ -235,7 +327,7 @@ function renderLobby(){
  <label id=friendPaidLabel hidden>Practice payout places<input id=friendPaid type=number min=0 value=0 step=1><small>Use 0 for no payout line. The bubble pauses both tables between hands.</small></label>
  ${group?'<p class=note>Group recovery starts automatically. Keep every device awake. A lost host can interrupt hands and cause a redeal.</p>':''}
  <p class=note id=fieldCount></p><button id=startRoom class="primary register">Start tournament →</button>`:'<h2>Waiting for host</h2>'}
- <p>30 seconds to act. A timeout checks when possible and folds otherwise. Pineapple discards automatically on timeout. Big blind ante starts at level 1, live blind first. Last stack wins.</p></section></div>`
+ <p>30 seconds to act. A timeout checks when possible and folds otherwise. Crazy Pineapple discards automatically on timeout. Big blind ante starts at level 1, live blind first. Last stack wins.</p></section></div>`
  if(!host)return
  if(!directMode){
  links.forEach((link,i)=>$('address').add(new Option(i?new URL(link).hostname:'This Mac only',i)))
@@ -320,7 +412,7 @@ function renderHand(){
  if(room.choices&&document.querySelector('dialog.voicePanel[open]'))document.querySelector('dialog.voicePanel[open]').close()
  const o=room.choices,finished=room.phase==='finished'
  const event=g.events.at(-1)
- if(!first&&g.stage==='action'&&state.voices&&!document.hidden&&!document.querySelector('dialog[open]'))sayAtTable(liveLabel(event),g.ids[event.i])
+ if(!first&&g.stage==='action'&&!state.mutedPlayers.includes(names[event.i])&&state.voices&&!document.hidden&&!document.querySelector('dialog[open]'))sayAtTable(liveLabel(event),g.ids[event.i])
  let controls=g.saved?g.awards.map((v,i)=>v?names[i]+' received '+num(v):'').filter(Boolean).join(' · '):'Watch the action'
  if(o)controls=o.discard?discardControls(g.hole[0],'playMove'):`${sizingButtons(g,o)}<div class=row>${o.cost?'<button onclick="playMove(\'fold\')">Fold</button>':''}<button class=primary onclick="playMove('call')">${o.cost?'Call '+o.cost:'Check'}</button>
  ${o.raise?`<input aria-label="Total bet" inputmode=numeric type=number id=size min=${o.min} max=${o.max} value=${o.min}>

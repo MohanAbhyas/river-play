@@ -387,8 +387,10 @@ function scene(game,preview=false){
  const flip=reveal&&(!same||!prior.reveal)
  if(!preview)lastScene={game,hand:game.num,stage:game.stage,events:ev.length,visible:game.visible,reveal}
  const motion=fresh?(game.stage==='deal'?'dealing':game.stage==='street'?'street'+game.visible:''):''
+ const final=game.finalTable||atSoloFinalTable(game)
  const chips=!preview&&!done&&pot?'<span class="potRack">'+towers(pot)+'</span>':''
- return `<div id=showdownFelt><div class="room ${game.finalTable||atSoloFinalTable(game)?'finalTableFelt':''} ${motion}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail></div>
+ return `<div id=showdownFelt><div class="room ${final?'finalTableFelt':''} seats${n} ${motion}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail></div>
+ <div class=tableCrest aria-hidden=true><svg viewBox="0 0 54 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 17h12L9 7l11 6 7-11 7 11 11-6-5 10h12M16 21h22"/></svg>${final?'FINAL TABLE':'RIVER'}</div>
  <div class=centerfelt><small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=boardRow>${dealerCards(preview?0:game.visible)}<div class=community>${feltCards(preview?[]:game.board.slice(0,game.visible),5,show)}</div></div>
  <div class=announce>${preview?n+' seats':done?'Hand complete':game.stage==='showdown'?'All in · Cards up':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='discard'?'Card discarded':game.stage==='ante'?last.bba?'Big blind ante':'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0&&!game.watching?game.discarding||game.discards?.length?'Choose a discard':'Your move':names[actor]+' is thinking…'}</div></div>
  ${game.order.map(i=>{
