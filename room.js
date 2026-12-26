@@ -1,6 +1,6 @@
 const roomEngine=typeof module!=='undefined'&&module.exports
  ? require('./poker.js')
- : {formats,gameAt,tournament,deal,bot,act,options}
+ : {botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options}
 const roomBlinds=typeof module!=='undefined'&&module.exports?require('./circuit.js').BLINDS:BLINDS
 // Shared by the LAN server and the browser host.
 const roomKey=()=>Array.from(globalThis.crypto.getRandomValues(new Uint8Array(24)),byte=>byte.toString(16).padStart(2,'0')).join('')
@@ -284,7 +284,7 @@ class Room{
    return
   }
   roomEngine.bot(side)
-  side.deadline=now+(side.done?2200:850)
+  side.deadline=now+(side.done?4400:500+roomEngine.botDelay(side))
   if(side.done){
    const out=side.order.filter(seat=>!side.stacks[seat])
    const featuredCount=this.phase==='award'?this.game.stacks.filter(Boolean).length:this.game.order.length
@@ -323,11 +323,13 @@ class Room{
  isHuman(seat){return this.seats.indexOf(seat)<this.players.length&&this.seats.includes(seat)}
  proceed(now){
   const g=this.game
+  if(g.done&&this.visible<g.board.length&&!['showdown','street'].includes(this.phase))
+   return this.set('showdown',now,1700)
   if(this.visible<g.board.length){
    this.visible=this.visible?this.visible+1:3
-   return this.set('street',now,1400)
+   return this.set('street',now,roomEngine.streetDelay(this.visible,g.done))
   }
-  if(!g.done)return this.set('turn',now,this.isHuman(g.actor)?30000:roomRandomInt(1100,2700))
+  if(!g.done)return this.set('turn',now,this.isHuman(g.actor)?30000:roomEngine.botDelay(g))
   const alive=g.order.filter(i=>g.stacks[i])
   const out=g.order.filter(i=>!g.stacks[i]&&!this.places[i])
   const sideRemaining=this.split?.liveCount()??this.externalLive??(this.side?(this.side.done?this.side.stacks.filter(Boolean).length:this.side.order.length):0)
@@ -360,7 +362,7 @@ class Room{
    roomEngine.act(g,roomEngine.options(g).cost?'fold':'call')
    g.events.at(-1).timeout=true
   }else roomEngine.bot(g)
-  this.set(g.events.every(e=>e.a==='post')?'discard':'action',now,1250)
+  this.set(g.events.every(e=>e.a==='post')?'discard':'action',now,g.events.at(-1).a==='raise'?850:520)
  }
  command(token,msg,now){
   const i=this.index(token)
@@ -389,7 +391,7 @@ class Room{
   roomCheck(msg.op==='move'&&this.phase==='turn'&&g.actor===this.seats[i],'Wait for your turn.')
   roomCheck(['fold','call','raise','discard'].includes(msg.action),'Invalid action.')
   roomEngine.act(g,msg.action,msg.to)
-  this.set(g.events.every(e=>e.a==='post')?'discard':'action',now,1250)
+  this.set(g.events.every(e=>e.a==='post')?'discard':'action',now,g.events.at(-1).a==='raise'?850:520)
  }
  view(token,now,rev){
   if(this.fieldGames)return this.fieldView(token,now,rev)
@@ -411,7 +413,7 @@ class Room{
   if(this.game)base.field={table:this.splitChild?2:1,side:this.otherLive(),sideBusts:this.sideBusts,final:this.tableCount===2&&!this.side&&!this.split,paid:this.paidPlaces,bubble,waiting:bubble&&this.phase==='award'}
   if(!g)return base
   const seat=viewer===-1?-1:this.seats[viewer],ended=['award','finished'].includes(this.phase)
-  const show=ended&&g.order.filter(i=>!g.out[i]).length>1
+  const show=g.done&&(ended||this.phase==='showdown'||this.phase==='street')&&g.order.filter(i=>!g.out[i]).length>1
   const turn=this.phase==='turn'&&g.actor===seat
   // Copy only public fields. Never serialize the deck, other hands, tokens or future streets.
   return {...base,seat,turn:this.turnId(),names:this.names,places:this.places,choices:turn?roomEngine.options(g):null,
@@ -419,7 +421,7 @@ class Room{
     actor:this.phase==='turn'?g.actor:-1,stage:this.phase==='turn'||ended?'':this.phase,
     visible:this.visible,board:g.board.slice(0,this.visible),events:g.events,
     stacks:g.stacks.map((s,j)=>s-(g.done&&!ended?g.awards[j]:0)),
-    saved:ended,done:ended,awards:ended?g.awards:undefined,
+    showdown:show,saved:ended,done:ended,awards:ended?g.awards:undefined,
     hole:g.hole.map((cards,j)=>g.order.includes(j)&&(seat===j||show&&!g.out[j])?cards:[])}}
  }
 }

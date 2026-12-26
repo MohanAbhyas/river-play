@@ -427,7 +427,7 @@ function scheduleFriendsReview(){
  reviewOpenedFor=match
  setTimeout(()=>{
   if(room?.phase==='finished'&&(room.matchId||archive.id)===match&&!$('friendsReview'))openFriendsReview()
- },1200)
+ },room.game?.visible===5?4500:1200)
 }
 
 async function openFriendsReview(){

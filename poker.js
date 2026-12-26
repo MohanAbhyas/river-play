@@ -169,6 +169,9 @@ function advance(g){
    if(active.includes(i)&&(g.bet[i]<g.high||active.length>1&&g.acted[i]===null)){g.actor=i;return}
   }
   if(g.board.length<5){
+   // Burn from the opposite end of the shuffle so recorded board prefixes
+   // remain replayable. A transcript with just the board has no spare cards.
+   if(g.d.length>5-g.board.length)g.d.pop()
    g.board.push(...g.d.splice(0,g.board.length?1:3))
    g.bet.fill(0);g.high=0;g.min=g.bb;g.acted.fill(null);g.actor=g.button
    return advance(g)
@@ -201,9 +204,17 @@ const personalities=[
  [.58,.86, .05,.36],
  [.735,.55,-.04,.065]
 ]
-function bot(g){
+// No future cards or opponents' hands enter the decision clock.
+function botDelay(g){return botDecision(g,true)}
+function bot(g){return botDecision(g,false)}
+function streetDelay(visible,locked){
+ return locked?({3:2150,4:2550,5:3600})[visible]:1150
+}
+function botDecision(g,timing){
+ const wait=(base,spread)=>Math.round(base+Math.random()*spread)
  const i=g.actor,h=g.hole[i],{cost,raise,min,max}=options(g)
  if(g.discards?.length){
+  if(timing)return wait(300,400)
   const strength=h.map((_,k)=>pairPower(h.filter((_,j)=>j!==k)))
   return act(g,'discard',strength.indexOf(Math.max(...strength)))
  }
@@ -221,6 +232,11 @@ function bot(g){
   const cutoff=threshold+Math.max(0,live-6)*.018+(raises?.11+Math.min(.14,(raises-1)*.07):0)
      -(late&&!raises?.07:0)-(live===2&&!raises?.07:0)
      -(cost<g.bb?.04:0)+(price-.34)*.24
+  if(timing){
+   const close=Math.abs(power-cutoff)<.09
+   if(close&&cost>g.bb)return wait(1450,1800)
+   return close&&cost?wait(430,480):wait(160,320)
+  }
   defend=power>=cutoff+(Math.random()-.5)*.10
   attack=defend&&(raises?power>.885||raises===1&&chance(bluff*.45):chance(aggression)||power>.87)
   size=depth<=10?max:raises?g.high*3:g.bb*2.4+Math.max(0,pot-1.5*g.bb)*.7
@@ -238,7 +254,15 @@ function bot(g){
   const boardOnly=h.length===2&&g.board.length===5&&score(g.board)===score(g.board.concat(h))
   const power=boardOnly?.18:category>=4?.96:category===3?.86:category===2&&pair?.75:topPair?.64:pair?.42:draw?.37:a===14?.22:.11
   const facingRaise=cost&&g.bet[i]>0
-  defend=power+sticky+(Math.random()-.5)*.16>=.17+price*.85+(facingRaise?.15:0)
+  const thresholdToCall=.17+price*.85+(facingRaise?.15:0)
+  if(timing){
+   if(!cost)return wait(260,500)
+   const margin=Math.abs(power+sticky-thresholdToCall)
+   if(margin>.19)return wait(260,480)
+   const big=cost>=g.stacks[i]*.25||price>.28||facingRaise||g.board.length===5
+   return big?wait(1700,2500):wait(850,1000)
+  }
+  defend=power+sticky+(Math.random()-.5)*.16>=thresholdToCall
   const pressure=bluff*(draw?2:1)/(live-1)
   attack=cost?power>.81&&chance(.6)||chance(pressure*.22):
     chance(power>=.72?.78:power>=.6?.35+aggression*.3:power>=.4?.15:pressure)
@@ -248,4 +272,4 @@ function bot(g){
  else act(g,cost&&!defend?'fold':'call')
 }
 
-if(typeof module!=='undefined')module.exports={formats,gameAt,tournament,deal,bot,act,options,cards,score,omahaShowdown,potLimitMaximum}
+if(typeof module!=='undefined')module.exports={botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options,cards,score,omahaShowdown,potLimitMaximum}

@@ -108,7 +108,7 @@ function canAutoDeal(){
  return g?.saved&&g.done&&!g.buddy&&!g.finished&&!g.field?.intermission&&!g.stage&&state.autoDeal!==false
 }
 function toggleDeal(){state.autoDeal=state.autoDeal===false;save();paint()}
-function dealDelay(){return Math.max(1800,4000/(g.speed||1))}
+function dealDelay(){return g.visible===5?4500:Math.max(1800,4000/(g.speed||1))}
 function waitForAction(line,until){
  if(!tableOpen||document.hidden||paused)return
  if(line&&speaking===line){
@@ -198,7 +198,9 @@ function step(){
  else if(g.stage==='ante')g.stage='sb'
  else if(g.stage==='sb')g.stage='bb'
  else if(g.stage){
-  if(g.visible<g.board.length){
+  if(g.done&&g.visible<g.board.length&&!['showdown','street'].includes(g.stage)){
+   g.stage='showdown'
+  }else if(g.visible<g.board.length){
    g.visible=g.visible?g.visible+1:3
    g.stage='street'
   }else if(g.done){
@@ -226,9 +228,12 @@ function step(){
  save();paint()
 }
 function waitTime(){
- if(g.stage)return ({deal:1500,sb:700,bb:750,action:900,street:1300})[g.stage]||1000
- const o=options(g),risk=o.cost/Math.max(1,g.stacks[g.actor])
- return 650+Math.random()*850+(o.cost?400:0)+(risk>.25?1050+Math.random()*1900:0)+(g.board.length>=4?600:0)
+ // Keep exposed hands and the runout readable even at fast play speeds.
+ if(g.stage==='showdown')return 1700
+ if(g.stage==='street'&&g.done)return streetDelay(g.visible,true)
+ const delay=g.stage?({deal:1500,sb:420,bb:420,ante:420,discard:400,
+  action:g.events.at(-1)?.a==='raise'?750:460,street:streetDelay(g.visible,false)})[g.stage]||500:botDelay(g)
+ return delay/(g.speed||1)
 }
 function schedule(){
  stopClock()
@@ -243,7 +248,7 @@ function schedule(){
  if(g.stage==='quiz'){turnClock=setTimeout(()=>{g.stage='';save();renderBuddy()},4200);return}
  if(g.buddy||g.done&&!g.stage||!g.stage&&!g.actor)return
  const line=g.stage==='action'?speaking:null,until=performance.now()+3500
- turnClock=setTimeout(()=>waitForAction(line,until),waitTime()/(g.speed||1))
+ turnClock=setTimeout(()=>waitForAction(line,until),waitTime())
 }
 if(typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{
  previousTick=performance.now()
@@ -303,23 +308,34 @@ function displayedEvents(game){
  return game.events
 }
 let lastScene=null
+function exposedHand(game,seat){
+ const board=game.board.slice(0,game.visible),hole=game.hole[seat]
+ if(board.length<3)return 'Cards up'
+ const rank=game.variant==='omaha'?omahaRank(hole,board):score(hole.concat(board))
+ return ['High card','Pair','Two pair','Trips','Straight','Flush','Full house','Quads','Straight flush'][Math.floor(rank/15**5)]
+}
+function dealerCards(visible){
+ const count=visible>=3?visible-2:0
+ return `<span class=dealerCards role=img aria-label="Deck and ${count} burn cards">
+  <i class=drawPile title="Deck"></i><span class=burnPile title="Burn cards">${'<i></i>'.repeat(count)}</span></span>`
+}
 function scene(game,preview=false){
  const n=game.stacks.length,done=game.done&&game.saved
  const ev=preview?[]:displayedEvents(game)
  const last=ev.at(-1),remaining=game.order.filter(i=>!game.out[i])
- const reveal=!preview&&remaining.length>1&&game.done&&(done||game.stage==='street')
+ const reveal=!preview&&remaining.length>1&&(game.showdown||game.done&&(done||game.stage==='showdown'||game.stage==='street'))
  const actor=game.done||game.stage||preview?-1:game.actor
  const pot=ev.reduce((s,e)=>s+e.x,0)
  const prior=lastScene
- const same=prior?.game===game&&prior.hand===game.num
+ const same=(prior?.game===game||game.online&&prior?.game.online)&&prior?.hand===game.num
  const fresh=!preview&&(!same||prior.stage!==game.stage||prior.events!==ev.length||prior.visible!==game.visible)
  const flip=reveal&&(!same||!prior.reveal)
  if(!preview)lastScene={game,hand:game.num,stage:game.stage,events:ev.length,visible:game.visible,reveal}
  const motion=fresh?(game.stage==='deal'?'dealing':game.stage==='street'?'street'+game.visible:''):''
  const chips=!preview&&!done&&pot?'<span class="potRack">'+towers(pot)+'</span>':''
  return `<div class="room ${game.finalTable||atSoloFinalTable(game)?'finalTableFelt':''} ${motion}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail></div>
- <div class=centerfelt><small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=community>${display(preview?[]:game.board.slice(0,game.visible),5)}</div>
- <div class=announce>${preview?n+' seats':done?'Hand complete':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='discard'?'Card discarded':game.stage==='ante'?last.bba?'Big blind ante':'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0&&!game.watching?game.discarding||game.discards?.length?'Choose a discard':'Your move':names[actor]+' is thinking…'}</div></div>
+ <div class=centerfelt><small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=boardRow>${dealerCards(preview?0:game.visible)}<div class=community>${display(preview?[]:game.board.slice(0,game.visible),5)}</div></div>
+ <div class=announce>${preview?n+' seats':done?'Hand complete':game.stage==='showdown'?'All in · Cards up':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='discard'?'Card discarded':game.stage==='ante'?last.bba?'Big blind ante':'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0&&!game.watching?game.discarding||game.discards?.length?'Choose a discard':'Your move':names[actor]+' is thinking…'}</div></div>
  ${game.order.map(i=>{
   const [x,y]=layout(n,i),fold=game.out[i],won=done&&game.awards[i],turn=i===actor
   const e=ev.findLast(m=>m.i===i)
@@ -327,7 +343,7 @@ function scene(game,preview=false){
   const faced=!preview&&(i===0&&!game.watching||reveal&&!fold)
   const count=game.variant==='omaha'?4:game.discards?.includes(i)||game.discardSeats?.includes(i)?3:2
   const stack=game.stacks[i]-(game.done&&!done?game.awards[i]:0)+sum(game.events.filter(m=>m.i===i&&m.a==='post'&&!ev.includes(m)).map(m=>m.x))
-  const label=won?'Won '+won:turn?i||game.watching?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
+  const label=won?'Won '+won:reveal&&!fold?exposedHand(game,i):turn?i||game.watching?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
   return `<div class="person ${turn?'turn':''} ${fold?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
   <div class="pockets ${count>2?'many':''} ${flip&&i&&faced?'showdown':''}">${fold&&i&&(!recent||!fresh)?'':faced?display(game.hole[i]):'<i></i>'.repeat(count)}</div>
   <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span></div>
@@ -358,11 +374,11 @@ function paint(){
  let controls=ended?`<div class=row>${btn(g.buddy?'Take Poker Buddy quiz →':g.finished?'New tournament':'Next hand →',g.buddy?"g.stage='';save();renderBuddy()":g.finished?'g=null;save();table()':'next()',true)} ${btn('Review hand','page(3)')} ${g.awards.map((x,i)=>x?names[i]+' received '+x:'').filter(Boolean).join(' · ')}</div>${revealFeedback()}`:ready?o.discard?discardControls(g.hole[0],'move'):
  `${sizingButtons(g,o)}<div class=row>${o.cost?btn('Fold',"move('fold')"):''}${btn(o.cost?'Call '+o.cost:'Check',"move('call')",true)}
  ${o.raise?`<input aria-label="Total bet" inputmode=numeric type=number id=size data-hand=${g.num} data-action=${g.events.length} value="${draft??o.min}" min=${o.min} max=${o.max}>${btn(g.high?'Raise to':'Bet',"move('raise',+$('size').value)")}${btn(o.potCapped?'Pot · '+o.max:'All in',"move('raise',"+o.max+")")}`:''}</div>`:
- paused?'Paused · resume or step through the action.':'Watch the table · choose a player to make a read.'
+ paused?'Paused · resume or step through the action.':g.stage==='showdown'||g.done&&g.stage==='street'?'Betting is closed · Watch the board run out.':'Watch the table · choose a player to make a read.'
  if(canAutoDeal()&&!paused)controls='<div class="autoNext" style="--dealTime:'+dealDelay()+'ms">Next hand in '+(dealDelay()/1000)+'s</div>'+controls
  if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
  const events=displayedEvents(g)
- $('arena').innerHTML=`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar"><small>${gameLabel(g)} · HAND ${g.num} · BLINDS ${g.bb/2}/${g.bb} · ${g.order.length} PLAYERS</small>
+ $('arena').innerHTML=`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar"><small>${gameLabel(g)} · HAND ${g.num} · BLINDS ${g.bb/2}/${g.bb} · ${g.order.length} PLAYERS</small>
  <button aria-pressed="${state.autoDeal!==false}" onclick="toggleDeal()">Auto-deal ${state.autoDeal===false?'off':'on'}</button>
  ${speechButton()} <button onclick="openVoices()">Customize voices</button>
  <button onclick="state.countLabels=!state.countLabels;save();paint()">${state.countLabels?'Hide counts':'Show counts'}</button>

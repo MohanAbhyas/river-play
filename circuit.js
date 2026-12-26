@@ -178,9 +178,11 @@ function moveRivals(home,dt){
     startRound(t,f);t.wait+=lag
     continue
    }
-   const cost=options(t).cost
+   const delay=botDelay(t),before=t.board.length
    bot(t)
-   t.wait+=750+Math.random()*1250+(cost?550:0)
+   t.wait+=delay+500
+   for(const street of [3,4,5])if(before<street&&street<=t.board.length)t.wait+=streetDelay(street,t.done)
+   if(t.done)t.wait+=4000
    if(t.done&&!bubble(f))rankOuts(home,null,[t])
   }
  }

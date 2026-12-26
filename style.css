@@ -201,8 +201,7 @@ button:disabled{cursor:default;opacity:.5}
 }
 .room:is(.street3,.street4,.street5) .community .card:not(.empty),
 .showdown .card,.dealing .hero .pockets .card{--offset:0s}
-.room.street3 .community .card:nth-child(2),.showdown .card:nth-child(2){--offset:.13s}
-.room.street3 .community .card:nth-child(3){--offset:.26s}
+.showdown .card:nth-child(2){--offset:.13s}
 .room.street3 .community .card:nth-child(-n+3),
 .room.street4 .community .card:nth-child(4),
 .room.street5 .community .card:nth-child(5),
@@ -459,4 +458,24 @@ html:not(.peerPage) main{margin-top:24px}
  .room .person.hero .pockets.many .card{width:6.4cqw;font-size:3cqw}
  .discardChoices{gap:4px}
  .discardChoices button{font-size:12px}
+}
+
+.welcome>div:first-child,.quickOptions label{min-width:0}
+.quickOptions{grid-template-columns:1.2fr 1fr;max-width:540px;margin-bottom:14px}
+.quickOptions select{margin-bottom:0;min-width:0;text-overflow:ellipsis}
+.boardRow{position:relative;width:max-content;margin:auto}
+.dealerCards{display:flex;align-items:center;position:absolute;right:calc(100% + 1.35cqw);top:50%;transform:translateY(-50%);gap:1cqw}
+.dealerCards i{display:block;width:3.5cqw;height:4.9cqw;border:1.5px solid ivory;border-radius:.38cqw;background:repeating-conic-gradient(#bb4950 0 25%,#802e40 0 50%) 0 0/6px 6px;box-shadow:0 2px 4px #0018}
+.dealerCards .drawPile{transform:rotate(-7deg);box-shadow:0 1px #735957,0 2px #fff7d9,0 3px #735957,0 4px #fff7d9,0 5px #735957,0 6px #fff7d9,0 8px 5px #0008}
+.burnPile{display:flex;align-items:center;width:5cqw}
+.burnPile i{flex:none;rotate:4deg}
+.burnPile i+i{margin-left:-2.7cqw;rotate:12deg}
+.burnPile i:nth-child(3){rotate:20deg}
+.room:is(.street3,.street4,.street5) .burnPile i:last-child{animation:burnCard calc(.29s * var(--tempo)) ease-out backwards}
+@keyframes burnCard{from{translate:-5cqw -1cqw;rotate:-7deg}}
+@media(max-width:570px){
+ .quickOptions{grid-template-columns:1fr;gap:0}
+ .dealerCards{right:calc(100% - 1cqw);top:auto;bottom:calc(100% + 2cqh);transform:none}
+ .dealerCards i{width:4cqw;height:5.6cqw;border-width:1px}
+ .burnPile i+i{margin-left:-3cqw}
 }

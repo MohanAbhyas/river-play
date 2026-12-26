@@ -50,12 +50,15 @@ function gameLabel(game){
  const next=cycle[(cycle.indexOf(game.variant)+1)%cycle.length]
  return gameName(game.variant)+(cycle.length>1?' · Next level → '+gameName(next):'')
 }
-function gamePicker(){
- return `<label>GAME<select id=gameFormat>
+function gameOptions(){
+ return `
  <option value=holdem>No-limit Hold’em</option><option value=omaha>Pot-limit Omaha · 4 cards</option>
  <option value=pineapple>No-limit Pineapple</option>
  <optgroup label="Rotate each blind level"><option value=mixed>Hold’em / Omaha</option><option value=fruit>Hold’em / Pineapple</option>
- <option value=triple>Hold’em / Omaha / Pineapple</option></optgroup></select></label>
+ <option value=triple>Hold’em / Omaha / Pineapple</option></optgroup>`
+}
+function gamePicker(){
+ return `<label>GAME<select id=gameFormat>${gameOptions()}</select></label>
  <p class=note>Omaha uses exactly two hole cards and three board cards. In Pineapple, discard one of three before betting. Mixes switch on the first deal of each new level.</p>`
 }
 function antePicker(){
@@ -100,7 +103,9 @@ function lobby(){
  syncNames()
  const intro=selectedSeriesEvent?title('RIVER  /  CIRCUIT','Take your seat'):`<div class=welcome>
  <div><small>TOURNAMENT STUDIO &nbsp; / &nbsp; PLAY CHIPS</small><h1>Take your seat</h1>
- <p>Play a free nine-player game with coaching every three hands.</p>
+ <p>Choose a game for a free nine-player tournament. Mixes rotate each blind level.</p>
+ <div class="two quickOptions"><label>GAME<select id=quickGame>${gameOptions()}</select></label>
+ <label>ANTE<select id=quickAnte>${antePicker()}</select></label></div>
  <div class=row><button class=primary id=quickPlay onclick="quickStart()">Quick play · Free →</button>
  ${btn('Play with a friend','page(8)')}${state.hands.length?btn('My training plan','page(11)'):btn('Learn the basics','page(1)')}</div></div>
  <div class=welcomeArt aria-hidden=true><i>A<span>♠</span></i><i>K<span>♥</span></i></div></div>`
@@ -121,6 +126,12 @@ function lobby(){
  <p class=note>Quizzes and adaptive reads use Hold’em hands. Every game supports hand history and replay.</p>
  ${selectedSeriesEvent?'<p>Circuit event · Free entry. Winner receives reserved practice units.</p>':''}
  <div id=lobbyPrice></div><button class="register customize" onclick="openVoices()">Customize voices</button></section></div>`
+ if(!selectedSeriesEvent){
+  for(const [quick,custom] of [['quickGame','gameFormat'],['quickAnte','antes']]){
+   $(quick).onchange=()=>{$(custom).value=$(quick).value;lobbyUpdate()}
+   $(custom).onchange=()=>{$(quick).value=$(custom).value;lobbyUpdate()}
+  }
+ }
  lobbyUpdate()
 }
 function tournamentStatus(f){
@@ -306,7 +317,7 @@ if(typeof document.addEventListener==='function'){
 
 function quickStart(){
  if(g||selectedSeriesEvent)return
- for(const [id,value] of Object.entries({fieldSize:1,chairs:9,stake:0,depth:50,interval:3,pace:180,speed:2,gameFormat:'holdem',antes:'bba',breaks:'off'}))$(id).value=String(value)
+ for(const [id,value] of Object.entries({fieldSize:1,chairs:9,stake:0,depth:50,interval:3,pace:180,speed:2,breaks:'off'}))$(id).value=String(value)
  start()
 }
 

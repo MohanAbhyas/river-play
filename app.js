@@ -561,7 +561,7 @@ function scheduleSoloReview(game){
   renderTournamentCoach(dialog.querySelector('#soloReviewBody'),history.filter(hand=>hand.tournament===game.field.id),
    {source:'Practice',finish:game.field.result.place,history})
   dialog.showModal()
- },1200)
+ },game.visible===5?4500:1200)
 }
 
 const profileStorageKey='riverLocalProfile'
