@@ -141,7 +141,7 @@ function start(){
   event.game=g.field.id
   selectedSeriesEvent=null
  }
- if(state.rivalEnabled&&!['omaha','pineapple'].includes(settings.format)){
+ if(state.rivalEnabled&&!['omaha','pineapple','crazy'].includes(settings.format)){
   g.rival={brief:[],flop:[],attempts:0,pending:[]}
   refreshRivalEvidence(g.rival,state.hands)
  }
@@ -308,6 +308,60 @@ function displayedEvents(game){
  return game.events
 }
 let lastScene=null
+function oddsSwitch(){
+ return `<button id=oddsSwitch role=switch aria-checked="${state.showOdds!==false}" onclick="toggleOdds(this)" title="Show each exposed hand’s equity. Tied pots count proportionally.">All-in odds <i></i></button>`
+}
+function toggleOdds(button){
+ state.showOdds=state.showOdds===false
+ button.setAttribute('aria-checked',String(state.showOdds))
+ save()
+ if(lastScene?.reveal)refreshShowdown()
+}
+function refreshShowdown(){
+ // Updating only the felt preserves the action clock, speech and auto-deal timer.
+ $('showdownFelt').outerHTML=scene(g)
+}
+let oddsCache
+function chooseShowdown(pool,seat){
+ oddsCache.pool=pool
+ oddsCache.seat=seat
+ refreshShowdown()
+}
+function showdownView(game,seats){
+ const board=game.board.slice(0,game.visible),holes=seats.map(i=>game.hole[i])
+ const paid=seats.map(i=>sum(game.events.filter(e=>e.i===i&&!e.bba).map(e=>e.x)))
+ const key=JSON.stringify([game.num,seats,holes,board,paid])
+ if(oddsCache?.key!==key){
+  // Nested pools include only contested chips. An unmatched bet is a return.
+  const pools=[...new Set(paid)].sort((a,b)=>a-b).map(cap=>
+   paid.flatMap((n,i)=>n>=cap?[i]:[])).filter(pool=>pool.length>1)
+  const rows=exposedEquity(holes,board,pools)
+  oddsCache={key,pools,rows,pool:0}
+ }
+ const {pool,pools,rows}=oddsCache
+ const row=rows[pool],winners=board.length===5?pools[pool].filter(i=>row[i]>0):[]
+ const focus=winners.includes(oddsCache.seat)?oddsCache.seat:winners[0]
+ const highlights=focus===undefined?[]:winningFive(holes[focus],board)
+ const controls=pools.length===1?'':pools.map((_,k)=>
+  `<button aria-pressed="${k===pool}" onclick="chooseShowdown(${k})">${k?'Side '+k:'Main pot'}</button>`).join('')
+ const winnerText=winners.map(i=>winners.length===1?
+  `<b>${names[seats[i]]} · ${exposedHand(game,seats[i])}</b>`:
+  `<button aria-pressed="${i===focus}" onclick="chooseShowdown(${pool},${i})">${names[seats[i]]}</button>`).join('')
+ const note=state.showOdds===false?'':`<span>${board.length?'Equity':'Estimated equity'} · Ties split</span>`
+ const strip=controls||winnerText||note?`<div class="row showdownInfo">${controls}${winnerText?'<small>'+(winners.length>1?'SPLIT POT':'BEST FIVE')+'</small>'+winnerText:note}</div>`:''
+ function badge(seat){
+  const i=seats.indexOf(seat)
+  if(state.showOdds===false||!pools[pool].includes(i))return ''
+  const pct=row[i]*100
+  const text=pct>0&&pct<.05?'&lt;0.1':pct>99.95&&pct<100?'&gt;99.9':Number(pct.toFixed(1))
+  return `<b class=allInOdds>${board.length?'':'≈'}${text}%</b>`
+ }
+ return {highlights,badge,strip}
+}
+function feltCards(cards,length,show){
+ if(!show?.highlights.length)return display(cards,length)
+ return cards.map(c=>show.highlights.includes(c)?display([c]).replace('class="card ','class="card bestFive '):display([c])).join('')
+}
 function exposedHand(game,seat){
  const board=game.board.slice(0,game.visible),hole=game.hole[seat]
  if(board.length<3)return 'Cards up'
@@ -324,6 +378,7 @@ function scene(game,preview=false){
  const ev=preview?[]:displayedEvents(game)
  const last=ev.at(-1),remaining=game.order.filter(i=>!game.out[i])
  const reveal=!preview&&remaining.length>1&&(game.showdown||game.done&&(done||game.stage==='showdown'||game.stage==='street'))
+ const show=reveal&&(state.showOdds!==false||game.visible===5)?showdownView(game,remaining):null
  const actor=game.done||game.stage||preview?-1:game.actor
  const pot=ev.reduce((s,e)=>s+e.x,0)
  const prior=lastScene
@@ -333,22 +388,22 @@ function scene(game,preview=false){
  if(!preview)lastScene={game,hand:game.num,stage:game.stage,events:ev.length,visible:game.visible,reveal}
  const motion=fresh?(game.stage==='deal'?'dealing':game.stage==='street'?'street'+game.visible:''):''
  const chips=!preview&&!done&&pot?'<span class="potRack">'+towers(pot)+'</span>':''
- return `<div class="room ${game.finalTable||atSoloFinalTable(game)?'finalTableFelt':''} ${motion}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail></div>
- <div class=centerfelt><small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=boardRow>${dealerCards(preview?0:game.visible)}<div class=community>${display(preview?[]:game.board.slice(0,game.visible),5)}</div></div>
+ return `<div id=showdownFelt><div class="room ${game.finalTable||atSoloFinalTable(game)?'finalTableFelt':''} ${motion}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail></div>
+ <div class=centerfelt><small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=boardRow>${dealerCards(preview?0:game.visible)}<div class=community>${feltCards(preview?[]:game.board.slice(0,game.visible),5,show)}</div></div>
  <div class=announce>${preview?n+' seats':done?'Hand complete':game.stage==='showdown'?'All in · Cards up':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='discard'?'Card discarded':game.stage==='ante'?last.bba?'Big blind ante':'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0&&!game.watching?game.discarding||game.discards?.length?'Choose a discard':'Your move':names[actor]+' is thinking…'}</div></div>
  ${game.order.map(i=>{
   const [x,y]=layout(n,i),fold=game.out[i],won=done&&game.awards[i],turn=i===actor
   const e=ev.findLast(m=>m.i===i)
   const recent=e&&e===last&&['action','sb','bb'].includes(game.stage)
   const faced=!preview&&(i===0&&!game.watching||reveal&&!fold)
-  const count=game.variant==='omaha'?4:game.discards?.includes(i)||game.discardSeats?.includes(i)?3:2
+  const count=game.variant==='omaha'?4:game.discards?.includes(i)||game.discardSeats?.includes(i)||game.variant==='crazy'&&game.visible<4&&!game.discards?.length&&!game.discarding&&!game.done?3:2
   const stack=game.stacks[i]-(game.done&&!done?game.awards[i]:0)+sum(game.events.filter(m=>m.i===i&&m.a==='post'&&!ev.includes(m)).map(m=>m.x))
   const label=won?'Won '+won:reveal&&!fold?exposedHand(game,i):turn?i||game.watching?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
   return `<div class="person ${turn?'turn':''} ${fold?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
-  <div class="pockets ${count>2?'many':''} ${flip&&i&&faced?'showdown':''}">${fold&&i&&(!recent||!fresh)?'':faced?display(game.hole[i]):'<i></i>'.repeat(count)}</div>
-  <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span></div>
+  <div class="pockets ${count>2?'many':''} ${flip&&i&&faced?'showdown':''}">${fold&&i&&(!recent||!fresh)?'':faced?feltCards(game.hole[i],0,show):'<i></i>'.repeat(count)}</div>
+  <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span>${show?.badge(i)||''}</div>
   ${recent&&fresh&&e.x?'<div class=chip></div>':''}${won&&fresh?'<div class="chip wonChip"></div>':''}</div>${chipBank(stack,i,x,y,game.bb,preview)}`
- }).join('')}</div>`
+ }).join('')}</div>${show?.strip||''}</div>`
 }
 function previewScene(){
  const n=+$('chairs').value||9
@@ -380,7 +435,7 @@ function paint(){
  const events=displayedEvents(g)
  $('arena').innerHTML=`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar"><small>${gameLabel(g)} · HAND ${g.num} · BLINDS ${g.bb/2}/${g.bb} · ${g.order.length} PLAYERS</small>
  <button aria-pressed="${state.autoDeal!==false}" onclick="toggleDeal()">Auto-deal ${state.autoDeal===false?'off':'on'}</button>
- ${speechButton()} <button onclick="openVoices()">Customize voices</button>
+ ${oddsSwitch()} ${speechButton()} <button onclick="openVoices()">Customize voices</button>
  <button onclick="state.countLabels=!state.countLabels;save();paint()">${state.countLabels?'Hide counts':'Show counts'}</button>
  <select aria-label="Play speed" onchange="changeSpeed(this.value)">${speeds(g.speed)}</select>
  ${ended&&g.finished?'':btn(paused?'Resume':'Pause','playToggle()')+(!ended&&paused&&(g.actor||g.stage)?btn('Step','step()'):'')}${g.finished&&ended?'':btn('Leave table','leaveGame()')}</div>

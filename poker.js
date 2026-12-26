@@ -32,20 +32,91 @@ function score(cs){
  if(t&&p.length)return pack(6,t,p[0])
  if(f)return pack(5,...f.sort((a,b)=>b-a))
  if(straight(rs))return pack(4,straight(rs))
- if(t)return pack(3,t,...rs.filter(i=>i!==t))
+ if(t)return pack(3,t,...rs.filter(i=>i!==t).slice(0,2))
  if(p.length>=2)return pack(2,p[0],p[1],rs.find(i=>!p.slice(0,2).includes(i)))
- if(p.length)return pack(1,p[0],...rs.filter(i=>i!==p[0]))
+ if(p.length)return pack(1,p[0],...rs.filter(i=>i!==p[0]).slice(0,3))
  return pack(0,...rs)
+}
+// A five-card rank depends only on the multiset of ranks and whether
+// all suits match. Prime products give each multiset a distinct key.
+// Cache the existing evaluator's answer for repeated Omaha runouts.
+const rankPrime=Object.fromEntries(deck().map(c=>[c,[2,3,5,7,11,13,17,19,23,29,31,37,41][ranks.indexOf(c[0])]]))
+const fiveRankCache=new Map()
+function cachedFive(a,b,c,d,e){
+ const flush=a[1]===b[1]&&a[1]===c[1]&&a[1]===d[1]&&a[1]===e[1]
+ const key=rankPrime[a]*rankPrime[b]*rankPrime[c]*rankPrime[d]*rankPrime[e]*(flush?-1:1)
+ let value=fiveRankCache.get(key)
+ if(value===undefined){
+  value=score([a,b,c,d,e])
+  fiveRankCache.set(key,value)
+ }
+ return value
 }
 // Omaha always plays two hole cards and three community cards.
 function omahaRank(hole,board){
  let best=-Infinity
  for(let a=0;a<hole.length-1;a++)for(let b=a+1;b<hole.length;b++){
   for(let x=0;x<board.length-2;x++)for(let y=x+1;y<board.length-1;y++)for(let z=y+1;z<board.length;z++){
-   best=Math.max(best,score([hole[a],hole[b],board[x],board[y],board[z]]))
+   best=Math.max(best,cachedFive(hole[a],hole[b],board[x],board[y],board[z]))
   }
  }
  return best
+}
+// Showdown calculations receive only exposed hands and the visible board.
+// Identical public cards produce the same estimate on every peer, without
+// drawing from the game's deck or changing its random sequence.
+function exposedEquity(holes,board,pools=[holes.map((_,i)=>i)]){
+ const known=new Set([...holes.flat(),...board])
+ const unseen=deck().filter(c=>!known.has(c))
+ const shares=pools.map(()=>holes.map(()=>0))
+ const ranksNow=holes.map(()=>0),full=board.slice()
+ let count=0
+ const omaha=holes[0].length===4
+ function evaluate(){
+  count++
+  for(let i=0;i<holes.length;i++)
+   ranksNow[i]=omaha?omahaRank(holes[i],full):score(holes[i].concat(full))
+  for(let k=0;k<pools.length;k++){
+   let best=-1,ties=0
+   for(const i of pools[k]){
+    if(ranksNow[i]>best){best=ranksNow[i];ties=1}
+    else if(ranksNow[i]===best)ties++
+   }
+   for(const i of pools[k])if(ranksNow[i]===best)shares[k][i]+=1/ties
+  }
+ }
+ if(!board.length){
+  let seed=57271
+  for(const c of unseen)seed=(Math.imul(seed,31)+ranks.indexOf(c[0])*4+suits.indexOf(c[1]))>>>0
+  for(let n=0;n<4096;n++){
+   for(let j=0;j<5;j++){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0
+    const k=j+Math.floor(seed/4294967296*(unseen.length-j))
+    const card=unseen[k];unseen[k]=unseen[j];unseen[j]=full[j]=card
+   }
+   evaluate()
+  }
+ }else if(board.length===3){
+  for(let i=0;i<unseen.length;i++)for(let j=0;j<i;j++){
+   full[3]=unseen[i];full[4]=unseen[j];evaluate()
+  }
+ }else if(board.length===4){
+  for(const c of unseen){full[4]=c;evaluate()}
+ }else if(board.length===5)evaluate()
+ else throw Error('Invalid board length')
+ return shares.map(row=>row.map(n=>n/count))
+}
+
+// Prefer playing the board when two equally ranked combinations exist.
+function winningFive(hole,board){
+ const omaha=hole.length===4,cards=board.concat(hole)
+ const target=omaha?omahaRank(hole,board):score(cards)
+ for(let a=0;a<5;a++)for(let b=a+1;b<5;b++)for(let c=b+1;c<5;c++)
+  for(let d=omaha?5:c+1;d<cards.length;d++)for(let e=d+1;e<cards.length;e++){
+   const five=[cards[a],cards[b],cards[c],cards[d],cards[e]]
+   if(score(five)===target)return five
+  }
+ throw Error('No winning combination')
 }
 function omahaShowdown(first,second,board){
  const known=[...first,...second,...board]
@@ -88,7 +159,7 @@ function tournament(bb=50,level=8,seats=6){
  return {level,profiles:mix(Array.from({length:seats-1},(_,j)=>j%5)),observations:[],plans:{},stacks:Array(seats).fill(bb*20),button:seats-1,num:0,bb:20,finished:false}
 }
 const formats={
- holdem:['holdem'],omaha:['omaha'],pineapple:['pineapple'],
+ holdem:['holdem'],omaha:['omaha'],pineapple:['pineapple'],crazy:['crazy'],
  mixed:['holdem','omaha'],fruit:['holdem','pineapple'],triple:['holdem','omaha','pineapple']
 }
 function gameAt(format,level){
@@ -107,7 +178,7 @@ function deal(g,blind,ante=0,draw){
  while(!live.includes(g.button=(g.button+1)%g.stacks.length)){}
  let pos=live.indexOf(g.button),order=live.slice(pos).concat(live.slice(0,pos))
  let sb=order.length===2?order[0]:order[1],bb=order[2]??order[1]
- const count=g.variant==='omaha'?4:g.variant==='pineapple'?3:2
+ const count=g.variant==='omaha'?4:['pineapple','crazy'].includes(g.variant)?3:2
  let d=mix(deck(),draw)
  Object.assign(g,{order,d,hole:g.stacks.map(()=>d.splice(0,count)),board:[],paid:Array(g.stacks.length).fill(0),bet:Array(g.stacks.length).fill(0),out:g.stacks.map(v=>!v),events:[],done:false,high:g.bb,min:g.bb,acted:Array(g.stacks.length).fill(null),actor:bb})
  g.discards=[]
@@ -148,7 +219,7 @@ function act(g,a,to){
   g.hole[i].splice(to,1)
   g.discards.shift()
   if(g.discards.length)g.actor=g.discards[0]
-  else{g.actor=g.order[2]??g.order[1];advance(g)}
+  else{g.actor=g.variant==='crazy'?g.button:g.order[2]??g.order[1];advance(g)}
   return
  }
  if(a==='discard')throw Error('Discard phase ended')
@@ -167,6 +238,13 @@ function advance(g){
   for(let k=1;k<=g.order.length;k++){
    let i=g.order[(g.order.indexOf(g.actor)+k)%g.order.length]
    if(active.includes(i)&&(g.bet[i]<g.high||active.length>1&&g.acted[i]===null)){g.actor=i;return}
+  }
+  // Crazy Pineapple keeps three cards through flop betting. Even an
+  // all-in player must choose privately before anyone sees the turn.
+  if(g.variant==='crazy'&&g.board.length===3&&g.hole[alive[0]].length===3){
+   g.discards=g.order.slice(1).concat(g.button).filter(i=>!g.out[i])
+   g.actor=g.discards[0]
+   return
   }
   if(g.board.length<5){
    // Burn from the opposite end of the shuffle so recorded board prefixes
@@ -212,11 +290,22 @@ function streetDelay(visible,locked){
 }
 function botDecision(g,timing){
  const wait=(base,spread)=>Math.round(base+Math.random()*spread)
- const i=g.actor,h=g.hole[i],{cost,raise,min,max}=options(g)
+ const i=g.actor,hand=g.hole[i],{cost,raise,min,max}=options(g)
+ const pairs=hand.length===3?hand.map((_,k)=>hand.filter((_,j)=>k!==j)):null
+ let pick=0
+ if(pairs){
+  const strength=pairs.map(pair=>{
+   if(!g.board.length)return pairPower(pair)
+   const cards=pair.concat(g.board)
+   const flushDraw=suits.split('').some(s=>cards.filter(c=>c[1]===s).length===4)
+   return score(cards)/15**5+(flushDraw?.65:0)
+  })
+  pick=strength.indexOf(Math.max(...strength))
+ }
+ const h=pairs&&g.board.length?pairs[pick]:hand
  if(g.discards?.length){
   if(timing)return wait(300,400)
-  const strength=h.map((_,k)=>pairPower(h.filter((_,j)=>j!==k)))
-  return act(g,'discard',strength.indexOf(Math.max(...strength)))
+  return act(g,'discard',pick)
  }
  const [threshold,aggression,sticky,bluff]=personalities[g.types?.[i]??g.profiles?.[i-1]??Math.max(0,i-1)]
  const [a,b]=h.map(c=>ranks.indexOf(c[0])+2).sort((x,y)=>y-x)
@@ -272,4 +361,4 @@ function botDecision(g,timing){
  else act(g,cost&&!defend?'fold':'call')
 }
 
-if(typeof module!=='undefined')module.exports={botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options,cards,score,omahaShowdown,potLimitMaximum}
+if(typeof module!=='undefined')module.exports={exposedEquity,winningFive,botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options,cards,score,omahaShowdown,potLimitMaximum}

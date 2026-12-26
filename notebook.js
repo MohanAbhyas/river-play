@@ -6,9 +6,10 @@ function chooseSeat(i){
  renderBook()
 }
 function renderBook(){
- if(g.variant==='omaha'||g.variant==='pineapple'){
+ if(['omaha','pineapple','crazy'].includes(g.variant)){
   $('book').innerHTML='<small>'+gameName(g.variant)+'</small><p>'+(g.variant==='omaha'?
    'Use exactly two hole cards and three board cards. The maximum raise adds the pot after your call.':
+   g.variant==='crazy'?'Bet with three cards preflop and on the flop. Everyone still in the hand discards one before the turn, even if all in.':
    'Discard one card before betting. The remaining two play like Hold’em. Only the retained pair appears in history.')+'</p>'
   return
  }

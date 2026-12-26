@@ -89,7 +89,7 @@ const pct=x=>Math.round(1000*x)/10+'%'
 function log(events,index){
  const actors=state.hands[index]?.players
  return events.map((e,k)=>`<div class=line>${street(e.b)} · ${index===undefined?names[e.i]:e.i?safeText(actors?.[e.i]||'Opponent '+e.i):'You'} ${e.bba?'BB ante':e.ante?'ante':e.a==='raise'&&e.b.length&&!e.cost?'bet':e.a}${e.to?' to '+e.to:e.x?' '+e.x:''}
- ${index!==undefined&&!e.i&&e.a!=='post'?btn('Review','review('+index+','+k+')'):''}</div>`).join('')
+ ${index!==undefined&&!e.i&&e.a!=='post'&&(state.hands[index]?.variant!=='crazy'||e.b.length>=4)?btn('Review','review('+index+','+k+')'):''}</div>`).join('')
 }
 function hint(){
  let {cost}=options(g)
@@ -275,7 +275,7 @@ async function ingest(){
  for(let h of rows){
  if(ids.has(h.id)){duplicates++;continue}
  const valid=a=>Array.isArray(a)&&a.every(c=>deck().includes(c))
- if(typeof h.id!=='string'||!valid(h.hole)||h.hole.length!==(h.variant==='omaha'?4:2)||!valid(h.board)||![0,3,4,5].includes(h.board.length)||new Set([...h.hole,...h.board]).size!==h.hole.length+h.board.length||!Array.isArray(h.events)||!h.events.length||!h.events.every(e=>valid(e.b)&&e.b.every((c,i)=>h.board[i]===c)&&['post','bet','raise','call','fold','check'].includes(e.a)&&[e.x,e.pot??0,e.cost??0,e.to??0,e.i].every(v=>Number.isFinite(v)&&v>=0)))throw Error('Invalid hand record')
+ if(typeof h.id!=='string'||!valid(h.hole)||!(h.variant==='crazy'?[2,3]:[h.variant==='omaha'?4:2]).includes(h.hole.length)||!valid(h.board)||![0,3,4,5].includes(h.board.length)||new Set([...h.hole,...h.board]).size!==h.hole.length+h.board.length||!Array.isArray(h.events)||!h.events.length||!h.events.every(e=>valid(e.b)&&e.b.every((c,i)=>h.board[i]===c)&&['post','bet','raise','call','fold','check'].includes(e.a)&&[e.x,e.pot??0,e.cost??0,e.to??0,e.i].every(v=>Number.isFinite(v)&&v>=0)))throw Error('Invalid hand record')
  if(!validHistoryMetadata(h))throw Error('Invalid hand details. Check hand numbers, seats, cards and payouts.')
  h.source=['Practice','Friends','Gambit','History'].includes(h.source)?h.source:'Device'
  h.events.forEach(e=>{e.cost??=0;e.pot??=0})

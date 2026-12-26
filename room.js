@@ -358,11 +358,12 @@ class Room{
   }
   if(this.phase!=='turn')return this.proceed(now)
   const g=this.game
-  if(this.isHuman(g.actor)&&!g.discards?.length){
+  const discard=!!g.discards?.length
+  if(this.isHuman(g.actor)&&!discard){
    roomEngine.act(g,roomEngine.options(g).cost?'fold':'call')
    g.events.at(-1).timeout=true
   }else roomEngine.bot(g)
-  this.set(g.events.every(e=>e.a==='post')?'discard':'action',now,g.events.at(-1).a==='raise'?850:520)
+  this.set(discard?'discard':'action',now,g.events.at(-1).a==='raise'?850:520)
  }
  command(token,msg,now){
   const i=this.index(token)
@@ -390,8 +391,9 @@ class Room{
   const g=this.game
   roomCheck(msg.op==='move'&&this.phase==='turn'&&g.actor===this.seats[i],'Wait for your turn.')
   roomCheck(['fold','call','raise','discard'].includes(msg.action),'Invalid action.')
+  const discard=msg.action==='discard'
   roomEngine.act(g,msg.action,msg.to)
-  this.set(g.events.every(e=>e.a==='post')?'discard':'action',now,g.events.at(-1).a==='raise'?850:520)
+  this.set(discard?'discard':'action',now,g.events.at(-1).a==='raise'?850:520)
  }
  view(token,now,rev){
   if(this.fieldGames)return this.fieldView(token,now,rev)

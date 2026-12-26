@@ -335,7 +335,7 @@ function renderHand(){
   '<button onclick="congratulateWinner()">🎉 Send congratulations</button>'):''
  const finalBanner=!finished&&room.field?.final?finalTableBanner(room.game.stacks.filter(Boolean).length):''
  $('content').innerHTML=`${winPanel}${finalBanner}<div class="toolbar row friendTableBar"><small>${room.watching?'SPECTATING · ':''}${gameLabel(g)} · TABLE ${room.field?.table||1} · HAND ${g.num} · ${g.bb/2} / ${g.bb}</small><b id=level></b><b id=clock></b>
- <button id=counts>${state.countLabels?'Hide':'Show'} counts</button></div>
+ ${oddsSwitch()} <button id=counts>${state.countLabels?'Hide':'Show'} counts</button></div>
  <div class="grid match"><div><div id=felt>${scene(g)}</div>
  <section class="controls ${o?'friendTurn':''}">${controls}</section>${legended()}</div>
  <div class=side>${room.field?.side||room.field?.sideBusts.length?`<section><small>FIELD</small>

@@ -42,7 +42,7 @@ function syncNames(){
  for(let i=0;i<names.length;i++)names[i]=entrant(g?.ids?.[i]??i)
 }
 function gameName(variant){
- return variant==='omaha'?'Pot-limit Omaha':variant==='pineapple'?'NL Pineapple':'NL Hold’em'
+ return variant==='omaha'?'Pot-limit Omaha':variant==='crazy'?'Crazy Pineapple':variant==='pineapple'?'Classic Pineapple':'NL Hold’em'
 }
 function gameLabel(game){
  const format=game.field?.format||game.format
@@ -53,19 +53,20 @@ function gameLabel(game){
 function gameOptions(){
  return `
  <option value=holdem>No-limit Hold’em</option><option value=omaha>Pot-limit Omaha · 4 cards</option>
- <option value=pineapple>No-limit Pineapple</option>
- <optgroup label="Rotate each blind level"><option value=mixed>Hold’em / Omaha</option><option value=fruit>Hold’em / Pineapple</option>
- <option value=triple>Hold’em / Omaha / Pineapple</option></optgroup>`
+ <option value=crazy>Crazy Pineapple · after flop</option>
+ <option value=pineapple>Classic Pineapple · preflop</option>
+ <optgroup label="Rotate each blind level"><option value=mixed>Hold’em / Omaha</option><option value=fruit>Hold’em / Classic Pineapple</option>
+ <option value=triple>Hold’em / Omaha / Classic Pineapple</option></optgroup>`
 }
 function gamePicker(){
  return `<label>GAME<select id=gameFormat>${gameOptions()}</select></label>
- <p class=note>Omaha uses exactly two hole cards and three board cards. In Pineapple, discard one of three before betting. Mixes switch on the first deal of each new level.</p>`
+ <p class=note>Omaha uses exactly two hole cards and three board cards. Crazy Pineapple keeps three cards through flop betting. Discard one before the turn. Classic Pineapple discards before betting. Mixes switch on the first deal of each new level.</p>`
 }
 function antePicker(){
  return '<option value=bba>Big blind · 1 BB from L1</option><option value=on>Individual · L3+</option><option value=off>None</option>'
 }
 function discardControls(hand,handler){
- return `<strong>Discard one card before betting</strong><div class="row discardChoices">${hand.map((c,i)=>`<button onclick="${handler}('discard',${i})">Discard ${display([c])}</button>`).join('')}</div>`
+ return `<strong>Discard one card ${g.variant==='crazy'?'before the turn':'before betting'}</strong><div class="row discardChoices">${hand.map((c,i)=>`<button onclick="${handler}('discard',${i})">Discard ${display([c])}</button>`).join('')}</div>`
 }
 function tournamentSettings(){
  return {seats:+$('chairs').value||9,tables:+$('fieldSize').value||1,stake:+$('stake').value||0,depth:+$('depth').value||50,seconds:+$('pace').value||300,format:$('gameFormat')?.value||'holdem',antes:$('antes').value==='bba'?'bba':$('antes').value!=='off',breaks:$('breaks').value!=='off'}

@@ -12,7 +12,7 @@ async function importFriendsHand({game:a,names,seat,matchId}){
  requireHand(Number.isSafeInteger(a.bb)&&a.bb>0&&a.bb<=300000&&a.bb%2===0&&Array.isArray(a.order)&&a.order.length>=2&&a.order.every(validSeat))
  requireHand(Array.isArray(a.events)&&a.events.length>0&&a.events.length<5000&&Array.isArray(a.board)&&[0,3,4,5].includes(a.board.length))
  if(!a.order.includes(seat))return null // spectating after elimination
- requireHand(['holdem','omaha','pineapple'].includes(a.variant??'holdem'))
+ requireHand(['holdem','omaha','pineapple','crazy'].includes(a.variant??'holdem'))
  const paid=Array(n).fill(0)
  for(const e of a.events){
   requireHand(validSeat(e.i)&&chips(e.x)&&Array.isArray(e.b))
@@ -26,7 +26,9 @@ async function importFriendsHand({game:a,names,seat,matchId}){
  for(let i=0;i<n;i++){
   const publicCards=alive.length>1&&alive.includes(i)
   const cards=a.hole[i]
-  requireHand(Array.isArray(cards)&&cards.length===(publicCards||i===seat?a.variant==='omaha'?4:2:0))
+  const early=a.variant==='crazy'&&(a.board.length<4||a.events.some(e=>e.i===i&&e.a==='fold'&&e.b.length<=3))
+  const count=a.variant==='omaha'?4:early?3:2
+  requireHand(Array.isArray(cards)&&cards.length===(publicCards||i===seat?count:0))
   known.push(...cards)
   if(publicCards&&i!==seat)shown[map(i)]=cards.slice()
  }
@@ -275,6 +277,11 @@ function eventCoaching(hands){
   if(first===null)continue
   if(hand.variant&&hand.variant!=='holdem'){
    const omaha=hand.variant==='omaha'
+   if(hand.variant==='crazy'){
+    const index=hand.events.findIndex(e=>!e.i&&!e.timeout&&e.b.length>=4)
+    if(index>=0)allSpots.push({handIndex,index,priority:1,title:'Crazy Pineapple',tip:'These are the two cards you kept. Reassess your draw against opponents who also saw the flop with three cards.'})
+    continue
+   }
    allSpots.push({handIndex,index:first,priority:1,title:omaha?'Pot-limit Omaha':'Pineapple',
     tip:omaha?'Use exactly two hole cards. Check which draws can make the nuts and how much you can raise after calling.':'Replay starts after your discard. Consider how often opponents who kept their best two cards can dominate your pair.'})
    continue
