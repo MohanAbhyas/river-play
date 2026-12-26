@@ -9,8 +9,7 @@
 <header><a class=homeMark href="./" target="_blank" rel="noopener"><strong>♠ River</strong></a><small>FRIENDS · BETA</small><div class=row id=audioTools></div></header>
 <main><p id=storageStatus role=status></p><div role=status id=network></div><div id=voiceIssue></div><section id=sharedJoin><small>FRIENDS · UP TO 18 PLAYERS</small><h2 id=sharedHeading>One link for your table</h2>
 <label>Display name<input id=sharedName maxlength=12 placeholder="Your name"></label>
-<label><input type=checkbox id=vpnRelay style="display:inline;width:auto"> <span id=vpnLabel>Allow VPN relay on this link</span></label>
-<p class=note>For VPN timeouts, enable this on the host before creating the link and on the affected guest before joining. Encrypted game traffic then travels through the free public HiveMQ broker. Keep the host online. Automatic host recovery requires direct play.</p>
+<p class=note id=vpnLabel>Direct first. If that fails, River automatically routes encrypted play through the free public HiveMQ relay. Keep the host online. Automatic host recovery requires direct play.</p>
 <button class=primary id=sharedStart>Create tournament link</button>
 <p class=note>Uses HiveMQ for encrypted introductions and Google STUN for address discovery. These services see connection metadata. Only share with trusted friends. Keep this tab open.</p></section>
 <section id=sharedOutput hidden><label>Private tournament link<input id=sharedURL readonly></label><button id=sharedCopy>Copy group link</button></section>
@@ -57,5 +56,5 @@
  <button id=saveNetwork>Download network report</button></details></div></main>
 <footer>PLAY CHIPS ONLY · KEEP THE HOST BROWSER OPEN</footer>
 <script src="poker.js?v=58d2d8d7cc12"></script><script src="reads.js?v=22e8a6479baa"></script><script src="studio.js?v=ed2013afdfa5"></script>
-<script src="voices.js?v=f76c72e91549"></script><script src="arena.js?v=e73e52930cd0"></script><script src="circuit.js?v=f40f92bc1ccf"></script><script src="room.js?v=632f5d911f26"></script><script src="peer.js?v=8d51b206b703"></script><script src="training.js?v=1c4ffd2b1620"></script><script src="friends.js?v=094384a26e9d"></script>
+<script src="voices.js?v=f76c72e91549"></script><script src="arena.js?v=e73e52930cd0"></script><script src="circuit.js?v=f40f92bc1ccf"></script><script src="room.js?v=632f5d911f26"></script><script src="peer.js?v=6ab588fbb65e"></script><script src="training.js?v=1c4ffd2b1620"></script><script src="friends.js?v=094384a26e9d"></script>
 </html>

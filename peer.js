@@ -502,7 +502,7 @@ const directFriends=(()=>{
    report('Invite ready. Choose your network, then create an answer.')
   }catch{report('Incomplete invitation. Ask the host for a fresh invite code.')}
  }
- // MQTT clean sessions. Relay traffic requires explicit opt-in at both ends.
+ // MQTT clean sessions. New links support automatic fallback.
  async function rendezvous(secret,hosting,name,pinned){
   const bytes=s=>new TextEncoder().encode(s),decode=b=>new TextDecoder().decode(b)
   const raw=Uint8Array.from(secret.match(/../g),x=>parseInt(x,16))
@@ -515,7 +515,7 @@ const directFriends=(()=>{
   let stop=false,offer,guestPC
   // The invitation pins the host public key. Keep private snapshots off the
   // shared introduction key by deriving a different session key per peer.
-  const relay=id('vpnRelay').checked,peers=new Map()
+  const relay=hosting||!!pinned,peers=new Map()
   const ec={name:'ECDH',namedCurve:'P-256'}
   const keys=relay?await crypto.subtle.generateKey(ec,false,['deriveKey']):null
   const to64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf)))
@@ -584,6 +584,7 @@ const directFriends=(()=>{
    }else if(d.type==='frame')await peers.get(dest)?.read(d)
   }
   if(relay&&!hosting)peers.set('host',await relayPeer('host',pinned))
+  let fallback=false
   function connect(){
    if(stop||hosting&&!hostRoom)return
    const ws=new WebSocket('wss://broker.hivemq.com:8884/mqtt','mqtt')
@@ -650,7 +651,7 @@ const directFriends=(()=>{
      id('sharedOutput').hidden=false
      return report('Link ready. Share the same link with every player.')
     }
-    if(relay){if(!linked)await publish('host',{type:'hello',pub});return}
+    if(fallback){if(!linked)await publish('host',{type:'hello',pub});return}
     if(!guestPC){
      guestPC=openConnection('guest')
      const data=guestPC.createDataChannel('river-friends')
@@ -661,10 +662,18 @@ const directFriends=(()=>{
      })
      await guestPC.setLocalDescription(await guestPC.createOffer())
      await gather(guestPC)
+     if(fallback||stop)return
      offer=guestPC.localDescription
     }
-    if(offer)await publish('host',offer)
+    if(!fallback&&offer)await publish('host',offer)
    }
+   if(!hosting&&relay&&!fallback)setTimeout(()=>{
+    if(stop||linked||fallback)return
+    fallback=true
+    guestPC?.close()
+    report('Trying encrypted relay…')
+    if(ready&&ws.readyState===1)publish('host',{type:'hello',pub})
+   },9000)
    ws.onopen=()=>send(16,[...str('MQTT'),4,2,0,45,...str(client)])
    ws.onmessage=event=>{
     const incoming=new Uint8Array(event.data)
@@ -689,8 +698,8 @@ const directFriends=(()=>{
    const ping=setInterval(()=>{
     if(stop||hosting&&!hostRoom){ws.close();return}
     if(ready)send(192,[])
-    if(!hosting&&relay&&ready&&!linked)publish('host',{type:'hello',pub})
-    if(!hosting&&offer&&guestPC.signalingState==='have-local-offer')publish('host',offer)
+    if(!hosting&&fallback&&ready&&!linked)publish('host',{type:'hello',pub})
+    if(!hosting&&!fallback&&offer&&guestPC.signalingState==='have-local-offer')publish('host',offer)
    },hosting?20000:3500)
    ws.onclose=()=>{
     clearInterval(ping)
@@ -712,8 +721,7 @@ const directFriends=(()=>{
  function sharedSetup(){
   const match=location.hash.match(/^#table=([a-f0-9]{64})(?:&vpn=([a-zA-Z0-9%]+))?$/)
   const pinned=match?.[2]?decodeURIComponent(match[2]):null
-  if(match&&!pinned)id('vpnRelay').disabled=true
-  if(pinned)id('vpnLabel').textContent='Use VPN relay for this connection'
+  if(match&&!pinned)id('vpnLabel').textContent='Direct only. For automatic fallback ask the host for a fresh link.'
   id('sharedName').value=friendLocal.friendName||''
   if(match){
    id('peerSetup').open=false
@@ -729,8 +737,8 @@ const directFriends=(()=>{
     const name=nickname(id('sharedName').value)
     if(hostRoom||channel?.readyState==='open')throw Error('Open a new tab for a different room.')
     id('sharedStart').disabled=true
-    id('peerStun').checked=!match||!id('vpnRelay').checked
-    if(!match||!id('vpnRelay').checked)settings()
+    id('peerStun').checked=true
+    if(!pinned)settings()
     if(!match){
      hostRoom=new Room()
      hostRoom.direct=true
