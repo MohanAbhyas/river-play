@@ -66,7 +66,7 @@ function gamePicker(){
  <details class=rulesInfo><summary>Game rules</summary><p class=note>Omaha uses exactly two hole cards and three board cards. Crazy Pineapple keeps three cards through flop betting. Discard one before the turn. Mixes switch on the first deal of each new level.</p></details>
  <details class=rulesInfo><summary>Meet the bots</summary><p>Two fictional opponents take cues from poker pros. The durrrr bot applies pressure in position, inspired by Tom Dwan. The Isildur1 bot reraises often and bets big, inspired by Viktor Blom. These fictional styles have no professional skill rating.</p>
  <p>Seven playing styles vary how often bots enter pots, raise, call and bluff. Before the flop they weigh position, stack depth and earlier raises. After the flop they simulate unseen cards and compare their estimated share of the pot with the price of calling. They bluff less often into a crowd.</p>
- <p>In Hold’em, bots use solved strategies for short-stack blind duels and a simplified heads-up river game. Other decisions use estimates.</p>
+ <p>In Hold’em, short-stack bots compare shoving and calling ranges using position, antes and stack sizes. Prize-focused bots also weigh payout jumps. With more than two players, the opening calculation assumes one caller.</p>
  <p>Prize-focused bots protect payout equity with ICM. Title contenders play for chips and can pressure shorter stacks. Review big pots from the top five after the tournament.</p>
  <p>Adaptive rival adjusts to betting frequencies and cards shown at the table. In solo Hold’em it also uses your past practice decisions.</p></details>`
 }

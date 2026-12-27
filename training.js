@@ -693,7 +693,9 @@ function finalistReview(report){
     'Consider which opponents must protect a payout. Apply pressure selectively when you cover them.'],
    protect:['The bot checked to protect a covered stack near a payout jump.',
     'Keep strong hands in your checking range. A check under payout pressure does not guarantee weakness.'],
-   duel:['The bot used its short-stack blind strategy.',
+   shortOpen:['The bot weighed a short-stack open shove or the first call using position, stacks and the cost of a showdown.',
+    'Count the players left to act. A shove that works on the button can be too loose from early position.'],
+   duel:['The bot compared shoving and calling ranges at the effective blind stacks.',
     'Use the smaller effective stack and include dead antes. A short-stack shove can be much wider than a deep-stack raise.']
   }
   if(Object.hasOwn(advice,r.kind))return advice[r.kind]
