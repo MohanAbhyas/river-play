@@ -6,13 +6,15 @@ const directFriends=(()=>{
  // Retain one private retry receipt per guest only on this host.
  const joinReceipts=new Map(),passes=new Map(),retired=new WeakSet()
  let pass,deviceKey,retryTimer,displaced=false
- function resumeAfterDrop(){
+ const sharedGuest=()=>!hostRoom&&!displaced&&mode==='guest'&&!!location.hash&&friendSession.directInvite===location.hash
+ let missedPolls=0
+ function resumeAfterDrop(force=false){
   if(displaced||!token||hostRoom||backup||standbys.size||mode!=='guest'||!room||room.phase==='finished'||friendSession.directInvite!==location.hash||channel?.relay)return
   clearTimeout(retryTimer)
   retryTimer=setTimeout(()=>{
-   if(displaced||!token||hostRoom||backup||standbys.size||document.hidden||!navigator.onLine||channel?.readyState==='open'&&connection?.connectionState==='connected')return
+   if(displaced||!token||hostRoom||backup||standbys.size||document.hidden||!navigator.onLine||!connection||!force&&channel?.readyState==='open'&&connection?.connectionState==='connected')return
    const start=id('sharedStart')
-   notice('Disconnected · reconnecting to your seat…')
+   lockGuest()
    if(connection)connection.onconnectionstatechange=null
    connection?.close()
    connection=channel=null
@@ -94,6 +96,7 @@ const directFriends=(()=>{
   }catch{}
  }
  function linkLost(){
+  lockGuest()
   if(linkUp){diagnostics.drops++;linkUp=false}
   disconnect()
   id('peerPath').textContent=''
@@ -422,6 +425,7 @@ const directFriends=(()=>{
    if(!room?.game)window.scrollTo(0,0)
    report('Connected. '+(mode==='guest'?'Join the table or resume your seat.':'Your friend can now join.'))
    if(mode==='guest'){
+    missedPolls=0
     if(token)request('poll')
     else entry()
    }
@@ -647,7 +651,7 @@ const directFriends=(()=>{
     const text=parts.join('');parts=[]
     if(!hosting&&!linked){
      if(text!=='ready')return
-     linked=true;mode='guest'
+     linked=true;mode='guest';data.subscribed=true
      attachRelay(data)
      if(!token){id('nickname').value=name;id('takeSeat').requestSubmit()}
     }else data.onmessage?.({data:text})
@@ -680,6 +684,7 @@ const directFriends=(()=>{
    if(stop||hosting&&!hostRoom)return
    const ws=new WebSocket('wss://broker.hivemq.com:8884/mqtt','mqtt')
    ws.binaryType='arraybuffer'
+   if(!hosting&&relay)peers.get('host').data.reopen=()=>ws.close()
    let pending=new Uint8Array(),ready=false
    function send(type,data){
     if(ws.readyState!==1)return
@@ -744,7 +749,15 @@ const directFriends=(()=>{
      id('sharedJoin').hidden=true
      return report('Link ready. Share the same link with every player.')
     }
-    if(fallback){if(!linked)await publish('host',{type:'hello',pub});return}
+    if(fallback){
+     if(!linked)await publish('host',{type:'hello',pub})
+     else if(channel===peers.get('host')?.data){
+      channel.subscribed=true
+      channel.reopen=()=>ws.close()
+      resumeGuest()
+     }
+     return
+    }
     if(!guestPC){
      guestPC=openConnection('guest')
      const data=guestPC.createDataChannel('river-friends')
@@ -800,6 +813,11 @@ const directFriends=(()=>{
    ws.onclose=()=>{
     clearInterval(ping)
     if(stop||hosting&&!hostRoom)return
+    if(!hosting&&linked&&channel===peers.get('host')?.data){
+     channel.subscribed=false
+     lockGuest()
+     disconnect()
+    }
     report('Invite service disconnected. Retrying…')
     setTimeout(connect,3500)
    }
@@ -882,10 +900,15 @@ const directFriends=(()=>{
   id('sharedName').onkeydown=e=>{
    if(e.key==='Enter'&&!e.isComposing){e.preventDefault();id('sharedStart').click()}
   }
-  window.addEventListener('online',resumeAfterDrop)
-  document.addEventListener('visibilitychange',()=>{
-   if(!document.hidden&&channel?.readyState!=='open')resumeAfterDrop()
-  })
+  function wake(){
+   if(!sharedGuest()||!room||document.hidden)return
+   resumeGuest()
+   if(channel?.readyState!=='open'||connection?.connectionState!=='connected')resumeAfterDrop()
+  }
+  window.addEventListener('offline',lockGuest)
+  window.addEventListener('online',wake)
+  window.addEventListener('pageshow',e=>{if(e.persisted)wake()})
+  document.addEventListener('visibilitychange',wake)
   const share=id('shareGroup')
   share.hidden=!navigator.share
   share.onclick=async()=>{
@@ -1097,10 +1120,24 @@ const directFriends=(()=>{
   return new Promise(resolve=>{
    const id=++sequence
    const timeout=setTimeout(()=>finish({error:'Request timed out. The next sync will check the table.'}),4000)
-   function finish(result){clearTimeout(timeout);pending.delete(id);resolve(result)}
+   const transport=channel
+   function finish(result){
+    clearTimeout(timeout)
+    pending.delete(id)
+    if(message.op==='poll'&&channel===transport&&sharedGuest()){
+     if(!result.error)missedPolls=0
+     else if(result.error.startsWith('Request timed out')&&++missedPolls>=2){
+      // A suspended mobile socket may still report open after changing networks.
+      missedPolls=0
+      if(transport.relay)transport.reopen?.()
+      else resumeAfterDrop(true)
+     }
+    }
+    resolve(result)
+   }
    pending.set(id,finish)
    try{sendText(channel,connection,JSON.stringify({id,message}))}catch{finish({error:'Direct connection lost.'})}
   })
  }
- return {setup,call,remember,connectionReport,ready:()=>!!hostRoom||channel?.readyState==='open'}
+ return {setup,call,remember,sharedGuest,connectionReport,ready:()=>!!hostRoom||channel?.readyState==='open'&&(!channel.relay||channel.subscribed)}
 })()

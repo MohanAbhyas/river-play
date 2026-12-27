@@ -766,3 +766,9 @@ button:not(:disabled):not(.rack):active,summary:active,a.hostLink:active{
  #arena .soloBar:has(#soloTools[aria-expanded=false]) small{width:auto}
  .match .controls .sizes button,#content .match .controls .sizes button{min-height:40px}
 }
+#network.syncNotice:not(:empty){
+ position:fixed;z-index:50;top:max(6px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+ width:max-content;max-width:94vw;margin:0;padding:9px 14px;border:1px solid #c9aa69;
+ background:#332c1b;color:#ffdf9a;border-radius:14px;font-size:14px;pointer-events:none
+}
+.match .controls[inert]{opacity:.55;pointer-events:none}

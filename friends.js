@@ -139,6 +139,29 @@ if(invitation){
  history.replaceState(null,'','/')
 }
 function notice(msg){$('network').textContent=msg}
+// Require a host response sent after the last interruption. An old queued
+// reply can arrive immediately on wake, before the current turn is known.
+let syncEpoch=0,awaitingSync=false
+function lockGuest(){
+ if(!directMode||!token||!room||!directFriends.sharedGuest())return
+ syncEpoch++
+ awaitingSync=true
+ $('network').classList.add('syncNotice')
+ notice(navigator.onLine?'Reconnecting · checking the current turn…':'Offline · your seat is saved. The clock continues.')
+ document.querySelector('.match .controls')?.setAttribute('inert','')
+}
+function resumeGuest(){
+ if(!directMode||!token||!room||!directFriends.sharedGuest())return
+ lockGuest()
+ if(navigator.onLine&&directFriends.ready())request('poll')
+}
+function confirmGuest(){
+ awaitingSync=false
+ $('network').classList.remove('syncNotice')
+ document.querySelector('.match .controls')?.removeAttribute('inert')
+ notice('')
+}
+
 function entry(){
  $('content').innerHTML=`<section class=joinCard><small>RIVER / FRIENDS</small><h1>Take a seat</h1>
  <p>Join a private tournament with friends. Everyone starts with the same stack. Decisions time out after 30 seconds.</p>
@@ -155,24 +178,34 @@ function entry(){
  }
 }
 async function request(op,data={}){
- const poll=op==='poll'
+ const poll=op==='poll',epoch=syncEpoch
+ if(awaitingSync){
+  if(!directMode||!token||!directFriends.sharedGuest())confirmGuest()
+  else if(!poll||!navigator.onLine)return false
+ }
  if(poll?loading||requesting:requesting)return
  if(poll)loading=true
  else requesting=true
  try{
   const sent=performance.now()
-  const message={op,reading:playingAction&&speaking?playingAction:null,soundRev:sharedSounds.rev,rev:room?.rev,turn:room?.turn,token,matchId:archive.id,after:archive.hands.length,...data}
+  const message={op,reading:playingAction&&speaking?playingAction:null,soundRev:sharedSounds.rev,rev:awaitingSync?undefined:room?.rev,turn:room?.turn,token,matchId:archive.id,after:archive.hands.length,...data}
   const info=directMode?await directFriends.call(message):await (await fetch('/table',{
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(message),signal:AbortSignal.timeout(5000)
   })).json()
+  if(epoch!==syncEpoch&&awaitingSync)return false
   const isSocial=op==='chat'||op==='react'
   if(isSocial)$('chatStatus').textContent=info.error||''
   if(info.error){
+   if(directMode&&/^(Request timed out|Direct connection lost|Disconnected)/.test(info.error)&&directFriends.sharedGuest()){
+    lockGuest()
+    return false
+   }
    if(poll&&info.error.startsWith('Seat no longer')){
     friendSession.removeItem(seatStorage)
     if(directMode)friendSession.removeItem('directHostSeat')
     token=null;room=g=null;entry()
    }
+   if(awaitingSync&&!token)confirmGuest()
    if(isSocial)return false
    return notice(info.error)
   }
@@ -182,6 +215,7 @@ async function request(op,data={}){
    if(directMode)directFriends.remember?.(info.players[info.viewer])
   }
   if(room&&info.rev<room.rev)return
+  if(awaitingSync&&poll&&epoch===syncEpoch&&navigator.onLine)confirmGuest()
   renderFriendsChat(info.chat)
   rememberHands(info)
   const now=performance.now()
@@ -201,11 +235,13 @@ async function request(op,data={}){
   if(room?.phase==='finished'&&(info.completed?.length||0)<50)scheduleFriendsReview()
   return true
  }catch(e){
-  notice('Disconnected · retrying. Reload this tab if needed.')
+  if(directMode&&directFriends.sharedGuest())lockGuest()
+  else notice('Disconnected · retrying. Reload this tab if needed.')
  }finally{if(poll)loading=false;else requesting=false}
 }
 function updateTime(level){
  if(!room?.game||!$('clock'))return
+ if(awaitingSync){$('clock').textContent='Syncing…';return}
  const phase=room.phase,sec=x=>Math.max(0,Math.ceil((x-performance.now())/1000))
  $('clock').textContent=room.vote?'ICM vote · '+Math.max(0,Math.ceil((room.vote.until-Date.now())/1000))+'s':room.fast&&phase!=='finished'?'Finishing bots…':phase==='finished'?'Complete':phase==='award'?room.field?.waiting?'Waiting for other hands':'Next deal · '+sec(deadline)+'s':phase==='turn'?(room.choices?'Your move':room.names[room.game.actor])+' · '+sec(deadline)+'s':phase==='action'?'Action':phase==='deal'?'Dealing':phase==='showdown'?'Cards up':phase==='street'?'Board':' '
  if(level)room.level=level
@@ -406,7 +442,7 @@ function relative(info){
   button:index(a.button),actor:index(a.actor),order:a.order.map(index),events:a.events.map(e=>({...e,i:index(e.i)}))}
 }
 async function submitTableAction(op,payload,label){
- if(requesting)return
+ if(requesting||awaitingSync)return
  const controls=document.querySelector('.match .controls')
  controls?.setAttribute('aria-busy','true')
  actionFeedback('Sending · '+label,true)
