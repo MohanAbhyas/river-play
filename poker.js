@@ -477,7 +477,7 @@ function collectBotPots(book,g,simulated=false){
   const net=g.awards[i]-g.paid[i]
   if(!net&&!own.length)continue
   const row=book[name]??={}
-  const isRead=r=>['caller','folds','steal','reveals','wide','three'].includes(r?.kind)
+  const isRead=r=>['caller','folds','steal','reveals','wide','three','sized'].includes(r?.kind)
   const marked=own.findLast(e=>isRead(c.notes[g.events.indexOf(e)]))||own.findLast(e=>c.notes[g.events.indexOf(e)])
   const key=marked||own.findLast(e=>e.a==='raise'||e.a==='call')||own.at(-1)
   const reason=key&&c.notes[g.events.indexOf(key)]
@@ -619,13 +619,13 @@ function aggressionRow(g,i,street){
 }
 // Grade a shown bet on its original board, never by the eventual result.
 // A weak holding can be a draw. Only river air is treated as a pure bluff.
-function shownBand(h,board){
+function shownBand(h,board,categoryOnBoard){
  if(!board.length){
   const power=pairPower(h)
   return power<.70?-1:power>=.91?1:0
  }
  const category=Math.floor(score(h.concat(board))/15**5)
- const community=Math.floor(score(board)/15**5)
+ const community=categoryOnBoard??Math.floor(score(board)/15**5)
  const top=Math.max(...board.map(c=>ranks.indexOf(c[0])))
  const pair=h[0][0]===h[1][0]
  const matched=h.filter(c=>board.some(b=>b[0]===c[0]))
@@ -651,14 +651,19 @@ function riverPercentile(h,board){
  }
  return wins/(pool.length*2)
 }
-function riverEvidence(g,seat,strength){
+function betBand(x,pot){
+ return x<=pot*.5?'small':x<=pot?'regular':'over'
+}
+function riverEvidence(g,seat,strength,band){
  const row=g.rivalStats?.[seat]?.[aggressionKey(g,seat,5)]
  if(!row?.ranks||row.shown<4||row.n<8)return null
  const bin=Math.min(9,Math.floor(strength*10))
- const wins=sum(row.ranks.slice(0,bin))+row.ranks[bin]/2
+ const sample=row.bySize?.[band]
+ const use=sample?.shown>=4&&sample.bets>=6?sample:row
+ const wins=sum(use.ranks.slice(0,bin))+use.ranks[bin]/2
  // Called bets are selected by the defending player. Keep some weight
  // on the baseline even with many observations.
- return {share:wins/row.shown,confidence:.85*row.shown/(row.shown+10)}
+ return {share:wins/use.shown,confidence:.85*use.shown/(use.shown+10),shown:use.shown,sized:use!==row}
 }
 function observeAggression(g,reveal){
  if(!g.done||!g.rivalStats)return
@@ -681,6 +686,12 @@ function observeAggression(g,reveal){
    if(!voluntary)row.n++
    if(e.a==='raise'){
     if(!voluntary)row.bets++
+    let sizeRow
+    if(street===5&&e.pot>0){
+     row.bySize??={}
+     sizeRow=row.bySize[betBand(e.x,e.pot)]??={bets:0,shown:0,ranks:Array(10).fill(0)}
+     if(!voluntary)sizeRow.bets++
+    }
     if(voluntary||showdown.length>1&&!g.out[e.i]){
      let band=street===5?0:shownBand(g.hole[e.i],e.b)
      const weight=voluntary?.25:1
@@ -688,7 +699,9 @@ function observeAggression(g,reveal){
       const p=riverPercentile(g.hole[e.i],e.b)
       band=p<.35?-1:p>.75?1:0
       row.ranks??=Array(10).fill(0)
-      row.ranks[Math.min(9,Math.floor(p*10))]+=weight
+      const bin=Math.min(9,Math.floor(p*10))
+      row.ranks[bin]+=weight
+      if(sizeRow){sizeRow.ranks[bin]+=weight;sizeRow.shown+=weight}
      }
      row.shown+=weight
      if(band<0)row.weak+=weight
@@ -839,6 +852,250 @@ function riverPolicy(fraction){
  riverPolicies.set(key,result)
  return result
 }
+// Heads-up Hold'em turn subgame. Sample private ranges from public lines
+// and public river chances locally. Never consume the dealing RNG here.
+function linePrior(events,seat){
+ const line=events.filter(e=>e.i===seat&&e.a!=='post')
+ const opened=line.some(e=>!e.b.length&&e.a==='raise')
+ const street=line.filter(e=>e.b.length>=3&&e.b.length<5&&e.a!=='fold')
+  .map(e=>({...e,category:Math.floor(score(e.b)/15**5)}))
+ return pair=>{
+  const power=pairPower(pair)
+  let weight=opened&&power<.73?.38:1
+  for(const e of street){
+   const made=shownBand(pair,e.b,e.category)
+   if(e.a==='check'){if(made>0)weight*=.74;continue}
+   if(made>0)continue
+   if(made===0){weight*=e.a==='call'?.95:.58;continue}
+   const draw=drawQuality(pair,e.b)
+   weight*=draw>=.8?.86:draw?.52:e.a==='call'?.16:.27
+  }
+  return weight
+ }
+}
+function turnSample(g,h,seats,n=7,count=7){
+ const known=g.board
+ const pool=deck().filter(c=>!known.includes(c))
+ let seed=known.reduce((v,c)=>v*53+ranks.indexOf(c[0])*4+suits.indexOf(c[1]),97)
+ const draw=m=>Math.floor(((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32)*m)
+ const before=g.events.filter(e=>e.b.length<4)
+ const hands=seats.map(seat=>{
+  const prior=linePrior(before,seat),rows=[]
+  // Stratify by current made strength. Keep weak draws in the range.
+  const available=pool.filter(c=>!h.includes(c))
+  mix(available,draw)
+  let total=0
+  for(let k=0;k<available.length;k+=2){
+   const pair=available.slice(k,k+2),weight=prior(pair)
+   total+=weight
+   rows.push({pair,weight,rank:score(pair.concat(known))})
+  }
+  rows.sort((a,b)=>a.rank-b.rank)
+  let j=0,mass=rows[0].weight
+  const reps=Array.from({length:n},(_,i)=>{
+   while(mass<(i+.5)*total/n)mass+=rows[++j].weight
+   return rows[j]
+  })
+  if(seat===g.actor){
+   const rank=score(h.concat(known))
+   const below=sum(rows.filter(r=>r.rank<rank).map(r=>r.weight))
+   const slot=Math.min(n-1,Math.floor(n*below/total))
+   reps[slot]={pair:h,rank}
+  }
+  return reps.map(r=>r.pair)
+ })
+ // Stratify river samples by the actor's resulting rank so that
+ // common improving cards and blanks both reach the search.
+ const runouts=mix(pool.filter(c=>!h.includes(c)),draw)
+  .map(card=>({card,rank:score([...known,card,...h])})).sort((a,b)=>a.rank-b.rank)
+ const rivers=Array.from({length:count},(_,k)=>runouts[Math.floor((k+.5)*runouts.length/count)].card)
+ const ranksBySeat=hands.map(range=>range.map(pair=>rivers.map(c=>
+  pair.includes(c)?0:score([...known,c,...pair]))))
+ const deals=[]
+ for(let a=0;a<n;a++)for(let b=0;b<n;b++){
+  if(hands[0][a].some(c=>hands[1][b].includes(c)))continue
+  const outcomes=[]
+  for(let k=0;k<count;k++){
+   const x=ranksBySeat[0][a][k],y=ranksBySeat[1][b][k]
+   if(x&&y)outcomes.push([k,x===y?1:x>y?2:0])
+  }
+  if(outcomes.length)deals.push({a,b,outcomes})
+ }
+ return {n,count,deals,slot:hands[seats.indexOf(g.actor)].indexOf(h)}
+}
+// Utilities are relative to the position before turn betting. The
+// opponent's objective is modeled from public identity, never cards.
+function payoutModel(g,seats,behind,pot){
+ const c=g.contest,rest=g.stacks.filter((x,i)=>x&&!seats.includes(i)).concat(c?.away||[])
+ const icm=seats.map(i=>!!(c?.prizes[1]&&rest.length&&rest.length<=8&&botGoals.get(c.names[i])==='prize'))
+ const cache=new Map()
+ function utility(x){
+  if(cache.has(x))return cache.get(x)
+  const final=[behind[0]+x,behind[1]+pot-x]
+  const result=icm.map((use,i)=>use?prizeEquity([final[i],final[1-i],...rest],c.prizes):final[i])
+  cache.set(x,result)
+  return result
+ }
+ const base=utility(0)
+ const first=g.order?.slice(1).concat(g.button).find(i=>seats.includes(i))
+ return {icm,minBet:g.bb||1,odd:first===seats[0],at:x=>utility(x).map((v,i)=>v-base[i])}
+}
+// Regret matching+ with simultaneous updates. Each public action history
+// has a strategy for each private bucket. River nodes are separate for
+// each public card. Turn decisions cannot condition on a future card.
+function solveTurn(sample,model,pot,cap,sizes,oop,checked,iterations=32){
+ const {n,count,deals}=sample,nodes=[]
+ function node(player,children){
+  const width=children.length
+  const vector=()=>new Float64Array(n*width)
+  const v={player,children,width,regret:vector(),delta:vector(),policy:vector(),mean:vector()}
+  nodes.push(v)
+  return v
+ }
+ const split=model.at(Math.floor(pot/2)+Number(pot%2&&model.odd))
+ const showdown=x=>({pay:[model.at(-x),split,model.at(pot+x)]})
+ const fold=(bettor,x)=>({fixed:model.at(bettor===0?pot+x:-x)})
+ function finish(x){
+  const show=showdown(x)
+  if(cap<=x)return show
+  const end=Math.min(cap,x+Math.max(model.minBet,Math.round((pot+2*x)*.75)))
+  const raised=Math.min(cap,x+Math.round((end-x)*2.7))
+  const call=showdown(end),reraise=showdown(raised)
+  return {rivers:Array.from({length:count},()=>{
+   function bet(p){
+    const replies=[fold(p,x),call]
+    // Allow one river raise with room behind in payout-sensitive games.
+    if(raised>end&&model.icm.some(Boolean))replies.push(node(p,[fold(1-p,end),reraise]))
+    return node(1-p,replies)
+   }
+   return node(oop,[node(1-oop,[show,bet(1-oop)]),bet(oop)])
+  })}
+ }
+ function turn(player,pass){
+  return node(player,[pass,...sizes.map(x=>node(1-player,[fold(player,0),finish(x)]))])
+ }
+ const root=turn(0,checked?finish(0):turn(1,finish(0)))
+ for(const v of [root,...root.children.slice(1)])v.average=true
+ // Child values use two independent utilities. ICM games with players
+ // sitting out are not zero sum and carry no equilibrium guarantee.
+ let u0=0,u1=0
+ function walk(v,a,b,k,outcome,r0,r1){
+  if(v.rivers)return walk(v.rivers[k],a,b,k,outcome,r0,r1)
+  if(!v.children){
+   const pay=v.fixed||v.pay[outcome]
+   u0=pay[0];u1=pay[1];return
+  }
+  const p=v.player,start=(p?b:a)*v.width,reach=p?r0:r1
+  let x=0,y=0
+  for(let j=0;j<v.width;j++){
+   const q=v.policy[start+j]
+   walk(v.children[j],a,b,k,outcome,p?r0:r0*q,p?r1*q:r1)
+   x+=q*u0;y+=q*u1
+   v.delta[start+j]+=reach*(p?u1:u0)
+  }
+  for(let j=0;j<v.width;j++)v.delta[start+j]-=reach*(p?y:x)
+  u0=x;u1=y
+ }
+ for(let t=1;t<=iterations;t++){
+  for(const v of nodes){
+   for(let i=0;i<n*v.width;i+=v.width){
+    let total=0
+    for(let j=0;j<v.width;j++)total+=v.regret[i+j]
+    for(let j=0;j<v.width;j++){
+     const q=total?v.regret[i+j]/total:1/v.width
+     v.policy[i+j]=q
+     // Root and immediate call nodes have no earlier own action.
+     if(v.average)v.mean[i+j]+=q*t
+    }
+   }
+  }
+  for(const {a,b,outcomes} of deals){
+   for(const [k,result] of outcomes)walk(root,a,b,k,result,1,1)
+  }
+  for(const v of nodes)for(let j=0;j<v.regret.length;j++){
+   v.regret[j]=Math.max(0,v.regret[j]+v.delta[j])
+   v.delta[j]=0
+  }
+ }
+ const get=v=>Array.from(v.mean.slice(sample.slot*v.width,(sample.slot+1)*v.width),x=>x*2/iterations/(iterations+1))
+ return {open:get(root),calls:root.children.slice(1).map(v=>get(v)[1])}
+}
+function turnPlan(g,h,target,cost){
+ const i=g.actor,seats=cost?[target,i]:[i,target]
+ const pot=sum(g.paid)-g.bet[target]-g.bet[i]
+ const behind=seats.map(k=>g.stacks[k]+g.bet[k]),cap=Math.min(...behind)
+ if(pot<=0||cap<=g.bb||cost>=cap||g.high>cap)return
+ const first=g.order.slice(1).concat(g.button).find(k=>seats.includes(k))
+ const oop=seats.indexOf(first),checked=oop===1
+ const bet=f=>Math.min(cap,Math.max(g.bb,Math.round(pot*f)))
+ const sizes=[...new Set(cost?[cost,bet(cost<pot*.6?.9:.38)]:[bet(.38),bet(.9)])]
+ const model=payoutModel(g,seats,behind,pot)
+ const deep=model.icm.some(Boolean)&&pot>=4*g.bb
+ const sample=turnSample(g,h,seats,deep?7:5,deep?7:5)
+ const mix=solveTurn(sample,model,pot,cap,sizes,oop,checked,deep?40:24)
+ return {sizes,...mix,icm:model.icm[seats.indexOf(i)]}
+}
+// All 990 legal opponent pairs. Grade earlier calls and barrels on
+// their own board. Weight missed draws more than unrelated river air.
+// Quantiles and physical card removal are distinct: use unweighted
+// showdown ranks for bet tendencies, then apply prior street weights.
+function riverRange(g,h,seat,cost,pot,raised){
+ const board=g.board,hero=score(h.concat(board))
+ const pool=deck().filter(c=>!board.includes(c)&&!h.includes(c))
+ const prior=linePrior(g.events,seat)
+ const turn=board.slice(0,4),rows=[]
+ const policy=riverPolicy(cost/Math.max(1,pot-cost))
+ const buckets=policy.bet.length
+ const barrels=g.events.filter(e=>e.i===seat&&e.a==='raise'&&e.b.length>=3&&e.b.length<5).length
+ for(let a=0;a<pool.length;a++)for(let b=0;b<a;b++){
+  const pair=[pool[a],pool[b]]
+  rows.push({pair,rank:score(pair.concat(board)),weight:prior(pair)})
+ }
+ rows.sort((a,b)=>a.rank-b.rank)
+ let mass=0,wins=0,ties=0,before=0,share=0
+ for(let start=0;start<rows.length;){
+  let end=start+1
+  while(end<rows.length&&rows[end].rank===rows[start].rank)end++
+  const q=(start+end)/(2*rows.length)
+  const strategy=policy.bet[Math.min(buckets-1,Math.floor(q*buckets))]
+  for(let k=start;k<end;k++){
+   const {pair,rank,weight}=rows[k]
+   const outcome=rank<hero?1:rank===hero?.5:0
+   before+=weight;share+=outcome*weight
+   // Allow thin bets and deviations from a one-size equilibrium.
+   // A check-raise and a third barrel tend to be more polarized.
+   const missed=q<.45&&drawQuality(pair,turn)>=.8
+   let likelihood=q<.45?.065+strategy*.44+(missed?.22:0):
+    q<.72?.10+.22*strategy:.24+.73*strategy
+   if(raised&&q<.85)likelihood*=q<.35?.52:.25
+   if(barrels>=2&&q<.72&&!missed)likelihood*=.67
+   const w=weight*likelihood
+   mass+=w
+   if(outcome===1)wins+=w
+   if(outcome===.5)ties+=w
+  }
+  start=end
+ }
+ return {equity:(wins+ties/2)/mass,tie:ties/mass,strength:share/before,
+  beaten:rows.at(-1).rank>hero,combos:rows.length}
+}
+// Fold, win, chop and lose use distinct payout values. A half pot
+// can leave a covered player alive, unlike half a win and half a bust.
+function riverPrice(g,j,cost,pot,tie){
+ const i=g.actor,c=g.contest
+ const price=cost/(cost+pot)
+ if(!c?.prizes[1]||botGoals.get(c.names[i])!=='prize'||g.order.length+c.away.length>15)return price
+ const others=g.stacks.filter((x,k)=>x&&k!==i&&k!==j).concat(c.away)
+ if(!others.length)return price
+ const behind=g.stacks[i],total=sum(g.paid)+g.stacks[j]
+ const payout=net=>prizeEquity([behind+net,total-net,...others],c.prizes)
+ const win=payout(pot),lose=payout(-cost),fold=payout(0)
+ const distance=k=>(k-g.button+g.stacks.length-1)%g.stacks.length
+ const split=payout(Math.floor((pot+cost)/2)+Number((pot+cost)%2&&distance(i)<distance(j))-cost)
+ if(win<=lose)return price
+ const required=(fold-lose-tie*(split-lose))/(win-lose)+tie/2
+ return Math.max(0,Math.min(1,required))
+}
 const royalFlushScore=score(cards('AsKsQsJsTs'))
 function boardPressure(board){
  const values=[...new Set(board.map(c=>ranks.indexOf(c[0])+2))]
@@ -965,7 +1222,7 @@ function bot(g){
   if(g.contest)action=tournamentChoice(g,pairs?pairs[pick]:h,action,to,cost,pot,opponents)
   return act(g,action,action==='raise'?to:undefined)
  }
- let attack,defend,size,read=0
+ let attack,defend,size,read=0,planned=false,closingPrice
  if(!g.board.length){
   const raises=g.events.filter(e=>e.a==='raise').length
   const power=Math.max(...h.flatMap((c,k)=>h.slice(k+1).map(d=>pairPower([c,d]))))-(h.length===4?.12:0)
@@ -1107,10 +1364,11 @@ function bot(g){
  }else{
   const facingRaise=cost&&g.bet[i]>0
   const river=g.board.length===5
-  // Enumerate high-stakes river calls. Separate the possibility of
+  // Enumerate heads-up river calls above the cheap-call cutoff. Separate the possibility of
   // losing from equity, since the best possible hand can still chop.
-  const exact=river&&live===2&&h.length===2&&!sidePot&&cost&&(price>=.3||cost>=g.stacks[i]*.5)?{}:null
-  const equity=exact?riverCallEquity(h,g.board,g.events,opponents[0],exact):
+  const exact=river&&live===2&&h.length===2&&!sidePot&&cost&&!cheap?
+   riverRange(g,h,opponents[0],cost,pot,facingRaise):null
+  const equity=exact?exact.equity:
    cheap||sidePot?callShare(g,h,opponents,cost,pot):botEquity(h,g.board,g.events,opponents)
 
   const inPosition=opponents.every(j=>!g.stacks[j]||g.acted[j]!==null)
@@ -1161,29 +1419,51 @@ function bot(g){
     size=pot*(.27+Math.random()*.08)
    }
   }
-  if(river&&live===2&&!sidePot&&!cheap&&!facingRaise&&h.length===2){
-   const wager=cost?cost/(pot-cost):Math.min(Math.max(min,Math.round(size)),max,g.stacks[target])/pot
-   const policy=riverPolicy(wager)
-   // Estimate relative strength before observing the final bet. The
-   // call strategy already conditions on the bettor's polarization.
-   const strength=cost?botEquity(h,g.board,g.events.filter(e=>e.b.length<5),opponents):equity
-   const bucket=Math.min(policy.bet.length-1,Math.floor(strength*policy.bet.length))
-   if(cost){
-    if(strength>.17&&strength<.88&&price>.12)defend=chance(policy.call[bucket]*.72+(defend?.28:0))
-    attack=equity>.93&&chance(.74)
-   }else if(!read){
-    const flushBlock=h.some(c=>c[0]==='A'&&g.board.filter(v=>v[1]===c[1]).length>=3)
-    const mix=policy.bet[bucket]
-    const bluffWeight=flushBlock?1:Math.min(1,bluff*6)
-    attack=chance(strength<.35?mix*bluffWeight:mix*.85+(value?.15:0))
+  if(g.board.length===4&&live===2&&h.length===2&&(!g.variant||g.variant==='holdem')&&
+     !sidePot&&!cheap&&!facingRaise&&!read&&g.stacks[target]&&raise){
+   const prize=g.contest?.prizes[1]&&botGoals.get(g.contest.names[i])==='prize'
+   const plan=(!cost||!attack)&&chance(prize?.78:.64)&&turnPlan(g,h,target,cost)
+   if(plan){
+    if(!cost){
+     const roll=Math.random()
+     attack=roll>=plan.open[0]
+     if(attack)size=plan.sizes[roll<plan.open[0]+plan.open[1]?0:plan.sizes.length-1]
+     planned=true
+    }else{
+     defend=equity>.85||chance(plan.calls[0])
+     planned=true
+    }
+    if(planned)recordReason(g,plan.icm?'turnPrize':'turnPlan')
    }
+  }
+  if(exact&&!facingRaise)attack=equity>.93&&chance(.74)
+  if(river&&live===2&&!sidePot&&!cost&&!read&&h.length===2){
+   const wager=Math.min(Math.max(min,Math.round(size)),max,g.stacks[target])/pot
+   const policy=riverPolicy(wager)
+   const bucket=Math.min(policy.bet.length-1,Math.floor(equity*policy.bet.length))
+   const flushBlock=h.some(c=>c[0]==='A'&&g.board.filter(v=>v[1]===c[1]).length>=3)
+   const mix=policy.bet[bucket]
+   const bluffWeight=flushBlock?1:Math.min(1,bluff*6)
+   attack=chance(equity<.35?mix*bluffWeight:mix*.85+(value?.15:0))
+  }
+  if(exact){
+   closingPrice=riverPrice(g,target,cost,pot,exact.tie)
+   const margin=equity-closingPrice+sticky*.10
+   defend=margin>=0
+   if(!facingRaise&&Math.abs(margin)<.075&&closingPrice<price+.025){
+    const policy=riverPolicy(cost/Math.max(1,pot-cost))
+    const bucket=Math.min(policy.call.length-1,Math.floor(exact.strength*policy.call.length))
+    if(chance(.35))defend=chance(policy.call[bucket])
+   }
+   if(!defend&&equity<.5)attack=false
+   if(!attack||!raise)recordReason(g,'catchPrice',{price,threshold:closingPrice})
   }
   // Respond only to the action studied. A lead is different from
   // a check-raise. Never turn a cheap profitable call into a fold.
   if(cost&&!cheap&&!sidePot&&!facingRaise&&live===2&&(river||g.variant==='holdem')){
    const width=aggressionRead(g,target,g.board.length)
    if(Math.abs(width)>.12&&equity>.12&&equity<.83){
-    const margin=equity-price-risk
+    const margin=equity-(closingPrice??price)-risk
     if(width>0&&margin>-.15*width&&chance(width)){
      if(!defend&&!attack){
       const row=g.rivalStats[target][aggressionKey(g,target,g.board.length)]
@@ -1195,19 +1475,22 @@ function bot(g){
      defend=false;attack=false
     }
    }
-   if(river&&equity>.08&&equity<.9&&g.rivalStats?.[target]?.[aggressionKey(g,target,5)]?.ranks){
-    const evidence=riverEvidence(g,target,riverPercentile(h,g.board))
+   if(river&&equity>.06&&equity<.94&&g.rivalStats?.[target]?.[aggressionKey(g,target,5)]?.ranks){
+    const last=g.events.findLast(e=>e.i===target&&e.a==='raise'&&e.b.length===5)
+    const evidence=riverEvidence(g,target,riverPercentile(h,g.board),last?.pot?betBand(last.x,last.pot):undefined)
     if(evidence&&chance(evidence.confidence)){
      // Calling earns share * (pot + cost) - cost relative to folding.
-     const estimated=.8*evidence.share+.2*equity
-     if(!attack&&defend!==(estimated>=price))recordReason(g,'reveals',{shown:g.rivalStats[target][aggressionKey(g,target,5)].shown})
-     defend=estimated*(pot+cost)>=cost
+     const weight=evidence.sized?.87:.72
+     const estimated=weight*evidence.share+(1-weight)*equity
+     if(!attack&&defend!==(estimated>=(closingPrice??price)))recordReason(g,evidence.sized?'sized':'reveals',{shown:evidence.shown})
+     defend=estimated>=(closingPrice??price)
      if(!defend)attack=false
     }
    }
   }
   // A guaranteed split cannot bust us. Skip binary win/loss ICM here.
   if(exact&&!exact.beaten&&(!attack||!raise||score(h.concat(g.board))===score(g.board)))return act(g,'call')
+  if(exact&&(!attack||!raise))return act(g,defend?'call':'fold')
   if(river&&h.length===2&&score(g.board)===royalFlushScore){
    defend=true;attack=false
   }
@@ -1218,8 +1501,8 @@ function bot(g){
   }
   if(value&&caller)size*=1+.25*caller
  }
- if(style===5&&g.board.length<5&&!read&&i===g.button&&raise&&!attack&&!cost&&live===2&&g.stacks[i]>pot*.45&&chance(.19))attack=true
- if(style===6&&raise){
+ if(!planned&&style===5&&g.board.length<5&&!read&&i===g.button&&raise&&!attack&&!cost&&live===2&&g.stacks[i]>pot*.45&&chance(.19))attack=true
+ if(!planned&&style===6&&raise){
   if(!cheap&&!sidePot&&!g.board.length&&g.events.filter(e=>e.a==="raise").length===1&&defend&&chance(.18))attack=true
   if(g.board.length&&g.board.length<5&&!read&&chance(.38))size=g.high+(pot+cost)*1.14
  }
