@@ -772,3 +772,14 @@ button:not(:disabled):not(.rack):active,summary:active,a.hostLink:active{
  background:#332c1b;color:#ffdf9a;border-radius:14px;font-size:14px;pointer-events:none
 }
 .match .controls[inert]{opacity:.55;pointer-events:none}
+
+.botReview{margin:18px 0 24px}
+.botFinalist{border-top:1px solid #ffffff26;padding:12px 0}
+.botFinalist>summary{font-weight:700;cursor:pointer;overflow-wrap:anywhere}
+.botFinalist>summary span,.botPot small,.potActor{color:#7de3c7}
+.botFinalist>summary span{display:inline-block;font-size:.85em;margin-left:6px}
+.botPot{margin:12px 0 0;padding:14px;background:#0b1c24;border-radius:12px;line-height:1.5}
+.botPot p{margin:8px 0}
+.botPot details{font-size:.92em}
+.botPot summary{cursor:pointer}
+.potBoard{color:#ffda87;font-variant-numeric:tabular-nums}

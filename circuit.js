@@ -78,6 +78,44 @@ function tickLevel(f,seconds){
   f.level++
  }
 }
+// Free practice uses the same payout proportions as a paid event. This
+// ladder is only for bot decisions and never enters the player's wallet.
+function botLadder(f){
+ return f.pool?f.prizes:eventTerms(f.seats,f.tables,10000).prizes
+}
+function soloContext(home,t){
+ prepareContest(t,t.ids.map(id=>id==null?'':entrant(id)),botLadder(home.field),
+  otherStacks(tablesOf(home),t),t.number)
+}
+// Finish a busted player's event on a private copy. No ledger writes,
+// clock changes, new player history or mutations to the live tables.
+function* soloBotFinish(game){
+ const source=game.field
+ if(!source.result||source.result.exit)return
+ const copy=t=>{
+  const {field,observations,plans,notes,rival,...table}=t
+  return structuredClone(table)
+ }
+ const home=copy(game),f=home.field={...source,others:source.others.map(copy),
+  book:structuredClone(source.book||{}),outs:source.outs.slice(),news:[],
+  result:null,breaks:false,breakDue:false,intermission:0}
+ home.simulating=true
+ const simulated=f.remaining>1
+ rankOuts(home,null,tablesOf(home))
+ while(f.remaining>1){
+  balance(home)
+  tickLevel(f,25)
+  for(const t of tablesOf(home))startRound(t,f)
+  for(const t of tablesOf(home)){
+   soloContext(home,t)
+   while(!t.done){bot(t);yield}
+  }
+  rankOuts(home,null,tablesOf(home))
+ }
+ const standings=f.outs.map(p=>({name:entrant(p.id),place:p.place}))
+ for(const t of tablesOf(home))for(const i of t.order)if(t.stacks[i])standings.push({name:entrant(t.ids[i]),place:1})
+ return {...botFinalists(f.book,standings),simulated}
+}
 function startRound(t,f){
  t.handLevel=f.level
  t.initial=t.stacks.slice()
@@ -114,14 +152,18 @@ function swapReadSeat(home,seat,from,to){
  if(home.lastRead===seat)home.lastRead=0
 }
 function transfer(home,src,dst){
- const open=dst.stacks.findIndex((x,i)=>!x&&(dst!==home||i!==0))
+ const open=dst.stacks.findIndex((x,i)=>!x&&(dst!==home||home.simulating||i!==0))
  // Move a player approaching the big blind. Keep the user's seat fixed.
- const candidates=src.order.filter(i=>src.stacks[i]&&(src!==home||i!==0))
+ const candidates=src.order.filter(i=>src.stacks[i]&&(src!==home||home.simulating||i!==0))
  const i=candidates[Math.min(3,candidates.length-1)]
  if(open<0||i===undefined)throw Error('Invalid table transfer')
  const pid=src.ids[i]
- if(src===home)swapReadSeat(home,i,pid,null)
- if(dst===home)swapReadSeat(home,open,dst.ids[open],pid)
+ if(src===home&&!home.simulating)swapReadSeat(home,i,pid,null)
+ if(dst===home&&!home.simulating)swapReadSeat(home,open,dst.ids[open],pid)
+ if(dst.rivalStats){
+  dst.rivalStats[open]=src.rivalStats?.[i]??null
+  if(src.rivalStats)src.rivalStats[i]=null
+ }
  dst.ids[open]=pid;dst.types[open]=src.types[i];dst.stacks[open]=src.stacks[i]
  src.stacks[i]=0;src.ids[i]=null
  home.field.moves++
@@ -146,6 +188,7 @@ function balance(home){
 function openRound(home){
  const f=home.field
  if(f.result||f.intermission||f.breakDue)throw Error('Not ready to deal')
+ if(home.rival)for(const t of tablesOf(home))t.rivalStats??=[]
  if(home.num&&f.others.every(t=>t.done))balance(home)
  const stage=f.remaining===f.prizes.length+1?'bubble':!f.others.length&&f.remaining>=3?'final':null
  home.payoutSpot=null
@@ -156,6 +199,7 @@ function openRound(home){
    home.payoutSpot={stage,away,prizes:f.prizes.slice()}
  }
  for(const t of tablesOf(home))if(!t.num||t.done)startRound(t,f)
+ for(const t of tablesOf(home))soloContext(home,t)
 }
 function bubble(f){
  return f.pool>0&&f.others.length>0&&f.remaining===f.prizes.length+1
@@ -174,7 +218,7 @@ function moveRivals(home,dt){
     if(!bubble(f))rankOuts(home,null,[t])
     if(regroup(home))break
     const lag=t.wait
-    startRound(t,f);t.wait+=lag
+    startRound(t,f);soloContext(home,t);t.wait+=lag
     continue
    }
    const delay=botDelay(t),before=t.board.length
@@ -209,6 +253,8 @@ function rankOuts(home,w,rooms){
   if(t.processed===t.num)continue
   t.processed=t.num
   while(!t.done)bot(t)
+  collectBotPots(f.book??={},t,!!home.simulating)
+  if(t.rivalStats)observeRivals(t)
   for(const i of t.order)if(!t.stacks[i])busts.push({id:t.ids[i],start:t.initial[i],table:t.number})
  }
  busts.sort((a,b)=>a.start-b.start||a.id-b.id)

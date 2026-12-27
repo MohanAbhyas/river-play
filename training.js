@@ -644,7 +644,66 @@ function explainDecision(hand,spot){
  return `<p><b>${street} · You ${reviewText(action)}.</b> ${price?'A closing call needs '+price+'% equity before payout pressure and side pots.':''}</p>
  <p>${reviewText(takeaway||spot.tip)}</p>`
 }
-function renderTournamentCoach(root,hands,{source,finish,unavailable=0,history=hands,assigned=null,onPracticeComplete}={}){
+// Only the bounded, public report reaches the Friends client.
+function finalistReview(report){
+ if(!report)return ''
+ const text=reviewText
+ const pct=x=>(100*x).toFixed(1)+'%'
+ function action(step){
+  const [i,s,a,x,cost,pot,all]=step
+  const move=a==='raise'?(cost?'raised to ':'bet ')+x:a==='call'?'called '+x:a==='check'?'checked':'folded'
+  return ['Preflop','','','Flop','Turn','River'][s]+' · Seat '+(i+1)+' '+move+(all?' all-in':'')+(pot?' into '+pot:'')
+ }
+ function explain(p){
+  const r=p.reason||{},k=p.key
+  const advice={
+   steal:['The bot widened its small-blind steals after '+r.folds+' folds in '+r.n+' spots.',
+    'Compare the extra call with the pot after calling. Mix in defenses with suited, connected hands when stack depth permits.'],
+   folds:['Frequent folds ('+r.folds+' of '+r.n+') increased the bot’s bluff frequency.',
+    'Check which draws missed. Defend more often with hands that beat those bluffs and leave them available.'],
+   caller:['The opponent called '+r.calls+' of '+r.n+' comparable bets. The bot increased its value sizing.',
+    'Against this larger size, release weak bluff catchers unless you can identify enough missed draws.'],
+   wide:['The opponent led '+r.bets+' times in '+r.n+' opportunities. That widened the bot’s calls.',
+    'Check back more weak hands with showdown value. Keep the same bet size for strong hands and selected bluffs.'],
+   reveals:['The bot changed its defense using '+r.shown+' weighted public reveals from previous river bets.',
+    'Review which hands you show after betting. Avoid a line that consistently reveals only bluffs or only strong hands.'],
+   icm:['The bot compared a '+pct(r.price)+' chip threshold with '+pct(r.threshold)+' under ICM.',
+    'Before committing, compare the payout cost of busting with the gain from doubling. Look for shorter stacks that can bust first.'],
+   pressure:['The covering stack widened its steals on the bubble while a shorter stack was waiting.',
+    'Expect a wider steal range. Compare the payout risk of calling with the cost of repeatedly giving up your blind.'],
+   survive:['The bot passed on a marginal shove to protect its stack on the bubble.',
+    'Consider which opponents must protect a payout. Apply pressure selectively when you cover them.'],
+   protect:['The bot checked to protect a covered stack on the bubble.',
+    'Keep strong hands in your checking range. A check under payout pressure does not guarantee weakness.'],
+   duel:['The bot used its short-stack blind strategy.',
+    'Use the smaller effective stack and include dead antes. A short-stack shove can be much wider than a deep-stack raise.']
+  }
+  if(Object.hasOwn(advice,r.kind))return advice[r.kind]
+  if(!k)return ['The bot had no voluntary decision in this pot.','Track the next blind and ante before your stack loses its fold equity.']
+  if(k[2]==='raise')return ['The bot applied pressure by betting or raising. No specific opponent read was recorded.',
+   'Before calling, count the extra chips at risk and compare your equity against the entire betting range. Recheck the price if another player can raise.']
+  if(k[2]==='call')return ['The bot continued for '+k[3]+' into '+k[5]+'. No specific opponent read was recorded.',
+   'Before betting into a caller, identify worse hands that can pay you. Avoid bluffing hands that block the folds you need.']
+  return ['No specific opponent read was recorded.','Review the earlier betting for chances to take the lead. A single result does not prove a mistake.']
+ }
+ function pot(p){
+  const [why,fix]=explain(p)
+  const cards=cs=>cs.map(c=>c[0]+'♣♦♥♠'[suits.indexOf(c[1])]).join(' ')
+  return `<article class=botPot><small>Table ${Number(p.table)} · Hand ${Number(p.num)} · ${text(({holdem:'Hold’em',omaha:'Omaha',crazy:'Crazy Pineapple'})[p.variant]||'Poker')}${p.simulated?' · Simulated finish':''}</small>
+   <p><b>${Number(p.pot)} chips · ${(p.pot/p.bb).toFixed(1)} BB</b> · Net ${p.net>0?'+':''}${Number(p.net)} · Seat ${Number(p.seat)+1}</p>
+   ${p.board.length||p.cards.length?'<p class=potBoard>'+text([p.board.length?'Board '+cards(p.board):'',p.cards.length?'Shown '+cards(p.cards):''].filter(Boolean).join(' · '))+'</p>':''}
+   <p><b>${p.key?text(action(p.key)):'Forced bets'}</b>. ${text(why)}</p>
+   <p><b>Counterplay</b> · ${text(fix)}</p>
+   <details><summary>Betting sequence · ${p.showdown?'showdown':'won without showdown'}</summary>
+   <p class=note>Seats are numbered from the original table. ${p.omitted?'Showing the last 14 selected actions.':''}</p>
+   ${p.line.map(e=>'<div'+(e[0]===p.seat?' class=potActor':'')+'>'+text(action(e))+'</div>').join('')}</details></article>`
+ }
+ return `<section class=botReview><h3>Big pots · Top five</h3>
+ <p class=note>${report.split?'An ICM deal ended play. Active players are ordered by chips at the deal. ':''}${report.simulated?'Play after your elimination was simulated separately. ':''}Largest win per bot, plus a strategic hand when available. If the bot never won, its largest loss is shown. Pot totals exclude uncalled chips.</p>
+ ${report.finalists.map((f,i)=>`<details class=botFinalist ${i?'':'open'}><summary>#${Number(f.place)} · ${text(f.name)} <span>${f.goal==='prize'?'Prize · ICM':'Title · chip EV'}</span></summary>
+ ${f.pots.map(pot).join('')||'<p>No qualifying pot was recorded.</p>'}</details>`).join('')||'<p>No bots finished in the top five.</p>'}</section>`
+}
+function renderTournamentCoach(root,hands,{source,finish,botReport,reportID,unavailable=0,history=hands,assigned=null,onPracticeComplete}={}){
  const trends=coachingTrends(history)
  const report=eventCoaching(hands)
  const briefs=Object.fromEntries([3,4,5].map(size=>[size,recentRivalBrief(history,source,size)]))
@@ -653,6 +712,7 @@ function renderTournamentCoach(root,hands,{source,finish,unavailable=0,history=h
  function overview(){
   root.innerHTML=`<p>${finish?'You finished #'+finish+' · ':''}${hands.length} recorded hands you played.${unavailable?' '+unavailable+' could not be verified.':''}</p>
   <div class=dashboardMetrics>${Object.entries(report.actions).map(([action,count])=>'<div><small>'+action+'</small><b>'+count+'</b></div>').join('')}</div>
+  ${botReport?'<div data-bot-review="'+(reportID||'').replace(/[^a-zA-Z0-9-]/g,'')+'">'+(botReport.pending?'<p role=status>Finishing the remaining bot hands…</p>':finalistReview(botReport))+'</div>':''}
   <h3>What to work on</h3>
   <ul>${(report.patterns.length?report.patterns:['Gather more comparable hands by position and bet size. Review close decisions before changing your range.']).map(text=>'<li>'+reviewText(text)+'</li>').join('')}</ul>
   <h3>Progress on recurring decisions</h3>
@@ -928,23 +988,6 @@ function payoutDecision(hand){
  return null
 }
 
-// Independent chip model. Memoize by the subset of opponents still unplaced.
-function prizeEquity(stacks,prizes){
- const [hero,...others]=stacks,active=others.filter(x=>x>0)
- if(!hero)return prizes[active.length]||0
- const memo=new Map()
- function visit(mask,total,place){
-  if(place>=prizes.length)return 0
-  if(memo.has(mask))return memo.get(mask)
-  let value=hero/total*prizes[place]
-  for(let i=0;i<active.length;i++)if(mask&(1<<i)){
-   value+=active[i]/total*visit(mask^(1<<i),total-active[i],place+1)
-  }
-  memo.set(mask,value)
-  return value
- }
- return visit((1<<active.length)-1,stacks.reduce((a,b)=>a+b,0),0)
-}
 function payoutLesson(stacks,villain,event,prizes,refund){
  const fold=stacks.slice(),win=stacks.slice(),lose=stacks.slice()
  fold[villain]+=event.pot
@@ -988,4 +1031,4 @@ function validHistoryMetadata(h){
  return true
 }
 
-if(typeof module!=='undefined'&&module.exports)module.exports.prizeEquity=prizeEquity
+if(typeof module!=='undefined'&&module.exports)module.exports.prizeEquity=typeof prizeEquity==='function'?prizeEquity:require('./poker.js').prizeEquity

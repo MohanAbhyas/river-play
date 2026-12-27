@@ -64,7 +64,11 @@ function gameOptions(){
 function gamePicker(){
  return `<label>GAME<select id=gameFormat>${gameOptions()}</select></label>
  <details class=rulesInfo><summary>Game rules</summary><p class=note>Omaha uses exactly two hole cards and three board cards. Crazy Pineapple keeps three cards through flop betting. Discard one before the turn. Mixes switch on the first deal of each new level.</p></details>
- <details class=rulesInfo><summary>Meet the bots</summary><p>Two fictional opponents take cues from poker pros. The durrrr bot applies pressure in position, inspired by Tom Dwan. The Isildur1 bot reraises often and bets big, inspired by Viktor Blom. These are practice styles, not replicas.</p></details>`
+ <details class=rulesInfo><summary>Meet the bots</summary><p>Two fictional opponents take cues from poker pros. The durrrr bot applies pressure in position, inspired by Tom Dwan. The Isildur1 bot reraises often and bets big, inspired by Viktor Blom. These fictional styles have no professional skill rating.</p>
+ <p>Seven playing styles vary how often bots enter pots, raise, call and bluff. Before the flop they weigh position, stack depth and earlier raises. After the flop they simulate unseen cards and compare their estimated share of the pot with the price of calling. They bluff less often into a crowd.</p>
+ <p>In Hold’em, bots use solved strategies for short-stack blind duels and a simplified heads-up river game. Other decisions use estimates.</p>
+ <p>Prize-focused bots protect payout equity with ICM. Title contenders play for chips and can pressure shorter stacks. Review big pots from the top five after the tournament.</p>
+ <p>Adaptive rival adjusts to betting frequencies and cards shown at the table. In solo Hold’em it also uses your past practice decisions.</p></details>`
 }
 function antePicker(){
  return '<option value=bba>Big blind · 1 BB from L1</option><option value=on>Individual · L3+</option><option value=off>None</option>'
@@ -155,8 +159,8 @@ function lobby(){
  <label>BREAKS<select id=breaks onchange="lobbyUpdate()"><option value=on>Every 4</option><option value=off>Off</option></select></label>
  <label>QUIZZES<select id=interval><option value=5>5 hands</option><option value=3>3 hands</option><option value=10>10 hands</option><option value=0>Off</option></select></label>
  <label>PLAY SPEED<select id=speed>${speeds()}</select></label></div>
- <label><input type=checkbox style="display:inline;width:auto" ${state.rivalEnabled?'checked':''} onchange="state.rivalEnabled=this.checked;save()"> Adaptive rival · learns from Hold’em hands</label>
- <p class=note>Quizzes and adaptive reads use Hold’em hands. Every game supports hand history and replay.</p>
+ <label><input type=checkbox style="display:inline;width:auto" ${state.rivalEnabled?'checked':''} onchange="state.rivalEnabled=this.checked;save()"> Adaptive rival · learn from bets and shown cards</label>
+ <p class=note>Leave off to practice against the baseline. Turn on for opponent reads. Quizzes use Hold’em hands.</p>
  ${selectedSeriesEvent?'<p>Circuit event · Free entry. Winner receives reserved practice units.</p>':''}
  <div id=lobbyPrice></div><button class="register customize" onclick="openVoices()">Customize voices</button></section></div></div>`
  if(!selectedSeriesEvent){

@@ -439,7 +439,7 @@ function gradeRiverChallenge(price,flop=false){
 }
 
 function saveRivalReport(){
- state.lastRival={tournament:g.field.id,attempts:g.rival.attempts,place:g.field.result.place,retired:!!g.field.result.exit}
+ state.lastRival={tournament:g.field.id,reads:g.rivalStats?.[0],attempts:g.rival.attempts,place:g.field.result.place,retired:!!g.field.result.exit}
 }
 let trainingPlanSource='Practice'
 let currentTrainingPlan=[]
@@ -491,6 +491,15 @@ function rivalTrainingView(){
  const reviews=report?state.hands.flatMap((hand,i)=>hand.tournament===report.tournament?
   (hand.rival||[]).map(spot=>({hand,i,spot})):[]):[]
  const latest=reviews.slice(0,6)
+ const signals=[]
+ for(const [game,label] of [['holdem','Hold’em'],['omaha','Omaha'],['crazy','Crazy Pineapple']]){
+  for(const [street,name] of [[3,'flop'],[4,'turn'],[5,'river']]){
+   const row=report?.reads?.[game+'/lead/'+street]
+   if(!row||row.n<6)continue
+   const shown=street===5&&row.shown>=4?' Of those shown river bets, '+Number(row.weak)+' ranked in the bottom 35% and '+Number(row.strong)+' in the top 25% against sampled hands on their boards.':''
+   signals.push('<p>'+label+' · You bet first on the '+name+' in '+Number(row.bets)+' of '+Number(row.n)+' heads-up opportunities. '+Number(row.shown)+' bets reached showdown.'+shown+'</p>')
+  }
+ }
  const reportHTML=latest.map(({hand,i,spot})=>{
   const flop=spot.boardSize!==5
   const advice=flop?'Review a suited hand with clean outs or backdoors at this price. Include position and future bets.':
@@ -501,7 +510,7 @@ function rivalTrainingView(){
  }).join('')
  main.innerHTML=title('POKER BUDDY','Training')+`<section id=personalPlan></section><div class=grid>
  <section class=rivalDebrief><h2>Last rival debrief</h2>
- ${report?`<p>${report.retired?'Retired at':'Finished'} #${report.place} · ${report.attempts} adaptive actions · ${reviews.length} responses recorded.</p>`:
+ ${report?`<p>${report.retired?'Retired at':'Finished'} #${report.place} · ${report.attempts} coaching actions · ${reviews.length} responses recorded.</p>${signals.length?'<h3>What opponents saw</h3>'+signals.join(''):''}`:
  '<p>Enable Adaptive rival in tournament setup. Finish the tournament or retire to review the session here.</p>'}
  ${reportHTML||'<p>Comparable evidence builds as you play. Review your call price and range before changing your defense.</p>'}</section>
  <section><h2>Practice a correction</h2>
@@ -514,6 +523,37 @@ function rivalTrainingView(){
  renderTrainingPlan()
 }
 
+const finishingBots=new Map()
+function prepareSoloReport(game){
+ const result=game.field?.result
+ if(!result||result.exit||finishingBots.has(result.id)||state.botReports?.[result.id])return
+ const rounds=soloBotFinish(game)
+ const report={pending:true}
+ finishingBots.set(result.id,report)
+ function batch(){
+  const until=performance.now()+12
+  do{
+   const step=rounds.next()
+   if(step.done){
+    finishingBots.delete(result.id)
+    Object.assign(report,step.value,{pending:false})
+    const reports=state.botReports??={}
+    reports[result.id]=report
+    while(Object.keys(reports).length>10)delete reports[Object.keys(reports)[0]]
+    save()
+    for(const el of document.querySelectorAll?.('[data-bot-review]')||[]){
+     if(el.dataset.botReview===result.id)el.innerHTML=finalistReview(report)
+    }
+    return
+   }
+  }while(performance.now()<until)
+  setTimeout(batch,0)
+ }
+ batch()
+}
+function soloReport(id){
+ return state.botReports?.[id]||finishingBots.get(id)
+}
 function tournamentReview(selected){
  const groups=new Map()
  for(const hand of state.hands){
@@ -536,7 +576,8 @@ function tournamentReview(selected){
  '<option value="'+index+'" '+(choice===current?'selected':'')+'>'+safeText(choice.label)+'</option>').join('')}</select></label>
  <div id=soloReviewBody></div></section><div class=row>${btn('Training','page(11)')} ${btn('Hand history','page(3)')}</div>`
  const history=state.hands.filter(hand=>hand.source===current.source)
- renderTournamentCoach($('soloReviewBody'),current.hands,{source:current.source,history})
+ const reportID=current.source==='Practice'?current.hands[0]?.tournament:undefined
+ renderTournamentCoach($('soloReviewBody'),current.hands,{source:current.source,history,reportID,botReport:reportID&&soloReport(reportID)})
 }
 function openGambitCoach(index){
  const hand=state.hands[index]
@@ -548,6 +589,7 @@ function openGambitCoach(index){
 let openedSoloReview=null
 function scheduleSoloReview(game){
  if(!game.finished||!game.field?.result||!document.createElement||openedSoloReview===game.field.id)return
+ prepareSoloReport(game)
  openedSoloReview=game.field.id
  setTimeout(()=>{
   if(!tableOpen||g!==game||!game.finished||document.querySelector('dialog[open]'))return
@@ -559,7 +601,7 @@ function scheduleSoloReview(game){
   dialog.onclose=()=>dialog.remove()
   const history=state.hands.filter(hand=>hand.source==='Practice')
   renderTournamentCoach(dialog.querySelector('#soloReviewBody'),history.filter(hand=>hand.tournament===game.field.id),
-   {source:'Practice',finish:game.field.result.place,history})
+   {source:'Practice',finish:game.field.result.place,history,reportID:game.field.id,botReport:soloReport(game.field.id)})
   dialog.showModal()
  },game.visible===5?4500:1200)
 }

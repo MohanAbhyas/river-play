@@ -22,7 +22,26 @@ function enableRoomAudio(preview=false){
   if(roomAudio.state==='suspended')roomAudio.resume().catch(()=>{})
  }catch{}
 }
-async function localLine(text,id,settings={}){
+const botPresentation=new Map(botNames.map((_,index)=>{
+ const identity=botIdentity(index)
+ return [identity.name,identity]
+}))
+function speakerBot(id){
+ if(g?.voiceKeys)return botPresentation.get(g.voiceKeys[id]?.slice('friend:'.length))
+ return id>0?botIdentity(id-1):null
+}
+// SpeechSynthesisVoice has no gender field. Match known local English voices.
+const voiceNames={
+ male:/\b(Daniel|Aman|Rishi|Fred|Alex|Aaron|Arthur|Eddy|Gordon|Lee|Oliver|Reed|Rocko|Tom|Nathan|Jamie Male|David|Mark|George|James|Guy|Ryan|Ravi|Sean|Evan)\b/i,
+ female:/\b(Samantha|Karen|Moira|Tessa|Flo|Ava|Allison|Fiona|Kate|Kathy|Nicky|Serena|Susan|Victoria|Veena|Zoe|Zira|Hazel|Aria|Jenny|Sonia|Heera|Catherine|Linda|Sandy|Shelley)\b/i
+}
+function companionVoice(id,bot){
+ if(!bot)return id%9
+ const slots=bot.gender==='female'?[1,3,5,7,8]:[0,2,4,6]
+ return slots[bot.index%slots.length]
+}
+async function localLine(text,id,settings={},bot=speakerBot(id)){
+ if(bot&&(!companion||!window.AudioContext))return voiceStatus('No matching local '+bot.gender+' voice. Choose a voice in Customize voices or open River.command.')
  if(!companion||!window.AudioContext)return voiceStatus('No local English voice. Open River.command or enable a local English voice.')
  enableRoomAudio()
  const controller=new AbortController()
@@ -31,7 +50,7 @@ async function localLine(text,id,settings={}){
  speaking=line
  try{
   if(!pairKey)pairKey=await (await fetch('/pair',{headers:{'X-River':'studio'},signal:controller.signal})).json()
-  const res=await fetch('/voice/'+(id%9)+'/'+encodeURIComponent(text),{headers:{'X-River-Key':pairKey},signal:controller.signal})
+  const res=await fetch('/voice/'+companionVoice(id,bot)+'/'+encodeURIComponent(text),{headers:{'X-River-Key':pairKey},signal:controller.signal})
   if(!res.ok)throw Error('Voice unavailable')
   const buffer=await roomAudio.decodeAudioData(await res.arrayBuffer())
   if(speaking!==line)return
@@ -78,30 +97,52 @@ function tableVoices(synth){
  const natural=ordered.filter(v=>!/^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Junior|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox)$/.test(v.name))
  return natural.length?natural:ordered
 }
+// Keep action labels canonical for history, recordings and custom voices.
+// Cycle through short declarations independently of the poker RNG.
+const tableCadence=new Map()
+function spokenAction(text,bot){
+ const match=/^(Check|Fold|Call|Raise to|Bet|All in)( \d+)?$/.exec(text)
+ if(!match||!bot)return {text,pace:1,pitch:0}
+ const n=(tableCadence.get(bot.index)??bot.index*3)+1
+ tableCadence.set(bot.index,n)
+ const phrases={
+  Check:['Check','I check','Check','Check here'],
+  Fold:['Fold','I fold','Fold','I’m out'],
+  Call:['Call','I call','Call','I’ll call'],
+  Bet:['Bet','I bet','Bet','I’ll bet'],
+  'Raise to':['Raise to','I raise to','Raise to','Make it'],
+  'All in':['All in','I’m all in','All in','All in']
+ }
+ return {text:phrases[match[1]][n%4]+(match[2]||''),pace:[.97,1.02,1,.95,1.03][n%5],pitch:[0,.02,-.015][n%3]}
+}
 function sayAtTable(text,id,preview){
  const synth=window.speechSynthesis
  silenceTable()
  const settings=preview||voiceSettings(id)
+ const bot=speakerBot(id),seed=bot?.index??id
  const clip=!preview&&clipFor(text,id)
  if(clip)return playClip(clip)
- if(!synth||!window.SpeechSynthesisUtterance)return localLine(text,id,settings)
+ const delivery=spokenAction(text,!preview&&!settings.uri&&!settings.rate&&!settings.pitch&&bot)
+ const fallback=()=>localLine(delivery.text,id,delivery.pace===1?settings:{...settings,rate:delivery.pace})
+ if(!synth||!window.SpeechSynthesisUtterance)return fallback()
  try{
   const preferred=settings.uri&&installedVoices().find(v=>v.voiceURI===settings.uri)
-  const voices=preferred?[preferred]:tableVoices(synth)
-  if(!voices.length)return localLine(text,id,settings)
-  const line=new window.SpeechSynthesisUtterance(text)
-  line.voice=voices[id%voices.length]
+  const voices=preferred?[preferred]:tableVoices(synth).filter(v=>!bot||voiceNames[bot.gender].test(v.name))
+  if(!voices.length)return fallback()
+  const line=new window.SpeechSynthesisUtterance(delivery.text)
+  line.voice=voices[seed%voices.length]
   line.lang=line.voice.lang
-  line.pitch=settings.pitch||[1,.89,1.13,.96,1.08,.82,1.05,.93,1.16][id%9]
-  line.rate=settings.rate||Math.min(1.55,1+(id%4)*.045+((g?.speed||1)-1)*.18)
+  const pitch=bot ? (bot.gender==='male' ? .94 : 1.02) : 1
+  line.pitch=settings.pitch||pitch+(seed%3)*.02+delivery.pitch
+  line.rate=settings.rate||Math.min(1.55,delivery.pace+(seed%4)*.035+((g?.speed||1)-1)*.18)
   line.onend=()=>{if(speaking===line)speaking=null}
-  line.onerror=()=>{if(speaking===line){speaking=null;localLine(text,id,settings)}}
+  line.onerror=()=>{if(speaking===line){speaking=null;fallback()}}
   speaking=line
   voiceStatus('')
   synth.speak(line)
  }catch{
   speaking=null
-  localLine(text,id,settings)
+  fallback()
  }
 }
 function canAutoDeal(){
@@ -141,7 +182,7 @@ function start(){
   event.game=g.field.id
   selectedSeriesEvent=null
  }
- if(state.rivalEnabled&&!['omaha','pineapple','crazy'].includes(settings.format)){
+ if(state.rivalEnabled){
   g.rival={brief:[],flop:[],attempts:0,pending:[]}
   refreshRivalEvidence(g.rival,state.hands)
  }
@@ -186,7 +227,7 @@ function settle(){
   refreshRivalEvidence(g.rival,state.hands)
   if(g.field?.result)saveRivalReport()
  }
- if(g.field?.result)state.lastTournamentReview=g.field.result
+ if(g.field?.result){state.lastTournamentReview=g.field.result;prepareSoloReport(g)}
  if(Object.keys(g.predictions||{}).length)focusSeat=Number(Object.keys(g.predictions)[0])
  if(!g.variant||g.variant==='holdem')scheduleBuddy()
  save()
@@ -217,6 +258,7 @@ function step(){
    boardSize===4?adaptiveStreetBet(g,g.rival.turn||[],4):boardSize===3?adaptiveStreetBet(g,g.rival.flop||[],3):null)
   const skill=g.rival&&!adaptation?adaptiveSkillMove(g,g.rival.skills):null
   if(adaptation||skill){
+   if(adaptation)recordReason(g,'folds',{n:adaptation.n,folds:adaptation.folds})
    act(g,skill?.action||'raise',(adaptation||skill).target)
    g.rival.attempts++
    g.rival.last={hand:g.num,boardSize,n:(adaptation||skill).n,folds:(adaptation||skill).folds,kind:skill?.kind}
@@ -268,11 +310,14 @@ function changeSpeed(v){g.speed=Number(v);save();if(canAutoDeal())paint();else s
 function speeds(v=1){
  return [1,2,4].map(n=>'<option value="'+n+'" '+(n===v?'selected':'')+'>'+['','Natural','Brisk','','Fast'][n]+' · '+n+'×</option>').join('')
 }
-function avatar(i){
+function avatar(seat){
+ const bot=botPresentation.get(names[seat])
+ const i=bot?(bot.index+1)%9:seat
  const skin=['#c27d52','#a65b3c','#895037','#eabd90','#c88253','#f4c399','#9a5b32','#714332','#d59364'][i]
  const hair=['#211c23','#271d29','#302529','#212132','#642c22','#db9e5a','#191e22','#251b29','#3b2728'][i]
- const cloth=['#248775','#b44757','#31679e','#d69b37','#845fa5','#567694','#ae643d','#26787b','#6166a7'][i]
- const glasses=[0,3,6].includes(i),long=[1,4,7].includes(i)
+ const outfit=bot?(i+Math.floor(bot.index/9))%9:i
+ const cloth=['#248775','#b44757','#31679e','#d69b37','#845fa5','#567694','#ae643d','#26787b','#6166a7'][outfit]
+ const glasses=[0,3,6].includes(i),long=bot?bot.gender==='female':[1,4,7].includes(i)
  return `<svg viewBox="0 0 100 88" aria-hidden="true">
  <rect x="13" y="15" width="74" height="72" rx="28" fill="#080f14" stroke="#455057" stroke-width="3"/>
  ${long?'<path fill="'+hair+'" d="M19 70Q11 0 49 2Q87 0 81 70Z"/>':''}
@@ -283,11 +328,12 @@ function avatar(i){
  <path d="M28 30Q16 25 25 41H75Q84 25 72 30Z" fill="${skin}"/>
  <rect x="29" y="13" width="42" height="45" rx="19" fill="${skin}"/>
  <path fill="${hair}" d="${long?'M24 41Q14 4 51 4Q78 3 76 41Q60 26 58 14Q45 28 24 29Z':i%3===0?'M26 34L23 11L30 14L30 4L40 9Q64 -3 75 16L72 35L66 21L37 23L32 18Z':'M25 31Q20 9 46 4Q73 0 76 31L62 16Q50 25 29 24Z'}"/>
- ${i===2||i===8?'<path d="M25 25Q24 0 49 0Q75 0 75 25Z" fill="'+cloth+'"/><ellipse cx="55" cy="24" rx="30" ry="5" fill="#242838"/>':''}
+ ${bot&&long?'<g fill="#ffda87"><circle cx="26" cy="42" r="2.5"/><circle cx="74" cy="42" r="2.5"/></g>':''}
+ ${!long&&(i===2||i===8)?'<path d="M25 25Q24 0 49 0Q75 0 75 25Z" fill="'+cloth+'"/><ellipse cx="55" cy="24" rx="30" ry="5" fill="#242838"/>':''}
  <path d="M35 30L44 29M56 29L65 30" stroke="${hair}" stroke-width="2.6" stroke-linecap="round"/>
  <g class="blink" fill="#181923"><circle cx="40" cy="35" r="2.3"/><circle cx="60" cy="35" r="2.3"/></g>
  ${glasses?'<path d="M30 32H48Q47 47 34 40ZM52 32H70L66 40Q53 47 52 32M48 34H52" fill="#162631" stroke="#222938" stroke-width="2"/><path d="M34 34h9m13 0h8" stroke="#9dcfd2"/>':''}
- ${[2,6,8].includes(i)?'<path fill="'+hair+'" d="M29 39Q35 46 50 44Q65 46 71 39Q68 59 50 60Q31 58 29 39"/>':''}
+ ${!long&&[2,6,8].includes(i)?'<path fill="'+hair+'" d="M29 39Q35 46 50 44Q65 46 71 39Q68 59 50 60Q31 58 29 39"/>':''}
  <path d="M49 36L47 42H51" fill="none" stroke="#44211955" stroke-width="2"/>
  <path class="mouth" d="M44 47q6 ${i%2?4:2} 12 0" stroke="#542d28" fill="none" stroke-width="2"/></g>
  <g fill="${skin}" class="hands"><ellipse cx="22" cy="78" rx="10" ry="6"/><ellipse cx="78" cy="78" rx="10" ry="6"/></g></svg>`
@@ -504,7 +550,7 @@ function paint(){
  if(canAutoDeal()&&!paused)controls='<div class="autoNext" style="--dealTime:'+dealDelay()+'ms">Next hand in '+(dealDelay()/1000)+'s</div>'+controls
  if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
  const events=displayedEvents(g)
- updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar soloBar"><small>${tableGame(g)} · Hand ${g.num}</small>
+ updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' coaching actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar soloBar"><small>${tableGame(g)} · Hand ${g.num}</small>
  ${phoneToggle('soloTools','Settings')}
  <button aria-pressed="${state.autoDeal!==false}" onclick="toggleDeal()">Auto-deal ${state.autoDeal===false?'off':'on'}</button>
  ${oddsSwitch()} ${speechButton()} <button onclick="openVoices()">Customize voices</button>
@@ -534,7 +580,7 @@ function leaveGame(){
   }
   recordSeriesResult()
   if(g.rival&&g.field?.result)saveRivalReport()
-  if(g.field?.result)state.lastTournamentReview=g.field.result
+  if(g.field?.result){state.lastTournamentReview=g.field.result;prepareSoloReport(g)}
   g=null;paused=false;save();table()
  }else schedule()
 }

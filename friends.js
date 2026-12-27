@@ -346,6 +346,7 @@ function friendLobbyRow(name,index,host){
 }
 function renderLobby(){
  const host=(room.owner??room.viewer===0),n=room.players.length,links=room.links||[],group=directMode&&n>2
+ const adaptive=$('friendAdaptive')?.checked
  const old=['capacity','depth','pace','bots','friendTables','friendPaid','gameFormat','antes','lateLevels'].map(id=>$(id)?.value)
  g=null;names.fill('')
  room.players.slice(0,9).forEach((s,i)=>names[i]=s)
@@ -363,6 +364,8 @@ function renderLobby(){
  <label>STACK<select id=depth><option value=50>50 BB</option><option value=20>20 BB</option><option value=100>100 BB</option></select></label>
  <label>LEVELS<select id=pace>${[1,3,5,10,15].map(m=>'<option value="'+m*60+'" '+(m===5?'selected':'')+'>'+m+' min</option>').join('')}</select></label></div>
  ${directMode?`<label>LATE REGISTRATION<select id=lateLevels><option value=0>Close at start</option>${[1,2,3,5].map(n=>'<option value="'+n+'">Through level '+n+'</option>').join('')}</select></label><p class=note id=lateNote hidden>Leave empty seats. New players get a starting stack between hands. Registration ends at the limit, consolidation or manual close. Keep this host online throughout.</p>`:''}
+ <label><input id=friendAdaptive type=checkbox style="display:inline;width:auto" ${adaptive?'checked':''}> Adaptive rival</label>
+ <p class=note>Bots learn from betting patterns and publicly shown cards of humans and bots. Reads follow players across tables and reset each tournament.</p>
  <label id=friendPaidLabel hidden>Practice payout places<input id=friendPaid type=number min=0 value=0 step=1><small>Use 0 for no payout line. Tables play hand for hand on the bubble.</small></label>
  ${group?'<p class=note>Keep the host online. Standby recovery requires direct connections.</p>':''}
  <p class=note id=fieldCount></p><button id=startRoom class="primary register">Start tournament →</button>`:'<h2>Waiting for host</h2>'}
@@ -428,7 +431,7 @@ function renderLobby(){
   botOptions($('bots').value)
  }
  botOptions(old[3]??(group?0:undefined))
- $('startRoom').onclick=()=>request('start',{lateLevels:late(),format:$('gameFormat').value,anteMode:$('antes').value,paid:$('friendTables').value==='1'?0:Number($('friendPaid').value),tables:tableCount(),split:$('friendTables').value==='3',seats:+$('capacity').value,bots:+$('bots').value,depth:+$('depth').value,seconds:+$('pace').value})
+ $('startRoom').onclick=()=>request('start',{adaptive:$('friendAdaptive').checked,lateLevels:late(),format:$('gameFormat').value,anteMode:$('antes').value,paid:$('friendTables').value==='1'?0:Number($('friendPaid').value),tables:tableCount(),split:$('friendTables').value==='3',seats:+$('capacity').value,bots:+$('bots').value,depth:+$('depth').value,seconds:+$('pace').value})
 }
 function relative(info){
  if(info.watching)info={...info,seat:0}
@@ -546,7 +549,7 @@ function renderHand(){
  <div><small>Blinds ${num(g.bb/2)} / ${num(g.bb)}</small><b id=level></b></div>
  <div><small>Players</small><b>${room.summary.remaining} / ${room.summary.entries}</b></div>
  <div><small>Avg stack</small><b>${num(room.summary.average)}</b></div>
- </div><div class="toolbar row friendTableBar"><small>${room.watching?'Watching · ':''}${tableGame(g)} · T${room.field?.table||1} · Hand ${g.num}</small><b id=clock></b>
+ </div><div class="toolbar row friendTableBar"><small>${room.watching?'Watching · ':''}${tableGame(g)} · T${room.field?.table||1} · Hand ${g.num}${room.adaptive?' · Adaptive rival':''}</small><b id=clock></b>
  ${phoneToggle('friendTools','Settings')} ${oddsSwitch()} <button id=counts>${state.countLabels?'Hide':'Show'} counts</button></div>
  <div class="grid match"><div><div id=felt>${scene(g)}</div>
  <section class="controls ${o?'friendTurn':''}">${controls}</section>${legended()}</div>
@@ -661,6 +664,7 @@ async function openFriendsReview(){
  $('closeFriendsReview').onclick=()=>dialog.close()
  dialog.onclose=()=>dialog.remove()
  dialog.showModal()
+ const botReport=room?.botReport
  const finish=room?.finish||room?.places?.[room.seat]
  const reviews=await Promise.allSettled(archive.hands.map(hand=>importFriendsHand({...hand,matchId:archive.id==='legacy'?undefined:archive.id})))
  if(!dialog.isConnected)return
@@ -668,7 +672,7 @@ async function openFriendsReview(){
  const unavailable=reviews.filter(result=>result.status==='rejected').length
  const root=$('friendsReviewBody')
  root.removeAttribute('role')
- renderTournamentCoach(root,hands.slice().reverse(),{finish,unavailable,source:'Friends'})
+ renderTournamentCoach(root,hands.slice().reverse(),{finish,unavailable,source:'Friends',botReport})
 
 }
 

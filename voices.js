@@ -248,7 +248,8 @@ function openVoices(){
  $('clearVoice').onclick=()=>persist(true)
  $('previewVoice').onclick=()=>{
   enableRoomAudio(true)
-  sayAtTable('Raise to 100',0,values())
+  const id=names.map((_,i)=>g?.ids?.[i]??i).find(id=>voiceKey(id)===seat.value)
+  sayAtTable('Raise to 100',id??0,values())
   message(voiceIssue||'Preview · Raise to 100')
  }
  const cleanup=installRecorder(dialog,seat,action,amount,list,message)
