@@ -365,7 +365,7 @@ class Room{
    const queue=child.history[0]
    this.history[1].push(...queue.splice(0))
   }
-  if(this.phase!=='award'||child.phase!=='award'||!this.holdAtAward)return
+  if(this.phase!=='award'||child.phase!=='award'||!this.holdAtAward||now<this.deadline||now<child.deadline)return
   const childHero=child.seats[0]
   const arrivals=child.game.order.filter(seat=>child.game.stacks[seat]||seat===childHero)
   const open=this.game.stacks.map((stack,i)=>!stack&&i!==this.seats[0]?i:-1).filter(i=>i>=0)
@@ -455,6 +455,8 @@ class Room{
  }
  newHand(now){
   const g=this.game,level=this.level(now),bb=roomBlinds[level]
+  this.revealId=roomKey()
+  g.shown={}
   this.initial=g.stacks.slice()
   this.dealTable(g,level,bb)
   this.visible=0;this.set('deal',now,1600)
@@ -504,8 +506,25 @@ class Room{
   }else roomEngine.bot(g)
   this.set(discard?'discard':'action',now,g.events.at(-1).a==='raise'?850:520)
  }
+ // A reveal is scoped to one local table and one deal, including redeals.
+ canReveal(seat){
+  const g=this.game
+  if(!g?.done||!['award','finished'].includes(this.phase)||!g.order.includes(seat)||!g.hole[seat]?.length||g.shown?.[seat])return false
+  return g.out[seat]||g.order.filter(i=>!g.out[i]).length===1
+ }
  command(token,msg,now){
   const i=this.index(token)
+  if(msg.op==='reveal'){
+   const t=this.fieldGames?this.fieldLocation(i):this.split&&i===1?this.split:this
+   roomCheck(t&&msg.matchId===this.matchId&&msg.deal&&msg.deal===t.revealId,'Hand changed. Your cards stayed private.')
+   const seat=t.seats[t.index(token)]
+   roomCheck(t.canReveal(seat),'Cards are already visible or action is still open.')
+   t.game.shown[seat]=true
+   if(t.phase==='award')t.deadline=Math.max(t.deadline,now+2200)
+   if(t!==this)t.revision++
+   this.revision++
+   return
+  }
   if(this.fieldGames&&msg.op==='move'){
    const t=this.fieldLocation(i)
    roomCheck(t&&msg.turn===t.number+':'+t.turnId()&&t.phase==='turn','Turn changed. Check the current table.')
@@ -563,13 +582,13 @@ class Room{
   const show=g.done&&(ended||this.phase==='showdown'||this.phase==='street')&&g.order.filter(i=>!g.out[i]).length>1
   const turn=this.phase==='turn'&&g.actor===seat
   // Copy only public fields. Never serialize the deck, other hands, tokens or future streets.
-  return {...base,seat,actionId:this.phase==='action'?this.actionId:null,turn:this.turnId(),names:this.names,places:this.places,choices:turn?roomEngine.options(g):null,
+  return {...base,seat,revealDeal:this.canReveal(seat)?this.revealId:null,shown:ended?Object.keys(g.shown||{}).map(Number):[],actionId:this.phase==='action'?this.actionId:null,turn:this.turnId(),names:this.names,places:this.places,choices:turn?roomEngine.options(g):null,
    game:{format:this.format,variant:g.variant,discardSeats:g.discards?.slice(),discarding:!!g.discards?.length,num:g.num,bb:g.bb,order:g.order,out:g.out,button:g.button,high:g.high,
     actor:this.phase==='turn'?g.actor:-1,stage:this.phase==='turn'||ended?'':this.phase,
     visible:this.visible,board:g.board.slice(0,this.visible),events:g.events,
     stacks:g.stacks.map((s,j)=>s-(g.done&&!ended?g.awards[j]:0)),
     showdown:show,saved:ended,done:ended,awards:ended?g.awards:undefined,
-    hole:g.hole.map((cards,j)=>g.order.includes(j)&&(seat===j||show&&!g.out[j])?cards:[])}}
+    hole:g.hole.map((cards,j)=>g.order.includes(j)&&(seat===j||ended&&g.shown?.[j]||show&&!g.out[j])?cards:[])}}
  }
 }
 // Voluntary handoff works at a hand boundary. End a completed hand before handing

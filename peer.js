@@ -250,7 +250,7 @@ const directFriends=(()=>{
   friendSession.directHostSeat=token
   id('peerHandoff').hidden=channel?.readyState!=='open'
   choose('host')
-  if(recovered)id('peerSetup').open=true
+  if(recovered){id('peerSetup').hidden=false;id('peerSetup').open=true}
   if(recovered){
    const played=hostRoom.history?.[hostRoom.index(token)]||[]
    const finalHand=played.at(-1)?.game.num||0
@@ -518,7 +518,7 @@ const directFriends=(()=>{
        for(const p of hostRoom.players)prepareSeat(p.token)
       }
      }
-     if(!seated.has(data)||msg.token!==seated.get(data)||!['poll','move','chat','react','voice','fast','vote','offer'].includes(msg.op))throw Error('Guest action unavailable.')
+     if(!seated.has(data)||msg.token!==seated.get(data)||!['poll','move','reveal','chat','react','voice','fast','vote','offer'].includes(msg.op))throw Error('Guest action unavailable.')
      result=roomRequest(hostRoom,msg,Date.now())
     }
    }catch(error){result={error:error.message}}
@@ -580,6 +580,7 @@ const directFriends=(()=>{
  }
  function showInvite(){
   if(!location.hash.startsWith('#river='))return
+  id('peerSetup').hidden=false
   const raw=location.hash
   history.replaceState(null,'',location.pathname+location.search)
   if(hostRoom)return report('Open the invite in a separate tab.')
@@ -934,6 +935,7 @@ const directFriends=(()=>{
   }
  }
  function setup(){
+  if(new URLSearchParams(location.search).has('advanced'))id('peerSetup').hidden=false
   sharedSetup()
   setInterval(()=>{if(channel?.readyState==='open')measurePath(connection,channel)},5000)
   id('saveNetwork').onclick=()=>{

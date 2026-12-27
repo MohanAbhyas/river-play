@@ -207,9 +207,9 @@ async function request(op,data={}){
 function updateTime(level){
  if(!room?.game||!$('clock'))return
  const phase=room.phase,sec=x=>Math.max(0,Math.ceil((x-performance.now())/1000))
- $('clock').textContent=room.vote?'ICM vote · '+Math.max(0,Math.ceil((room.vote.until-Date.now())/1000))+'s':room.fast&&phase!=='finished'?'Finishing bots…':phase==='finished'?'Complete':phase==='award'?room.field?.waiting?'Waiting for other hands':'Next deal · '+sec(deadline)+'s':phase==='turn'?(room.choices?'Your move':room.names[room.game.actor])+' · '+sec(deadline)+'s':'Hand '+g.num
+ $('clock').textContent=room.vote?'ICM vote · '+Math.max(0,Math.ceil((room.vote.until-Date.now())/1000))+'s':room.fast&&phase!=='finished'?'Finishing bots…':phase==='finished'?'Complete':phase==='award'?room.field?.waiting?'Waiting for other hands':'Next deal · '+sec(deadline)+'s':phase==='turn'?(room.choices?'Your move':room.names[room.game.actor])+' · '+sec(deadline)+'s':phase==='action'?'Action':phase==='deal'?'Dealing':phase==='showdown'?'Cards up':phase==='street'?'Board':' '
  if(level)room.level=level
- $('level').textContent='Level '+room.level+' · '+clockFace(sec(blindEnd))
+ $('level').textContent='L'+room.level+' · '+clockFace(sec(blindEnd))
 }
 let chatMessages=[],chatSeen='[]'
 const reactionIcons={'Nice hand':'👏','Good luck':'🍀','Good game':'🤝',Congratulations:'🎉'}
@@ -401,16 +401,31 @@ function relative(info){
  const ids=rotate(a.stacks.map((_,i)=>i))
  names.fill('')
  rotate(info.names).forEach((name,i)=>names[i]=name)
- return {...a,watching:info.watching,online:true,finalTable:!!info.field?.final,ids,voiceKeys:info.names.map(x=>'friend:'+x),
+ return {...a,shownSeats:(info.shown||[]).map(index),watching:info.watching,online:true,finalTable:!!info.field?.final,ids,voiceKeys:info.names.map(x=>'friend:'+x),
   discardSeats:a.discardSeats?.map(index),stacks:rotate(a.stacks),hole:rotate(a.hole),out:rotate(a.out),awards:a.awards&&rotate(a.awards),
   button:index(a.button),actor:index(a.actor),order:a.order.map(index),events:a.events.map(e=>({...e,i:index(e.i)}))}
 }
-async function playMove(action,to){
- if(!room.choices||requesting)return
- const controls=document.querySelector('.friendTurn')
+async function submitTableAction(op,payload,label){
+ if(requesting)return
+ const controls=document.querySelector('.match .controls')
  controls?.setAttribute('aria-busy','true')
- try{await request('move',{action,to})}
- finally{controls?.removeAttribute('aria-busy')}
+ actionFeedback('Sending · '+label,true)
+ try{
+  const accepted=await request(op,payload)
+  if(accepted)actionFeedback(label)
+  else actionFeedback($('network').textContent||'Check the latest turn',false,true)
+ }finally{controls?.removeAttribute('aria-busy')}
+}
+async function playMove(action,to){
+ const o=room.choices
+ if(!o||requesting)return
+ const label=action==='discard'?'Card discarded':action==='fold'?'Fold':
+  action==='call'?(o.cost?'Call '+num(o.cost):'Check'):
+  (to===o.max&&!o.potCapped?'All in · ':g.high?'Raise to ':'Bet ')+num(to)
+ return submitTableAction('move',{action,to},label)
+}
+function showCards(){
+ if(room.revealDeal)return submitTableAction('reveal',{deal:room.revealDeal},'Cards shown to table')
 }
 function friendStanding(name,seat){
  const index=room.players.indexOf(name)
@@ -425,10 +440,7 @@ function tournamentInfo(info,rank){
  const me=info.players[info.viewer],playing=s.humans.includes(me)
  const waiting=info.field?.waiting&&info.phase==='award'
  const vote=info.vote,deal=vote?.rows||info.deal
- const summary=`<div class="fieldNumbers"><span>Players <b>${s.remaining} / ${s.entries}</b></span>
- <span>Average <b>${num(s.average)} · ${(s.average/info.game.bb).toFixed(1)} BB</b></span>
- <span>Tables <b>${s.tables}</b></span></div>`
- let action=''
+ let action='',optional=''
  const reg=info.registration
  if(reg&&(reg.open||reg.waiting)){
   action=(reg.open?'Registration through L'+reg.level+' · '+reg.free+' open'+(info.owner?' <button id=closeReg>Close registration</button>':''):'Registration closed')+
@@ -441,10 +453,13 @@ function tournamentInfo(info,rank){
  }else if(info.phase==='finished'||info.fast)action=info.fast&&info.phase!=='finished'?'Finishing remaining bot hands…':''
  else if(!s.humans.length)action='<button id=finishBots>Fast-forward bot finish</button>'
  else if(info.requestDeal)action='ICM offer after this hand'
- else if(info.canOffer&&playing)action='<button id=offerDeal>Propose ICM split</button>'
- return `<section class=fieldSummary><small>TOURNAMENT</small>${summary}
+ else if(info.canOffer&&playing)optional='<button id=offerDeal>Propose ICM split</button>'
+ return `<section class=fieldSummary>
  ${waiting?'<p class=tip>Waiting for the other table to finish its hand.</p>':''}
- ${action}<details><summary>Virtual prize pool · ${dollars(sum(s.prizes))}</summary>
+ ${action}<details><summary>Tournament details</summary>
+ ${optional}
+ <p class=note>${gameLabel(info.game)} · ${s.tables} table${s.tables===1?'':'s'} · Average ${(s.average/info.game.bb).toFixed(1)} BB</p>
+ <p>Virtual prize pool · ${dollars(sum(s.prizes))}</p>
  ${s.prizes.map((x,i)=>'<div class="row spread"><span>#'+(i+1)+'</span><b>'+dollars(x)+'</b></div>').join('')}</details>
  ${rank?'<p>Finished #'+rank+' · '+dollars(s.prizes[rank-1]||0)+'</p>':''}</section>`
 }
@@ -476,6 +491,8 @@ function renderHand(){
  if(o)controls=o.discard?discardControls(g.hole[0],'playMove'):`${sizingButtons(g,o)}<div class=row>${o.cost?'<button onclick="playMove(\'fold\')">Fold</button>':''}<button class=primary onclick="playMove('call')">${o.cost?'Call '+o.cost:'Check'}</button>
  ${o.raise?`<input aria-label="Total bet" inputmode=numeric type=number id=size min=${o.min} max=${o.max} value=${o.min}>
  <button onclick="playMove('raise',+$('size').value)">${g.high?'Raise to':'Bet'}</button><button onclick="playMove('raise',${o.max})">${o.potCapped?'Pot · '+o.max:'All in'}</button>`:''}</div>`
+ if(room.revealDeal)controls+=' <button id=showCards onclick="showCards()">Show my cards</button>'
+ if(room.shown?.length)controls+='<div class=shownNotice>'+room.shown.map(i=>i===room.seat?'You showed your cards':room.names[i]+' showed their cards').join(' · ')+'</div>'
  const rank=room.finish||room.places[room.seat]
  if(room.field?.waiting&&room.phase==='award')controls='Waiting for the other table to finish its hand · '+controls
  if(room.waitingSeat)controls='Registered · You’ll get your starting stack after a hand finishes.'
@@ -489,7 +506,11 @@ function renderHand(){
   '<button onclick="congratulateWinner()">🎉 Send congratulations</button>'):''
  const finalBanner=!finished&&room.field?.final?finalTableBanner(room.game.stacks.filter(Boolean).length):''
  if(previous&&!keep)previous.remove()
- updateTable($('content'),`${winPanel}${finalBanner}<div class="toolbar row friendTableBar"><small>${room.watching?'SPECTATING · ':''}${gameLabel(g)} · TABLE ${room.field?.table||1} · HAND ${g.num} · ${g.bb/2} / ${g.bb}</small><b id=level></b><b id=clock></b>
+ updateTable($('content'),`${winPanel}${finalBanner}<div class="summaryStrip liveStrip friendStrip">
+ <div><small>Blinds ${num(g.bb/2)} / ${num(g.bb)}</small><b id=level></b></div>
+ <div><small>Players</small><b>${room.summary.remaining} / ${room.summary.entries}</b></div>
+ <div><small>Avg stack</small><b>${num(room.summary.average)}</b></div>
+ </div><div class="toolbar row friendTableBar"><small>${room.watching?'Watching · ':''}${tableGame(g)} · T${room.field?.table||1} · Hand ${g.num}</small><b id=clock></b>
  ${phoneToggle('friendTools','Settings')} ${oddsSwitch()} <button id=counts>${state.countLabels?'Hide':'Show'} counts</button></div>
  <div class="grid match"><div><div id=felt>${scene(g)}</div>
  <section class="controls ${o?'friendTurn':''}">${controls}</section>${legended()}</div>

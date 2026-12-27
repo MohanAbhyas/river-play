@@ -163,7 +163,7 @@ function next(){
 }
 function move(a,to){
  if(g.actor!==0||g.done||g.stage||paused||!tableOpen)return
- try{act(g,a,to);afterAction(a==='discard')}catch(e){alert(e.message)}
+ try{act(g,a,to);actionFeedback(a==='discard'?'Card discarded':liveLabel(g.events.at(-1)));afterAction(a==='discard')}catch(e){alert(e.message)}
 }
 function afterAction(discard=false){
  g.stage=discard?'discard':'action'
@@ -311,8 +311,35 @@ function displayedEvents(game){
 }
 // Reconcile the live table in place. Keep controls, focus, scroll positions
 // and animated seats alive even as optional panels appear and disappear.
+// Keep the acknowledgment outside the reconciled controls. It survives a turn change.
+let feedbackTimer
+function actionFeedback(text,pending=false,failed=false){
+ if(!document.body?.append||!document.createElement)return
+ let box=$('actionFeedback')
+ if(!box){
+  box=document.createElement('div')
+  box.id='actionFeedback'
+  box.setAttribute('role','status')
+  document.body.append(box)
+ }
+ clearTimeout(feedbackTimer)
+ box.className=pending?'pending':failed?'failed':'confirmed'
+ box.textContent=(pending?'':failed?'':'✓ ')+text
+ box.hidden=false
+ feedbackTimer=setTimeout(()=>{box.hidden=true},pending?5500:failed?3200:1550)
+}
+document.addEventListener?.('click',event=>{
+ const target=event.target.closest?.('button,summary,a.hostLink')
+ if(!target||target.disabled||target.classList.contains('rack'))return
+ target.animate?.([{boxShadow:'inset 0 0 0 3px #fff4c6',filter:'brightness(1.35)'},{boxShadow:'inset 0 0 0 0 transparent',filter:'brightness(1)'}],{duration:360})
+},true)
 function togglePhone(button){
- button.setAttribute('aria-expanded',String(button.getAttribute('aria-expanded')!=='true'))
+ const open=button.getAttribute('aria-expanded')!=='true'
+ button.setAttribute('aria-expanded',String(open))
+ if(open&&button.id==='handTools'){
+  const log=button.parentElement.querySelector('.log')
+  if(log)log.scrollTop=log.scrollHeight
+ }
 }
 function phoneToggle(id,label){
  const open=$(id)?.getAttribute?.('aria-expanded')==='true'
@@ -438,12 +465,12 @@ function scene(game,preview=false){
   const [x,y]=layout(n,i),fold=game.out[i],won=done&&game.awards[i],turn=i===actor
   const e=ev.findLast(m=>m.i===i)
   const recent=e&&e===last&&['action','sb','bb'].includes(game.stage)
-  const faced=!preview&&(i===0&&!game.watching||reveal&&!fold)
+  const faced=!preview&&(game.shownSeats?.includes(i)||i===0&&!game.watching||reveal&&!fold)
   const count=game.variant==='omaha'?4:game.discards?.includes(i)||game.discardSeats?.includes(i)||game.variant==='crazy'&&game.visible<4&&!game.discards?.length&&!game.discarding&&!game.done?3:2
   const stack=game.stacks[i]-(game.done&&!done?game.awards[i]:0)+sum(game.events.filter(m=>m.i===i&&m.a==='post'&&!ev.includes(m)).map(m=>m.x))
-  const label=won?'Won '+won:reveal&&!fold?exposedHand(game,i):turn?i||game.watching?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
-  return `<div data-seat="seat-${i}" class="person ${turn?'turn':''} ${fold?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
-  <div class="pockets ${count>2?'many':''} ${flip&&i&&faced?'showdown':''}">${fold&&i&&(!recent||!fresh)?'':faced?feltCards(game.hole[i],0,show):'<i></i>'.repeat(count)}</div>
+  const label=won?'Won '+won:game.shownSeats?.includes(i)?'Shown':reveal&&!fold?exposedHand(game,i):turn?i||game.watching?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
+  return `<div data-seat="seat-${i}" class="person ${turn?'turn':''} ${fold&&!game.shownSeats?.includes(i)?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
+  <div class="pockets ${count>2?'many':''} ${flip&&i&&faced?'showdown':''}">${fold&&i&&!faced&&(!recent||!fresh)?'':faced?feltCards(game.hole[i],0,show):'<i></i>'.repeat(count)}</div>
   <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span>${show?.badge(i)||''}</div>
   ${recent&&fresh&&e.x?'<div class=chip></div>':''}${won&&fresh?'<div class="chip wonChip"></div>':''}</div>${chipBank(stack,i,x,y,game.bb,preview)}`
  }).join('')}</div>${show?.strip||''}</div>`
@@ -477,7 +504,7 @@ function paint(){
  if(canAutoDeal()&&!paused)controls='<div class="autoNext" style="--dealTime:'+dealDelay()+'ms">Next hand in '+(dealDelay()/1000)+'s</div>'+controls
  if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
  const events=displayedEvents(g)
- updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar"><small>${gameLabel(g)} · HAND ${g.num} · BLINDS ${g.bb/2}/${g.bb} · ${g.order.length} PLAYERS</small>
+ updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' adaptive actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar soloBar"><small>${tableGame(g)} · Hand ${g.num}</small>
  ${phoneToggle('soloTools','Settings')}
  <button aria-pressed="${state.autoDeal!==false}" onclick="toggleDeal()">Auto-deal ${state.autoDeal===false?'off':'on'}</button>
  ${oddsSwitch()} ${speechButton()} <button onclick="openVoices()">Customize voices</button>
@@ -486,7 +513,7 @@ function paint(){
  ${ended&&g.finished?'':btn(paused?'Resume':'Pause','playToggle()')+(!ended&&paused&&(g.actor||g.stage)?btn('Step','step()'):'')}${g.finished&&ended?'':btn('Leave table','leaveGame()')}</div>
  <div id=voiceIssue role=status>${voiceIssue}</div>
  <div class="grid match"><div><div id=felt>${scene(g)}</div><section class=controls>${controls}</section>${legended()}</div>
- <div class=side>${phoneToggle('handTools','Action log & tournament')}<section><small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}</section>${tournamentPanel()}</div></div>`)
+ <div class=side>${phoneToggle('handTools','Hand log & tournament')}<section><small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}</section>${tournamentPanel()}</div></div>`)
  document.querySelectorAll?.('.fieldDesk details').forEach((el,i)=>el.open=!!openPanels[i])
  updateClock()
  if(ended&&g.finished)scheduleSoloReview(g)

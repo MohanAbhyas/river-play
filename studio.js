@@ -44,6 +44,10 @@ function syncNames(){
 function gameName(variant){
  return variant==='omaha'?'Pot-limit Omaha':variant==='crazy'?'Crazy Pineapple':variant==='pineapple'?'Pineapple (archive)':'NL Hold’em'
 }
+function tableGame(game){
+ const cycle=formats[game.field?.format||game.format]
+ return (cycle?.length>1?'Mix · ':'')+gameName(game.variant)
+}
 function gameLabel(game){
  const format=game.field?.format||game.format
  const cycle=Object.hasOwn(formats,format)?formats[format]:formats.holdem
@@ -190,7 +194,7 @@ function tourStrip(){
  const locked=f.prizes[f.remaining-1]||0
  return `<div class="summaryStrip liveStrip" id=tourStrip>
  <div><small id=levelTitle>${blindLabel(f)}</small><b id=countdown>${clockLabel(f)}</b></div>
- <div id=fieldStatus><small>${tournamentStatus(f)}</small><b>${f.remaining} / ${f.entries}</b></div>
+ <div id=fieldStatus><small>PLAYERS</small><b>${f.remaining} / ${f.entries}</b></div>
  <div id=averageStack><small>AVG STACK</small><b>${num(Math.round(f.totalChips/f.remaining))}</b></div>
  <div id=secured><small>${f.result?'PRIZE':'SECURED'}</small><b>${dollars(f.result?.prize??locked)}</b></div>
  <div><small>VIRTUAL BANK</small><b>${dollars(bank().balance)}</b></div>
@@ -214,7 +218,7 @@ function tournamentPanel(){
  const tips=f.remaining===places.length+1&&f.pool?'One more elimination pays. Compare the cost of busting with the value of doubling. Identify the stacks that cover you.':
   f.remaining<=places.length&&f.remaining>1&&f.pool?'Next pay jump · '+dollars(places[f.remaining-2]-places[f.remaining-1])+'. Consider the other short stacks before risking elimination.':
   'Blinds change on the next deal. The clock pauses for quizzes, breaks and away from the table.'
- return `<section class=fieldDesk><div class="row spread"><small>FIELD · ${eventLabel(f)}</small><b>${dollars(f.pool)} pool</b></div>
+ return `<section class=fieldDesk><p class=note>${tournamentStatus(f)} · ${gameLabel(g)}</p><div class="row spread"><small>FIELD · ${eventLabel(f)}</small><b>${dollars(f.pool)} pool</b></div>
  <p class=note>${tips}</p><div id=fieldRows>${fieldRows()}</div>
  <p class=note>Independent deals · Hand for hand one place before the money while multiple tables remain.</p>
  <details><summary>Prize ladder · ${f.pool?places.length:0} paid</summary>${payoutList(f)}</details>
@@ -381,5 +385,6 @@ function setBetSize(amount){
  const input=$('size')
  if(!input||amount<+input.min||amount>+input.max)return
  input.value=String(amount)
+ actionFeedback('Size set to '+num(amount))
  input.dispatchEvent(new Event('input',{bubbles:true}))
 }
