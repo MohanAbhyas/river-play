@@ -783,3 +783,14 @@ button:not(:disabled):not(.rack):active,summary:active,a.hostLink:active{
 .botPot details{font-size:.92em}
 .botPot summary{cursor:pointer}
 .potBoard{color:#ffda87;font-variant-numeric:tabular-nums}
+
+#endTable .felt{border-radius:24px}
+#endTable .seat{cursor:default}
+#endTable .board{display:flex;justify-content:center}
+#endTable .card{max-width:16%;flex-shrink:1}
+#endTable .seat .card{max-width:none;width:30px;height:41px;font-size:17px}
+#endTable .log{max-height:9em;margin:12px 0}
+#endTable .row{margin-top:12px}
+#endTable .row input{width:110px}
+#endgame select{max-width:100%}
+#endgame label{max-width:100%;min-width:0}

@@ -255,10 +255,15 @@ function advance(g){
    return advance(g)
   }
  }
+ const scores=alive.length>1?g.hole.map((h,i)=>g.out[i]?0:g.variant==='omaha'?omahaRank(h,g.board):score(h.concat(g.board))):[]
+ const awards=potAwards(g,alive,g.paid,scores)
+ g.awards=awards;g.stacks=g.stacks.map((x,i)=>x+awards[i]);g.done=true
+ g.finished=!g.stacks[0]||g.stacks[0]===sum(g.stacks)
+}
+function potAwards(g,alive,paid,scores){
  let prev=0,awards=Array(g.stacks.length).fill(0)
  const ante=g.events.find(e=>e.bba)
- const livePaid=g.paid.map((x,i)=>i===ante?.i?x-ante.x:x)
- const scores=alive.length>1?g.hole.map((h,i)=>g.out[i]?0:g.variant==='omaha'?omahaRank(h,g.board):score(h.concat(g.board))):[]
+ const livePaid=paid.map((x,i)=>i===ante?.i?x-ante.x:x)
  for(let cap of [...new Set(livePaid)].sort((a,b)=>a-b)){
   if(!cap)continue
   let pot=(cap-prev)*livePaid.filter(x=>x>=cap).length+(prev?0:ante?.x||0)
@@ -269,8 +274,7 @@ function advance(g){
   winners.sort((i,j)=>(i-g.button+g.stacks.length-1)%g.stacks.length-(j-g.button+g.stacks.length-1)%g.stacks.length)
   winners.forEach((i,k)=>awards[i]+=Math.floor(pot/winners.length)+Number(k<pot%winners.length))
  }
- g.awards=awards;g.stacks=g.stacks.map((x,i)=>x+awards[i]);g.done=true
- g.finished=!g.stacks[0]||g.stacks[0]===sum(g.stacks)
+ return awards
 }
 // Independent parameters for entry, raising, calling down and bluffing.
 // These are simulator inputs. The notebook only sees the public transcript.
@@ -327,6 +331,74 @@ function tournamentPrice(g,i,j,cost,pot){
  const lose=prizeEquity([hero-cost,villain+total+cost,...others],prizes)
  if(win>lose)return Math.max(0,Math.min(1,(fold-lose)/(win-lose)))
 }
+// A neutral, even-money stack collision estimates the extra equity
+// required to risk the effective stack. This is a pressure indicator,
+// not the actual price of an open. Include posted chips and away stacks.
+function collisionPremium(g,i,j){
+ const stacks=g.stacks.map((x,k)=>x+g.paid[k])
+ const rest=stacks.filter((x,k)=>x&&k!==i&&k!==j).concat(g.contest.away)
+ if(!rest.length||rest.length>13)return 0
+ const risk=Math.min(stacks[i],stacks[j])
+ const value=delta=>prizeEquity([stacks[i]+delta,stacks[j]-delta,...rest],g.contest.prizes)
+ const win=value(risk),lose=value(-risk)
+ return win>lose?Math.max(0,(value(0)-lose)/(win-lose)-.5):0
+}
+// If several players bust together, the larger starting stack places
+// higher. Equal starting stacks share the places for the estimate.
+function finishValue(g,stacks){
+ const {away,prizes}=g.contest,i=g.actor
+ const others=stacks.filter((x,k)=>k!==i&&x>0).concat(away)
+ if(stacks[i])return prizeEquity([stacks[i],...others],prizes)
+ const start=k=>g.stacks[k]+g.paid[k]
+ const busted=g.order.filter(k=>!stacks[k])
+ const first=others.length+busted.filter(k=>start(k)>start(i)).length
+ const tied=busted.filter(k=>start(k)===start(i)).length
+ return sum(prizes.slice(first,first+tied))/tied
+}
+// Price a closing overcall against two all-ins. Use the same sampled
+// holdings and runout for folding and calling. Cache payout calculations
+// by resulting stacks (including side pots, odd chips and tied hands).
+function overcallValue(g,h,opponents,cost,trials=192){
+ const i=g.actor,unseen=deck().filter(c=>!h.includes(c)&&!g.board.includes(c))
+ const paid=g.paid.slice(),before=g.stacks.slice(),cache=new Map()
+ paid[i]+=cost;before[i]-=cost
+ const live=[i,...opponents],scores=[]
+ const ranges=opponents.map(j=>{
+  const bets=g.events.filter(e=>e.i===j&&e.a==='raise')
+  return {raised:bets.some(e=>!e.b.length),post:bets.some(e=>e.b.length)}
+ })
+ function value(active,contributions,behind){
+  const awards=potAwards(g,active,contributions,scores)
+  const stacks=behind.map((x,k)=>x+awards[k]),key=stacks.join(',')
+  if(!cache.has(key))cache.set(key,finishValue(g,stacks))
+  return cache.get(key)
+ }
+ let fold=0,call=0
+ for(let n=0;n<trials;n++){
+  let left=unseen.length
+  function take(){
+   const k=Math.floor(Math.random()*left),card=unseen[k]
+   unseen[k]=unseen[--left];unseen[left]=card
+   return card
+  }
+  const holes=ranges.map(({raised,post})=>{
+   for(let attempt=0;;attempt++){
+    const pair=[take(),take()]
+    if(attempt===6||Math.random()<.12||
+       (pairPower(pair)>=(raised?.78:.70)||pair[0][0]===pair[1][0])&&
+       (!post||shownBand(pair,g.board)>=0))return pair
+    left+=2
+   }
+  })
+  const board=g.board.slice()
+  while(board.length<5)board.push(take())
+  scores[i]=score(h.concat(board))
+  opponents.forEach((j,k)=>scores[j]=score(holes[k].concat(board)))
+  fold+=value(opponents,g.paid,g.stacks)
+  call+=value(live,paid,before)
+ }
+ return {fold:fold/trials,call:call/trials}
+}
 function tournamentChoice(g,h,action,to,cost,pot,opponents){
  const i=g.actor,c=g.contest
  if(!c||botGoals.get(c.names[i])!=='prize'||!c.prizes[1])return action
@@ -334,6 +406,15 @@ function tournamentChoice(g,h,action,to,cost,pot,opponents){
  if(remaining<3||remaining>Math.max(15,c.prizes.length+2))return action
  if(h.length===2&&g.board.length===5&&score(g.board)===royalFlushScore)return action
  const stack=g.stacks[i],j=opponents[0]
+ if(cost&&remaining<=10&&opponents.length===2&&opponents.every(k=>!g.stacks[k])&&
+    h.length===2&&g.variant==='holdem'&&cost>=stack*.15){
+  const {call,fold}=overcallValue(g,h,opponents,cost)
+  // Keep the original mixed decision inside a narrow sampling margin.
+  if(Math.abs(call-fold)>c.prizes[0]*.005){
+   recordReason(g,'overcall')
+   return call>fold?'call':'fold'
+  }
+ }
  if(action==='call'&&cost&&opponents.length===1&&
     (cost===stack||!g.stacks[j]||g.board.length===5&&cost>=stack*.25)){
   const threshold=tournamentPrice(g,i,j,cost,pot)
@@ -342,6 +423,22 @@ function tournamentChoice(g,h,action,to,cost,pot,opponents){
    const share=callShare(g,h,opponents,cost,pot)
    recordReason(g,'icm',{threshold,price})
    if(share<threshold)return 'fold'
+  }
+ }
+ // Reconsider a marginal reshove when we have little room to
+ // survive a call. Preserve premium hands and urgent short-stack play.
+ if(action==='raise'&&h.length===2&&!g.board.length&&cost&&remaining<=15&&
+    (remaining<=c.prizes.length+2||remaining<=9&&!c.away.length)&&
+    stack>=6*g.bb&&to-g.bet[i]>=stack*.55){
+  const cover=opponents.find(k=>g.stacks[k]+g.bet[k]>=stack+g.bet[i])
+  const [a,b]=h.map(c=>ranks.indexOf(c[0])+2).sort((x,y)=>y-x)
+  if(cover!==undefined&&!(a===b&&a>=10||a===14&&b>=12)){
+   const premium=collisionPremium(g,i,cover)
+   const thin=a===b?a<7:a===14?b<10:b<12
+   if(premium>.10&&(thin||premium>.21)&&Math.random()<Math.min(.9,premium*3.2)){
+    recordReason(g,'risk')
+    return 'fold'
+   }
   }
  }
  // For non-closing bets use a conservative bubble heuristic. Protect
@@ -354,7 +451,7 @@ function tournamentChoice(g,h,action,to,cost,pot,opponents){
   recordReason(g,'survive')
   return 'fold'
  }
- if(bubble&&shorter&&covered&&action==='raise'&&to-g.bet[i]>=stack*.5&&
+ if((bubble||remaining<=c.prizes.length)&&shorter&&covered&&action==='raise'&&to-g.bet[i]>=stack*.5&&
     !cost&&g.board.length&&botEquity(h,g.board,g.events,opponents)<.6){
   recordReason(g,'protect')
   return 'call'
@@ -380,7 +477,7 @@ function collectBotPots(book,g,simulated=false){
   const net=g.awards[i]-g.paid[i]
   if(!net&&!own.length)continue
   const row=book[name]??={}
-  const isRead=r=>['caller','folds','steal','reveals','wide'].includes(r?.kind)
+  const isRead=r=>['caller','folds','steal','reveals','wide','three'].includes(r?.kind)
   const marked=own.findLast(e=>isRead(c.notes[g.events.indexOf(e)]))||own.findLast(e=>c.notes[g.events.indexOf(e)])
   const key=marked||own.findLast(e=>e.a==='raise'||e.a==='call')||own.at(-1)
   const reason=key&&c.notes[g.events.indexOf(key)]
@@ -623,6 +720,19 @@ function rivalSpot(street,x,pot){
 function observeRivals(g){
  if(!g.rivalStats)return
  observeAggression(g)
+ // Only a genuine heads-up button open facing a non-all-in three-bet.
+ // No limps, timeouts, or action from earlier tables with more players.
+ if(g.done&&g.variant==='holdem'&&g.order.length===2){
+  const [open,three,reply]=g.events.filter(e=>!e.b.length&&e.a!=='post')
+  if(open?.a==='raise'&&open.i===g.button&&open.to<=3*g.bb&&three?.a==='raise'&&
+     three.x<three.stack&&three.to<=5*open.to&&reply?.i===open.i&&!reply.timeout&&
+     reply.cost>0&&reply.cost<reply.stack){
+   const profile=g.rivalStats[open.i]??={}
+   const row=profile['holdem/hu/three']??={n:0,folds:0}
+   row.n++
+   if(reply.a==='fold')row.folds++
+  }
+ }
  let remaining=g.order.length,unopened=true
  const bb=g.order[2]??g.order[1],sb=g.order.length===2?g.order[0]:g.order[1]
  for(let k=0;k<g.events.length;k++){
@@ -770,6 +880,61 @@ function drawQuality(h,board){
 function streetDelay(visible,locked){
  return locked?({3:2150,4:2550,5:3600})[visible]:1150
 }
+// Full heads-up tables have a button that acts last after the flop.
+// Do not transfer these ranges to a small blind after a full table folds.
+function headsUpPlan(g,h,depth,raises,price,aggression,bluff,threshold){
+ const i=g.actor,button=i===g.button,opponent=g.order.find(j=>j!==i)
+ const [a,b]=h.map(c=>ranks.indexOf(c[0])+2).sort((x,y)=>y-x)
+ const pair=a===b,suited=h[0][1]===h[1][1],gap=a-b
+ const power=pairPower(h),chance=p=>Math.random()<p
+ const premium=pair&&a>=11||a===14&&b>=13
+ const connected=gap<=2&&a>=5
+ const ante=sum(g.events.filter(e=>e.ante).map(e=>e.x))/g.bb
+ const bias=(threshold-.66)*.32-Math.min(1,ante)*.05
+ const open=g.high/g.bb
+ if(!raises&&button){
+  // Protect a short-stack limping range with occasional premiums.
+  const short=depth<=22
+  const defend=pair||suited||connected||power>=.46+bias
+  const trap=premium&&chance(short?.22:.06)
+  const attack=defend&&!trap&&(premium||power>.74||chance((short?.22:.47)+aggression*.34))
+  return {defend,attack,size:g.bb*(short?2:2.15)}
+ }
+ if(!raises){
+  const value=pair&&a>=6||a===14||a>=12&&b>=10
+  const attack=value||suited&&connected&&chance(.3+bluff)||a===13&&chance(.18+aggression*.22)
+  return {defend:true,attack,size:depth<=15&&value?Infinity:g.bb*(depth<=22?3:3.6)}
+ }
+ if(raises===1&&!button&&open<=3.5){
+  const width=aggressionRead(g,opponent,0)
+  const floor=.44+bias+(price-.25)*1.25-width*.065
+  const defend=pair||power>=floor||suited&&open<=2.25||connected&&open<=2.5
+  const value=pair&&a>=8||a===14&&b>=10||suited&&a===13&&b>=11
+  const polar=suited&&(a===14||a===13||connected)||a===14&&b<=5
+  let attack=value||defend&&polar&&chance(.12+bluff*.45+width*.09)
+  const row=g.rivalStats?.[opponent]?.['holdem/hu/three']
+  if(row?.n>=6&&depth>=30&&open<=3&&!value){
+   const gap=(row.folds-.55*row.n)/(row.n+8)
+   if(gap>.08&&!attack&&(suited||a>=12)&&chance(gap*1.8)){
+    attack=true
+    recordReason(g,'three',{n:row.n,folds:row.folds})
+   }else if(gap<-.08&&attack&&chance(-gap*2))attack=false
+  }
+  return {defend,attack,size:depth<=21?Infinity:g.high*(depth<35?3.15:3.6)}
+ }
+ if(raises===1&&button&&open<=4.5){
+  // Button limped. Continue in position against an isolation raise.
+  return {defend:pair||power>=.59+bias+(price-.3)*.9||suited&&connected,
+   attack:premium,size:depth<=28?Infinity:g.high*2.7}
+ }
+ if(raises===2&&button&&open<=10){
+  const defend=pair&&(a>=5||depth>=40)||a===14&&b>=9||a>=12&&b>=10||
+   suited&&(a===14||connected&&a>=7||a>=12&&b>=8)||power>=.86+bias+(price-.3)*.8
+  const attack=premium||depth<=27&&(pair&&a>=8||a===14&&b>=11)||
+   depth>=40&&suited&&a===14&&b<=5&&chance(.10+bluff*.35)
+  return {defend,attack,size:depth<=36?Infinity:g.high*2.15}
+ }
+}
 function bot(g){
  const i=g.actor,hand=g.hole[i],{cost,raise,min,max}=options(g)
  const pairs=hand.length===3?hand.map((_,k)=>hand.filter((_,j)=>k!==j)):null
@@ -888,9 +1053,41 @@ function bot(g){
     if(size>=effective*g.bb*.43||attack&&effective<=22&&raises===1)size=max
    }
   }
+  if(holdem&&g.order.length===2&&effective>10&&!cheap&&!sidePot&&!committed&&raise){
+   const plan=headsUpPlan(g,h,effective,raises,price,aggression,bluff,threshold)
+   if(plan)({defend,attack,size}=plan)
+  }
+  // A blind facing a button shove can defend more at the shallow end
+  // of the gap above the 10 BB charts. Distinguish opens from reraises.
+  if(holdem&&g.order.length===2&&effective>10&&effective<=18&&committed&&
+     raises===1&&i!==g.button&&!raise&&!sidePot&&!cheap){
+   defend=defend||pair&&a>=(effective<=13?4:6)||a===14&&b>=(suited?6:8)||
+    a===13&&b===12&&(suited||effective<=13)
+  }
+  // At a short table a covering stack left to act can veto a
+  // marginal steal. Covering everyone permits pressure on the blind
+  // with the most to lose. No premium in winner-take-all play.
+  const c=g.contest
+  const remaining=c&&g.order.length+c.away.length
+  if(c?.prizes[1]&&remaining>=3&&remaining<=15&&(remaining<=c.prizes.length+2||remaining<=9&&!c.away.length)&&
+     holdem&&raise&&firstIn&&live<=4&&effective>10&&opponents.every(j=>g.stacks[j]>0)){
+   const covering=opponents.find(j=>g.stacks[j]+g.bet[j]>=g.stacks[i]+g.bet[i])
+   if(covering!==undefined&&attack&&botGoals.get(c.names[i])==='prize'&&!pair&&!premium){
+    const premiumRisk=collisionPremium(g,i,covering)
+    if(premiumRisk>.065&&strength<.64+premiumRisk*.78&&chance(Math.min(.88,premiumRisk*3.8))){
+     attack=false;defend=false
+     recordReason(g,'ladder')
+    }
+   }else if(covering===undefined&&!attack&&(suited||a>=11||a-b===1&&a>=7)&&power>=.43){
+    const pressure=Math.max(...opponents.map(j=>collisionPremium(g,j,i)))
+    if(pressure>.065&&chance(Math.min(.85,pressure*3.5))){
+     attack=true;size=2.15*g.bb
+     recordReason(g,'cover')
+    }
+   }
+  }
   // A covering title contender can take an extra steal against a
   // medium blind with a shorter stack waiting for the payout jump.
-  const c=g.contest
   if(!attack&&raise&&holdem&&firstIn&&live===2&&g.bet[i]===g.bb/2&&
      c&&botGoals.get(c.names[i])==='title'&&c.prizes[1]&&
      g.order.length+c.away.length===c.prizes.length+1&&depth>effective&&effective>=10&&
@@ -947,6 +1144,22 @@ function bot(g){
    if(draw&&canBluff&&equity<.64&&!lead&&chance(draw*(cost?.12:.24)*aggression))attack=true
    if(cost&&!facingRaise&&g.acted[i]===0&&equity>.82&&chance(.3+.4*aggression))attack=true
    if(attack&&max-size<pot*.22&&max<=g.high+(pot+cost)*1.15)size=max
+  }
+  if(headsUp&&g.order.length===2&&raise&&!read&&!cost&&canBluff){
+   // A checked-through flop caps the prior aggressor less on dry
+   // boards. Probe turns selectively with equity or a vulnerable pair.
+   const flopChecked=g.board.length===4&&!g.events.some(e=>e.b.length===3&&e.a==='raise')
+   if(flopChecked&&!inPosition&&!attack&&(draw||equity>.58||equity<.30&&wet)&&
+      chance(.20+aggression*.24)){
+    attack=true
+    size=pot*(draw||equity<.30?.65:.45)
+   }
+   // Small bets in position on dry high flops press a wide BB defense.
+   if(continuation&&inPosition&&!wet&&g.board.length===3&&
+      g.board.some(c=>'AKQ'.includes(c[0]))){
+    if(!attack&&equity<.42&&chance(.33+aggression*.20))attack=true
+    size=pot*(.27+Math.random()*.08)
+   }
   }
   if(river&&live===2&&!sidePot&&!cheap&&!facingRaise&&h.length===2){
    const wager=cost?cost/(pot-cost):Math.min(Math.max(min,Math.round(size)),max,g.stacks[target])/pot

@@ -135,6 +135,88 @@ function lobbyUpdate(){
 function levelList(f){
  return '<div class=levels>'+BLINDS.map((b,i)=>'<div class="'+(i+1===f.level?'now':'')+'">L'+(i+1)+' &nbsp; '+num(b/2)+' / '+num(b)+(f.antes==='bba'||f.antes&&i>=2?' · '+blindInfo(f,i+1).ante+' ante':'')+'</div>').join('')+'</div>'
 }
+// Session-only single hands. No shared game, wallet, history or Circuit writes.
+const endgameSpots=[
+ ['Heads-up · 15 BB',[15,15],[100]],
+ ['Heads-up · 50 BB',[50,50],[100]],
+ ['Bubble · middle stack',[18,42,6,24],[50,30,20]],
+ ['Bubble · chip lead',[42,18,6,24],[50,30,20]],
+ ['Final table · six left',[22,41,8,16,33,5],[40,24,15,10,7,4]],
+ ['Final table · three left',[12,35,23],[50,30,20]]
+]
+function endgamePanel(){
+ return `<details id=endgame><summary><b>Endgame practice</b> · Heads-up, bubble &amp; final table</summary>
+ <p>Play one Hold’em hand at a time. Stacks reset and the button moves each hand. No buy-in or saved results.</p>
+ <div class=row><label>Starting spot<select id=endSpot>${endgameSpots.map(([name],i)=>'<option value="'+i+'">'+name+'</option>').join('')}</select></label>
+ <label><input type=checkbox style="display:inline;width:auto" id=endAdaptive ${state.rivalEnabled?'checked':''}> Adaptive rivals</label>
+ <button id=endStart class=primary onclick="startEndgame()">Deal practice hand</button></div>
+ <div id=endTable></div></details>`
+}
+function startEndgame(){
+ const [label,depths,prizes]=endgameSpots[+$('endSpot').value]
+ const root=$('endTable'),game=tournament(50,0,depths.length),bb=100
+ const bots=[1,4,2,0,5].map(botIdentity).slice(0,depths.length-1)
+ const names=['You',...bots.map(b=>b.name)]
+ game.variant='holdem';game.types=[0,...bots.map(b=>b.type)]
+ if($('endAdaptive').checked)game.rivalStats=[]
+ const chips=x=>+(x/bb).toFixed(2)
+ const pct=x=>(x*100).toFixed(1)+'%'
+ let lesson=''
+ function nextHand(){
+  game.stacks=depths.map(x=>x*bb)
+  deal(game,bb,'bba')
+  prepareContest(game,names,prizes,[],1)
+  lesson=''
+  run()
+ }
+ function run(){
+  while(!game.done&&game.actor!==0)bot(game)
+  if(game.done&&game.rivalStats)observeRivals(game)
+  const offer=game.done?null:options(game)
+  const live=game.order.filter(i=>!game.out[i])
+  const pos=i=>i===game.button?'BTN'+(depths.length===2?' / SB':''):i===(game.order[2]??game.order[1])?'BB':i===game.order[1]?'SB':''
+  const log=game.events.filter(e=>e.a!=='post').map(e=>
+   street(e.b)+' · '+names[e.i]+' '+liveLabel(e).replace(/\d+$/,n=>chips(+n)+' BB'))
+  const net=chips(game.stacks[0])-depths[0]
+  root.innerHTML=`<small>${label} · Hand ${game.num} · ${game.rivalStats?'Adaptive':'Fixed'} rivals</small>
+  <p class=note>Blinds 0.5 / 1 · BB ante 1 · Payouts ${prizes.join(' / ')}%</p>
+  <div class=felt><div class=seats>${game.order.map(i=>`<div class="seat ${game.out[i]?'dim':''}">${names[i]} · ${pos(i)}
+   <br>${chips(game.stacks[i])} BB · ${game.out[i]?'folded':game.done?'settled':game.stacks[i]?'bet '+chips(game.bet[i])+' BB':'all in'}
+   ${game.done&&i&&live.length>1&&!game.out[i]?'<br>'+display(game.hole[i]):''}</div>`).join('')}</div>
+   <div class=board>${display(game.board,5)}</div>
+   <small>${street(game.board)} · ${game.done?'Total committed':'Pot'} ${chips(sum(game.paid))} BB</small>
+   <div>${display(game.hole[0])}</div></div>
+   <div class=log>${log.join('<br>')}</div>
+   ${offer?`<div class=row><button id=endFold>Fold</button><button id=endCall class=primary>${offer.cost?'Call '+chips(offer.cost)+' BB':'Check'}</button>
+    ${offer.raise?`<label>${game.high?'Raise to':'Bet'} (BB)<input type=number id=endSize step=.01 min=${chips(offer.min)} max=${chips(offer.max)} value=${chips(offer.min)}></label>
+    <button id=endRaise>${game.high?'Raise':'Bet'}</button><button id=endJam>All in</button>`:''}</div><div id=endError role=status></div>`:
+    `<p><b>${net>0?'+':''}${+net.toFixed(2)} BB</b> · ${game.awards.map((v,i)=>v?names[i]+' received '+chips(v)+' BB':'').filter(Boolean).join(' · ')}</p>
+     <p>${lesson||'Review who covered whom before the hand. One outcome cannot tell you whether the play was profitable.'}</p>
+     <button id=endNext class=primary>Next hand · rotate button</button>`}`
+  if(!offer){$('endNext').onclick=nextHand;return}
+  const logView=root.querySelector('.log')
+  logView.scrollTop=logView.scrollHeight
+  function play(action,to){
+   const cost=offer.cost
+   if(cost){
+    const pot=botCallPot(game,0,cost),j=live.find(i=>i!==0)
+    const risk=live.length===2&&(!game.stacks[j]||cost===game.stacks[0]||game.board.length===5)?
+     tournamentPrice(game,0,j,cost,pot):undefined
+    lesson='Last decision facing a bet · Calling '+chips(cost)+' BB into '+chips(pot)+' BB needed '+pct(cost/(pot+cost))+' chip equity before future betting.'+
+     (risk!==undefined?' With these payouts, a win-or-loss ICM estimate needed '+pct(risk)+' equity. Splits can change that price.':'')
+   }
+   try{act(game,action,to)}catch(e){$('endError').textContent=e.message;return}
+   run()
+  }
+  $('endCall').onclick=()=>play('call')
+  $('endFold').onclick=()=>play('fold')
+  if(offer.raise){
+   $('endRaise').onclick=()=>play('raise',Math.round(Number($('endSize').value)*bb))
+   $('endJam').onclick=()=>play('raise',offer.max)
+  }
+ }
+ nextHand()
+}
 function lobby(){
  syncNames()
  const intro=selectedSeriesEvent?title('RIVER  /  CIRCUIT','Take your seat'):`<div class=welcome>
@@ -145,7 +227,7 @@ function lobby(){
  <div class=row><button class=primary id=quickPlay onclick="quickStart()">Quick play · Free →</button>
  ${btn('Play with a friend','page(8)')}${state.hands.length?btn('My training plan','page(11)'):btn('Learn the basics','page(1)')}</div></div>
  <div class=welcomeArt aria-hidden=true><i>A<span>♠</span></i><i>K<span>♥</span></i></div></div>`
- main.innerHTML=intro+`
+ main.innerHTML=intro+(selectedSeriesEvent?'':endgamePanel())+`
  ${selectedSeriesEvent?'':'<button class="phoneToggle customToggle" aria-expanded="false" aria-controls="customSetup" onclick="togglePhone(this)">Custom tournament</button>'}
  <div id=customSetup><div class="eventHeader row spread"><h2>Custom tournament</h2><div class=row><button onclick="setPreset(0)">Single table</button><button onclick="setPreset(1)">Turbo MTT</button><button onclick="setPreset(2)">Deep stack</button><button class=jumpSetup onclick="document.getElementById('fieldSize').focus()">Settings ↓</button></div></div>
  <div class="grid lobby"><div><div class=summaryStrip id=previewStats></div><div id=demo></div>${legended()}<div id=structure></div></div>
