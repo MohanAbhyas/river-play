@@ -156,7 +156,11 @@ function swapReadSeat(home,seat,from,to){
 function transfer(home,src,dst){
  const open=dst.stacks.findIndex((x,i)=>!x&&(dst!==home||home.simulating||i!==0))
  // Move a player approaching the big blind. Keep the user's seat fixed.
- const candidates=src.order.filter(i=>src.stacks[i]&&(src!==home||home.simulating||i!==0))
+ // Several tables can close before another hand is dealt. Include
+ // incoming players absent from the previous hand's order as a fallback.
+ const eligible=i=>src.stacks[i]&&(src!==home||home.simulating||i!==0)
+ const candidates=src.order.filter(eligible)
+ if(!candidates.length)for(const seat of src.stacks.keys())if(eligible(seat))candidates.push(seat)
  const i=candidates[Math.min(3,candidates.length-1)]
  if(open<0||i===undefined)throw Error('Invalid table transfer')
  const pid=src.ids[i]
