@@ -2191,6 +2191,35 @@ function riverWager(g,seats,pot,min,max,field){
  return size
 }
 
+// Deep preflop all-ins. Weight each opponent class by its remaining
+// combinations after removing our two cards. Price the actual call,
+// including dead money, rather than using one premium-hand cutoff.
+function jamShare(h,raises,late,width){
+ const {win,tie,legal}=duelMatchups(),offset=169*handClass(h)
+ let share=0,total=0
+ const loose=Math.max(.05,Math.min(1,(late?.72:.38)+width*.42-(raises-3)*.15))
+ for(let k=0;k<169;k++){
+  const x=Math.floor(k/13)+2,y=k%13+2
+  const a=Math.max(x,y),b=Math.min(x,y),suited=x>y
+  let weight=0
+  if(a===b)weight=a>=13?1:a===12?.45+loose*.5:a===11?loose*.7:a>=9?loose*.23:0
+  else if(a===14&&b===13)weight=suited?.92:.28+loose*.6
+  else if(suited&&a===14&&(b>=11||b===5))weight=loose*.32
+  else if(suited&&a===13&&b===12)weight=loose*.18
+  // A large jump straight to all-in has a wider isolation range
+  // than a five-bet after several players have shown strength.
+  if(raises<=3){
+   const spread=raises===2?1:.54
+   if(a===b&&a>=8)weight=Math.max(weight,spread)
+   if(a===14&&b>=12)weight=Math.max(weight,suited?spread:spread*.72)
+   if(suited&&(a===14&&b>=5||a===13&&b>=10))weight=Math.max(weight,spread*.37)
+  }
+  const mass=weight*legal[offset+k]
+  total+=mass
+  share+=mass*(win[offset+k]+tie[offset+k]/2)
+ }
+ return share/total
+}
 function bot(g){
  const i=g.actor,hand=g.hole[i],{cost,raise,min,max}=options(g)
  const pairs=hand.length===3?hand.map((_,k)=>hand.filter((_,j)=>k!==j)):null
@@ -2319,6 +2348,48 @@ function bot(g){
   if(holdem&&g.order.length===2&&effective>10&&!cheap&&!sidePot&&!committed&&raise){
    const plan=headsUpPlan(g,h,effective,raises,price,aggression,bluff,threshold)
    if(plan)({defend,attack,size}=plan)
+  }
+  // In a ring game a completed small blind gives the big blind
+  // a free flop in position. Isolate for value, mix suited bluffs,
+  // and keep dominated offsuit hands in the checking range.
+  if(g.variant==='holdem'&&g.order.length>=3&&i===g.order[2]&&live===2&&
+     opponents[0]===g.order[1]&&!raises&&!cost&&callers===1&&effective>=25&&raise){
+   const linear=pair&&a>=6||a===14&&(suited||b>=9)||a>=12&&b>=10||suited&&a>=11&&b>=9
+   const bluffable=suited&&!pair&&(a>=12||a-b<=2)
+   attack=linear||bluffable&&chance(.1+bluff)
+   size=g.bb*(effective>=50?4:3)
+   planned=true
+  }
+  if(g.variant==='holdem'&&g.order.length>=3&&depth>=40&&raises&&cost&&!cheap&&!sidePot){
+   const last=g.events.findLast(e=>e.a==='raise')
+   const lateRaise=last.i===g.button||last.i===g.order[1]||last.i===g.order.at(-1)
+   const width=aggressionRead(g,last.i,0)
+   const cold=g.bet[i]<=g.bb
+   if(raises>=2&&g.high>=35*g.bb&&(cost===g.stacks[i]||!g.stacks[last.i])){
+    const share=jamShare(h,raises,lateRaise,width)
+    const exposure=opponents.filter(j=>j!==last.i&&g.bet[j]===g.high).length
+    defend=pair&&a>=13||share>=price+Math.min(.14,exposure*.075)+(cold?.025:0)
+    attack=raise&&defend&&pair&&a>=13
+    if(attack)size=max
+    planned=true
+   }else if(raises>=2&&effective>=40&&g.high<35*g.bb){
+    // Allow suited hands to realize equity when closing in position.
+    // A cold caller risks another raise from the original opener.
+    const playable=suited&&(a===14&&b>=10||a===13&&b>=11||a===12&&b===11)
+    const speculative=pair&&a>=7&&cost*12<=g.stacks[i]
+    defend=premium||pair&&a>=11||suited&&a===14&&b===12||
+     !cold&&(playable&&price<.32||raises===2&&(speculative||a===14&&b===12&&lateRaise))
+    if(raises>=3&&cold)defend=pair&&a>=12||suited&&a===14&&b===13
+    attack=raise&&defend&&(pair&&a>=13||raises===2&&(premium||cold&&pair&&a===11))
+    if(attack)size=raises>=3||g.high*2.4>=effective*g.bb*.43?max:g.high*(inPosition?2.25:2.65)
+    planned=true
+   }else if(raises===1&&effective>=40&&g.high<=3.5*g.bb&&raise&&!attack&&g.bet[i]!==g.bb){
+    const linear=pair&&a>=9||a===14&&b>=12||suited&&(a>=13&&b>=10||a===12&&b===11)
+    if(linear&&chance(.58+aggression*.36)){
+     attack=true
+     size=g.high*((inPosition?3:3.8)+squeezed)
+    }
+   }
   }
   // A blind facing a button shove can defend more at the shallow end
   // of the gap above the 10 BB charts. Distinguish opens from reraises.
@@ -2457,7 +2528,37 @@ function bot(g){
     if(planned)recordReason(g,plan.icm?'turnPrize':'turnPlan')
    }
   }
-  if(exact&&!facingRaise)attack=equity>.93&&chance(.74)
+  if(headsUp&&g.variant==='holdem'&&g.board.length===3&&cost&&raise&&!cheap&&!sidePot&&!read&&!facingRaise){
+   // Build a value and semi-bluff range against a single flop bet.
+   // Prefer draws that can make the nuts to naked overcards.
+   const made=shownBand(h,g.board)>0
+   const combo=draw>=1.1&&equity>=.38
+   if((made&&equity>=.85||combo)&&chance(made?.74:.28+aggression*.24)){
+    attack=true
+    size=g.high+(pot+cost)*(wet?.86:.57)
+    planned=true
+   }
+  }
+  if(headsUp&&g.variant==='holdem'&&g.board.length===4&&!cheap&&!sidePot&&!read&&!g.contest?.prizes[1]){
+   // Protect the checking range with marginal showdown hands. A
+   // check-raise represents a stronger range than a first bet.
+   const band=shownBand(h,g.board)
+   if(!cost&&inPosition&&attack&&equity<.72&&draw<.8&&chance(band>=0?.82:.63)){
+    attack=false;planned=true
+   }
+   if(cost&&facingRaise&&draw<.8&&band<1&&equity<price+.28){
+    defend=false;attack=false;planned=true
+   }
+   if(cost&&!facingRaise&&raise&&band>0&&equity>.82&&chance(.58+aggression*.30)){
+    size=g.high+Math.min((pot+cost)*.78,Math.max(2*cost,pot*.42))
+    attack=true;planned=true
+   }
+  }
+  if(exact&&!facingRaise){
+   const valueRaise=exact.equity>.82&&exact.strength>.91&&exact.tie<.16
+   attack=g.contest?.prizes[1]?equity>.93&&chance(.74):
+    valueRaise&&chance(exact.beaten?.72+aggression*.25:1)
+  }
   if(river&&live===2&&!sidePot&&!cost&&!read&&h.length===2){
    const wager=Math.min(Math.max(min,Math.round(size)),max,g.stacks[target])/pot
    const policy=riverPolicy(wager)
@@ -2466,6 +2567,16 @@ function bot(g){
    const mix=policy.bet[bucket]
    const bluffWeight=flushBlock?1:Math.min(1,bluff*6)
    attack=chance(equity<.35?mix*bluffWeight:mix*.85+(value?.15:0))
+   if(inPosition&&g.variant==='holdem'&&g.stacks[target]){
+    // The checked-to player can take a free showdown. Discount thin
+    // value after earlier barrels, and prefer nut blockers for bluffs.
+    const pressure=g.events.filter(e=>e.i===target&&e.a==='raise'&&e.b.length).length
+    const cutoff=.78+Math.min(.09,pressure*.045)
+    if(equity>=.35&&equity<cutoff)attack=false
+    if(equity>=cutoff&&equity<.9)size=pot*.43
+    if(equity<.20&&flushBlock&&chance(.40))attack=true
+    planned=true
+   }
   }
   if(exact){
    closingPrice=riverPrice(g,target,cost,pot,exact.tie)
