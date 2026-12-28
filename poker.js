@@ -1937,6 +1937,58 @@ function solveTurn(sample,model,pot,cap,sizes,oop,checked,iterations=32){
  const get=v=>Array.from(v.mean.slice(sample.slot*v.width,(sample.slot+1)*v.width),x=>x*2/iterations/(iterations+1))
  return {open:get(root),calls:root.children.slice(1).map(v=>get(v)[1])}
 }
+// Heads-up Hold'em in a pot that began with a raise. Size raises from
+// the pot after calling. Use the same sizes for bluffs and value hands.
+function useStreetPlan(g){
+ const c=g.contest
+ return g.variant==='holdem'&&g.events.some(e=>!e.b.length&&e.a==='raise')&&
+  (!c?.prizes[1]||g.order.length+c.away.length>Math.max(15,c.prizes.length+2))
+}
+function streetSizing(g,target,pot,cost,ip,wet){
+ const i=g.actor,bb=g.bb,flop=g.board.length===3
+ const cap=Math.min(g.stacks[i]+g.bet[i],g.stacks[target]+g.bet[target])
+ const after=pot+cost
+ const spr=(cap-g.high)/after
+ const big=g.events.filter(e=>!e.b.length&&e.a==='raise').length>=2
+ // Round normal wagers to whole blinds, keeping exact effective jams.
+ const wager=f=>Math.min(cap,Math.max(bb,Math.round((g.high+f*after)/bb)*bb))
+ if(cost){
+  const reraised=g.bet[i]>0
+  const fraction=big?(flop?.33:1/3):!ip&&flop&&!reraised?.5:2/3
+  const to=wager(fraction)
+  // Avoid leaving a token river stack. Turn reraises commit sooner.
+  const left=cap-to,next=after+2*(to-g.high)
+  // With position in a three-bet pot, a small turn raise often
+  // leaves less than a pot-sized river bet. Charge draws up front.
+  const commit=flop?left<=next*.18:spr<=(big?(ip?1.45:.74):1.1)
+  return [commit?cap:to]
+ }
+ if(flop)return [wager(big?(wet?.5:.2):wet?.75:.33)]
+ // Offer both a normal barrel and a polarized overbet when deep.
+ // In three-bet pots the lower stack-to-pot ratio favors smaller bets.
+ const small=wager(big?.60:.75)
+ const large=wager(big?1.1:1.25)
+ if(spr<1.35)return [small]
+ return [...new Set([small,large])]
+}
+
+// Evaluate the private contribution to the hand. A pair on the board
+// alone does not protect a bluff catcher against another barrel.
+function streetStrength(h,board){
+ const rank=c=>ranks.indexOf(c[0])
+ const top=Math.max(...board.map(rank))
+ const paired=h[0][0]===h[1][0]
+ const matched=h.filter(c=>board.some(b=>b[0]===c[0]))
+ const made=Math.floor(score(h.concat(board))/15**5)
+ const community=Math.floor(score(board)/15**5)
+ const strong=made>=3&&made>community||made>=community+2
+ const over=paired&&rank(h[0])>top
+ const topPair=matched.some(c=>rank(c)===top)
+ const kicker=Math.max(...h.map(c=>rank(c)===top?-1:rank(c)))
+ return {strong,over,topPair,good:over||topPair&&kicker>=9,
+  weakPair:!strong&&!over&&!topPair&&(paired||matched.length>0),
+  air:!strong&&!paired&&!matched.length,overs:h.filter(c=>rank(c)>top).length}
+}
 function turnPlan(g,h,target,cost){
  const i=g.actor,seats=cost?[target,i]:[i,target]
  const pot=sum(g.paid)-g.bet[target]-g.bet[i]
@@ -1945,7 +1997,9 @@ function turnPlan(g,h,target,cost){
  const first=g.order.slice(1).concat(g.button).find(k=>seats.includes(k))
  const oop=seats.indexOf(first),checked=oop===1
  const bet=f=>Math.min(cap,Math.max(g.bb,Math.round(pot*f)))
- const sizes=[...new Set(cost?[cost,bet(cost<pot*.6?.9:.38)]:[bet(.38),bet(.9)])]
+ const sized=!cost&&useStreetPlan(g)
+ const sizes=sized?streetSizing(g,target,pot,0,checked,boardPressure(g.board)):
+  [...new Set(cost?[cost,bet(cost<pot*.6?.9:.38)]:[bet(.38),bet(.9)])]
  const model=payoutModel(g,seats,behind,pot)
  const deep=model.icm.some(Boolean)&&pot>=4*g.bb
  const sample=turnSample(g,h,seats,deep?7:5,deep?7:5)
@@ -2552,6 +2606,62 @@ function bot(g){
    if(cost&&!facingRaise&&raise&&band>0&&equity>.82&&chance(.58+aggression*.30)){
     size=g.high+Math.min((pot+cost)*.78,Math.max(2*cost,pot*.42))
     attack=true;planned=true
+   }
+  }
+  if(headsUp&&!sidePot&&!read&&useStreetPlan(g)){
+   // The bettor has already acted, so acted[] cannot establish position
+   // when facing a wager. Use the surviving seats in postflop order.
+   const ip=g.order.slice(1).concat(g.button).find(j=>j===i||j===target)===target
+   const flop=g.board.length===3
+   const shape=streetStrength(h,g.board)
+   const {strong,over,good,weakPair,air,overs}=shape
+   const pressure=g.events.filter(e=>e.i===target&&e.b.length&&e.a==='raise').length
+   if(cost&&!cheap){
+    if(flop){
+     // Peel with two overcards in position more often than with
+     // unpaired low cards out of position. Protect strong draws.
+     if(air&&draw<.8&&overs<2&&equity<price+(ip?.13:.24)&&price>.17){
+      defend=false;attack=false
+     }
+     if(!ip&&!draw&&facingRaise&&(weakPair||air)&&equity<price+.29){
+      defend=false;attack=false
+     }
+     if(raise&&!facingRaise){
+      if(strong&&equity>.67)attack=chance(.60+aggression*.27)
+      // Keep most one-pair hands and non-nut draws as calls,
+      // especially in position where we can realize equity cheaply.
+      else if(good&&wet&&equity>.68)attack=chance(ip?.08:.20)
+      else if(draw>=.84&&equity>.34)attack=chance((ip?.08:.16)+(draw>=1.1?.21:.04))
+     }
+    }else{
+     // A single pair without a redraw loses value against a large
+     // second barrel. Keep draws and strong kickers in the call range.
+     if(!strong&&draw<.8&&!good&&price>.17&&
+        equity<price+(facingRaise?.34:pressure>1?.24:.17)){
+      defend=false;attack=false
+     }
+     if(strong&&equity>=.68)defend=true
+     if(raise&&!facingRaise&&strong&&equity>.80&&price<.35)
+      attack=chance(.40+aggression*.24)
+    }
+   }else if(!cost&&ip&&raise){
+    if(flop){
+     if(air&&equity<.48&&(draw>=.42||overs===2)&&canBluff)
+      attack=chance(.44+aggression*.28)
+     if((weakPair||shape.topPair&&!good)&&equity<.74&&draw<.8)attack=false
+     if(air&&draw===0&&overs<2&&equity<.36&&!continuation)attack=false
+     if(strong||good&&equity>.65)attack=chance(.75+.23*aggression)
+    }else if(attack&&!strong&&draw<.8&&equity<.81&&!over&&(!air||!canBluff)){
+     attack=false
+    }
+   }
+   if(attack&&raise&&!cheap){
+    const sizes=streetSizing(g,target,pot,cost,ip,wet)
+    const polarized=strong||air&&draw>=.8
+    const deep=Math.min(g.stacks[i],g.stacks[target])>=4*pot
+    const overbet=sizes.length>1&&(planned?size===sizes[1]:deep&&polarized&&chance(.55))
+    size=overbet?sizes[1]:sizes[0]
+    planned=true
    }
   }
   if(exact&&!facingRaise){
