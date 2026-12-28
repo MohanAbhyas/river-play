@@ -8,6 +8,29 @@ function publicHand(game){
  return {num:game.num,order:game.order.slice(),bb:game.bb,events:game.events,
   board:game.board.slice(),shown,predictions:game.predictions||{}}
 }
+// Reads ignore forced posts. Only preflop defense needs stack and pot
+// sizes. Keep independent seat keys for table moves and share each
+// street's immutable public cards across its decisions.
+function notebookHand(hand){
+ const boards=[]
+ const events=[]
+ for(const e of hand.events){
+  if(e.a==='post')continue
+  const b=boards[e.b.length]??=e.b
+  const action={i:e.i,a:e.a,b}
+  if(e.x)action.x=e.x
+  if(e.to)action.to=e.to
+  if(e.cost)action.cost=e.cost
+  if(!b.length){
+   action.stack=e.stack
+   if(!e.i)action.pot=e.pot
+   action.cost=e.cost
+   action.x=e.x
+  }
+  events.push(action)
+ }
+ return {...hand,events,shown:{...hand.shown},predictions:{...hand.predictions}}
+}
 function position(order,i){
  const k=order.indexOf(i)
  if(order.length===2)return k?'BB':'BTN/SB'

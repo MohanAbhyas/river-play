@@ -140,7 +140,7 @@ class Room{
  start({seats,depth,seconds,bots,adaptive=false,tables=1,split=false,paid=0,lateLevels=0,format='holdem',anteMode='bba'},now){
   roomCheck(this.phase==='lobby'&&this.players.length,'Already started.')
   roomCheck(Number.isInteger(paid)&&paid>=0&&paid<=90,'Invalid places.')
-  roomCheck([1,2,3,5,10].includes(tables),'Choose a supported number of tables.')
+  roomCheck([1,2,3,5,10].includes(tables)||this.publicEvent&&[4,6,7].includes(tables),'Choose a supported number of tables.')
   roomCheck(typeof format==='string'&&Object.hasOwn(roomEngine.formats,format)&&['bba','on','off'].includes(anteMode),'Choose a valid game and ante.')
   roomCheck([0,1,2,3,5].includes(lateLevels)&&(!lateLevels||this.direct),'Invalid late registration.')
   this.lateLevels=lateLevels;this.regClosed=false;this.pendingSeats=[]
@@ -150,7 +150,7 @@ class Room{
   this.adaptive=adaptive
   this.format=format;this.anteMode=anteMode
   this.initialChips=depth*20
-  this.entries=this.players.length+bots+(tables===2&&!split&&!(this.direct&&this.players.length>2)?seats:0)
+  this.entries=this.players.length+bots+(tables===2&&!this.publicEvent&&!split&&!(this.direct&&this.players.length>2)?seats:0)
   this.prizes=friendsPrizes(this.entries,paid,tables)
   if(lateLevels){
    roomCheck(!split,'Use balanced tables for late registration.')
@@ -158,7 +158,7 @@ class Room{
    roomCheck(this.entries<this.maxEntries&&this.players.length<18,'Leave a seat open for late registration.')
    this.prizes=friendsPrizes(this.entries,paid,tables)
   }
-  if(lateLevels||tables>2||this.direct&&this.players.length>2)return this.startField({seats,depth,seconds,bots,tables,paid},now)
+  if(this.publicEvent||lateLevels||tables>2||this.direct&&this.players.length>2)return this.startField({seats,depth,seconds,bots,tables,paid},now)
   roomCheck(!split||(tables===2&&this.players.length===2&&bots>=2),'Separate tables require two humans and at least two bots.')
   const featuredBots=split?Math.ceil(bots/2):bots
   const count=(split?1:this.players.length)+featuredBots
@@ -208,7 +208,7 @@ class Room{
  }
  setBot(seat,index,game){
   const bot=roomEngine.botIdentity(index)
-  game.types[seat]=bot.type;this.names[seat]=bot.name
+  game.types[seat]=this.publicEvent?1:bot.type;this.names[seat]=bot.name
  }
  // A field owns the roster and standings. Each table runs a normal Room hand
  // engine, with its own clock for actions and a shared blind schedule.
@@ -223,9 +223,11 @@ class Room{
   this.fieldGames=Array.from({length:tables},(_,index)=>{
    const t=new Room()
    t.adaptive=this.adaptive
+   t.publicEvent=this.publicEvent
    t.format=this.format;t.anteMode=this.anteMode;t.fieldChild=true;t.splitChild=true;t.holdAtAward=true;t.number=index+1
    t.started=now;t.seconds=seconds;t.places={};t.generation=1
    const game=t.game=roomEngine.tournament(depth,0,seats)
+   if(this.publicEvent)game.expert=true
    game.types=Array.from({length:seats},()=>roomRandomInt(5))
    t.names=Array(seats).fill('')
    for(let i=index;i<count;i+=tables){
@@ -911,5 +913,5 @@ function roomRequest(room,msg,now){
 }
 
 if(typeof module!=='undefined'&&module.exports){
- module.exports={Room,roomRequest,roomCheck,handoffRoom,recoveryRoom,restoreRecoveryRoom}
+ module.exports={nickname,Room,roomRequest,roomCheck,handoffRoom,recoveryRoom,restoreRecoveryRoom}
 }

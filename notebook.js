@@ -5,7 +5,25 @@ function chooseSeat(i){
  focusSeat=i
  renderBook()
 }
+// During play the notebook is usually below the viewport. Build it on
+// approach, or immediately when a player explicitly selects a seat.
+function refreshBook(){
+ const book=$('book')
+ if(typeof IntersectionObserver==='undefined')return renderBook()
+ if(book.pendingRead)return
+ if(!book.firstElementChild)book.innerHTML='<small>OPPONENT NOTEBOOK</small>'
+ book.pendingRead=new IntersectionObserver(entries=>{
+  if(!book.isConnected||book!==$('book')){
+   book.pendingRead?.disconnect()
+   book.pendingRead=null
+  }else if(book.pendingRead&&entries.some(entry=>entry.isIntersecting))renderBook()
+ },{rootMargin:'120px'})
+ book.pendingRead.observe(book)
+}
 function renderBook(){
+ const book=$('book')
+ book.pendingRead?.disconnect()
+ book.pendingRead=null
  if(['omaha','pineapple','crazy'].includes(g.variant)){
   $('book').innerHTML='<small>'+gameName(g.variant)+'</small><p>'+(g.variant==='omaha'?
    'Use exactly two hole cards and three board cards. The maximum raise adds the pot after your call.':
@@ -23,7 +41,7 @@ function renderBook(){
  const guess=g.predictions?.[i]
  $('book').innerHTML=`
  <div class=row><small>OPPONENT NOTEBOOK</small>${btn('Read drills →','page(5)')}</div>
- <p>Completed hands only · Select a player to study</p>
+ <p>Last 60 completed Hold’em hands · Select a player to study</p>
  <div class=row>${seats.map(j=>btn(names[j]+' · '+position(g.order,j),'chooseSeat('+j+')',j===i)).join('')}</div>
  <div class=readgrid><div><h2>${names[i]} · ${s.n} preflop hand${s.n===1?'':'s'}</h2>
  <select aria-label="Table size" onchange="filterSize=+this.value;renderBook()">${[[-1,'Current table size'],[7,'7–9 players'],[4,'4–6 players'],[3,'3 players'],[2,'Heads-up'],[0,'All sizes']].map(([v,t])=>'<option value="'+v+'" '+(filterSize===v?'selected':'')+'>'+t+'</option>').join('')}</select>

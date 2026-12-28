@@ -51,16 +51,17 @@ main:has(#arena),main:has(#demo){max-width:1320px;margin-top:18px}
 .community{display:flex;align-items:center;justify-content:center;margin:1.5cqh 0}.community .card{width:6.5cqw;height:9cqw;font-size:3cqw;margin:.32cqw}
 .announce{font-size:clamp(12px,1.8cqw,17px);color:#eaffef;font-weight:650;letter-spacing:.1px}
 .person{position:absolute;transform:translate(-50%,-50%);width:15cqw;text-align:center;line-height:1.3;color:#f4f5f2;cursor:pointer;z-index:2}
-.person svg{display:block;width:min(9.9cqw,15cqh);margin:auto;filter:drop-shadow(0 6px 6px #0007)}
+.person svg{display:block;width:min(9.9cqw,15cqh);margin:auto}
 .person:hover .nameplate{border-color:#a0b8cc}
 .face,.blink,.hands{transform-box:fill-box;transform-origin:center}
-.face{animation:breathe 4.8s ease-in-out infinite alternate;animation-delay:var(--delay)}
+.talking .face,.acted .face{animation:breathe 1.2s ease-in-out alternate 2}
 .blink{animation:blink 4.6s infinite;animation-delay:var(--delay)}
 .nameplate{position:relative;padding:4px 2px;box-shadow:0 3px 8px #0006;background:linear-gradient(150deg,#233039,#0b141a);border:1px solid #44575f;border-radius:10px;font-weight:650;letter-spacing:.1px;font-size:clamp(11px,1.48cqw,15px);font-variant-numeric:tabular-nums}
 .nameplate span{font-weight:500;color:#a8c3c6;font-size:.9em}
 .nameplate em{position:absolute;right:-7px;top:-11px;border-radius:50%;font:800 11px/20px system-ui;color:#4f371c;background:#ffdb86;border:2px solid #a47344;width:24px}
 .turn .nameplate,.won .nameplate{border-color:#ffda8a;box-shadow:0 0 20px #ffc05c80;background:#332d23}
 .turn .nameplate span,.won .nameplate span,.acted .nameplate span{color:#ffda8a}
+.folded:not(.acted) .blink{animation:none}
 .turn .face{animation:think 1.8s infinite alternate}
 .turn .hands{animation:ponder 1s infinite alternate}
 .acted .hands{animation:push .62s ease-in-out}
@@ -107,7 +108,7 @@ main:has(#arena),main:has(#demo){max-width:1320px;margin-top:18px}
 .summaryStrip b{font-size:clamp(16px,1.7vw,22px)}
 .summaryStrip small,.setup label,.fieldDesk small{font-size:11px;letter-spacing:1px}
 .liveStrip{grid-auto-columns:auto;margin:0}
-#levelProgress{position:absolute;bottom:0;left:0;width:100%;height:3px;background:var(--mint);transition:width .4s linear}
+#levelProgress{position:absolute;bottom:0;left:0;width:100%;height:3px;background:var(--mint);transform-origin:left;transition:transform .4s linear}
 #countdown,.result h2,.setup .row b{color:#ffdc9e}
 .clockNote,.note,.chipGuide{font-size:13px;color:#b4c3c7}
 .clockNote:not(:empty){margin-top:6px;color:#ffd49a}
@@ -133,7 +134,7 @@ button:disabled{cursor:default;opacity:.5}
 .chipGuide{margin:10px 0 16px;text-align:center}
 .key{display:flex;gap:6px 15px;flex-wrap:wrap;justify-content:center;margin-top:7px;font-size:12px}
 .key i{display:inline-block;vertical-align:-2px;margin-right:5px;background:var(--ink);width:14px;height:14px;border-radius:50%;border:2px dashed #ffffffbd;box-shadow:0 1px 2px #000}
-.rack,.potRack{--d:clamp(9px,2.05cqw,22px);position:absolute;z-index:3;transform:translate(-50%,-50%);display:flex;align-items:flex-end;justify-content:center;background:none;border:0;padding:0;min-height:calc(var(--d)*1.45);border-radius:3px;filter:drop-shadow(1px 4px 2px #0007)}
+.rack,.potRack{--d:clamp(9px,2.05cqw,22px);position:absolute;z-index:3;transform:translate(-50%,-50%);display:flex;align-items:flex-end;justify-content:center;background:none;border:0;padding:0;min-height:calc(var(--d)*1.45);border-radius:3px}
 .potRack{top:28%;left:50%;--d:clamp(8px,1.65cqw,17px);pointer-events:none}
 .tower{position:relative;display:block;width:var(--d);height:calc(var(--d)*(.32 + .118 * var(--layers)));border-radius:0 0 50% 50% / 0 0 12% 12%;background:linear-gradient(90deg,#0007,transparent 12%,#fffd 13% 24%,transparent 25%,#fff2 45%,transparent 52%,#fffd 69% 80%,#0007 90%),var(--ink);box-shadow:1px 1px 2px #0006}
 .tower+.tower{margin-left:calc(var(--d)*-.13)}
@@ -183,7 +184,8 @@ button:disabled{cursor:default;opacity:.5}
 }
 
 /* Two passes clockwise, then reveal the hero cards and each new street. */
-.room .pockets>*,.room .community .card{position:relative;transform-style:preserve-3d}
+/* The card back is a flat overlay. Only the card rotates in 3D. */
+.room .pockets>*,.room .community .card{position:relative}
 .dealing .hero .pockets .card{animation-name:dealFace}
 @keyframes dealFace{
  0%{translate:var(--dx) var(--dy);rotate:y -180deg;opacity:0;scale:.6}

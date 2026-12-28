@@ -1,5 +1,6 @@
 // Poker room UI with a local, virtual bankroll.
-const dollars=cents=>(cents<0?'−':'')+'$'+(Math.abs(cents)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+const moneyFormat=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+const dollars=cents=>(cents<0?'−':'')+'$'+moneyFormat.format(Math.abs(cents)/100)
 const signed=cents=>(cents>0?'+':'')+dollars(cents)
 const num=v=>v.toLocaleString('en-US')
 const units=[1,5,25,100,500,1000,5000,25000]
@@ -414,16 +415,21 @@ function tickRoom(now=performance.now()){
  }
  if(level!==f.level||now-previousSave>=5000){save();previousSave=now}
  updateClock()
- if($('fieldRows'))$('fieldRows').innerHTML=fieldRows()
+ if(f.others.length&&$('fieldRows'))$('fieldRows').innerHTML=fieldRows()
 }
 function updateClock(){
  if(!g?.field||!$('countdown'))return
  const f=g.field
- $('countdown').textContent=clockLabel(f)
- $('levelTitle').textContent=blindLabel(f)
- if($('levelProgress')?.style)$('levelProgress').style.width=(f.intermission?f.intermission/30:f.level===BLINDS.length?1:1-f.elapsed/f.seconds)*100+'%'
- $('clockNote').textContent=f.result?'':f.breakDue?'Scheduled break after this hand':f.intermission?'Scheduled break · next deal at '+blindLabel(f):
-  paused?'Tournament paused':g.saved?'Clock held between hands':f.level!==g.handLevel?'New blinds start on the next deal · current hand stays at '+g.bb/2+' / '+g.bb:''
+ function show(id,text){
+  const node=$(id)
+  if(node.textContent!==text)node.textContent=text
+ }
+ show('countdown',clockLabel(f))
+ show('levelTitle',blindLabel(f))
+ const bar=$('levelProgress')
+ if(bar?.style)bar.style.transform='scaleX('+(f.intermission?f.intermission/30:f.level===BLINDS.length?1:1-f.elapsed/f.seconds)+')'
+ show('clockNote',f.result?'':f.breakDue?'Scheduled break after this hand':f.intermission?'Scheduled break · next deal at '+blindLabel(f):
+  paused?'Tournament paused':g.saved?'Clock held between hands':f.level!==g.handLevel?'New blinds start on the next deal · current hand stays at '+g.bb/2+' / '+g.bb:'')
 }
 function skipBreak(){
  if(!g?.field?.intermission)return

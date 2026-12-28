@@ -46,15 +46,83 @@ function staleSession(){
  paused=true
  storageNotice('Another tab changed your progress. This tab cannot overwrite it. Export any unsaved hands, then reload.')
 }
+// Only publish a batch in the main save after IndexedDB commits it.
+// Until then the previous save still contains every hand, even after a crash.
+const liveHandLimit=48
+let loadedTail=0,archiveWrite=null,archiveError='',navigation=0
+function handStore(mode,work){
+ return new Promise((resolve,reject)=>{
+  const open=indexedDB.open('river_hand_history',1)
+  open.onupgradeneeded=()=>open.result.createObjectStore('batches')
+  open.onerror=()=>reject(open.error)
+  open.onsuccess=()=>{
+   const db=open.result
+   try{
+    const tx=db.transaction('batches',mode)
+    const result=work(tx.objectStore('batches'))
+    tx.oncomplete=()=>resolve(result)
+    tx.onabort=()=>reject(tx.error)
+   }catch(error){reject(error)}
+   finally{db.close()}
+  }
+ })
+}
+function archiveHands(){
+ if(archiveWrite||!tableOpen||loadedTail||writeBlocked||state.hands.length<=liveHandLimit)return
+ if(typeof indexedDB==='undefined'){
+  archiveError='Hand archiving is unavailable. Hands remain in the main save while space permits.'
+  return
+ }
+ const hands=state.hands
+ const rows=hands.slice(24)
+ const key=crypto.randomUUID()
+ archiveWrite=handStore('readwrite',store=>store.add(rows,key)).then(()=>{
+  if(writeBlocked||!tableOpen||loadedTail||hands!==state.hands||rows[0]!==hands.at(-rows.length)){
+   return handStore('readwrite',store=>store.delete(key))
+  }
+  const prior=state.archive
+  state.archive=[{key,count:rows.length},...(prior||[])]
+  state.hands=hands.slice(0,-rows.length)
+  archiveError=''
+  if(!save()){
+   state.hands=hands
+   state.archive=prior
+   return handStore('readwrite',store=>store.delete(key))
+  }
+ }).catch(()=>{
+  archiveError='Hand archiving is unavailable. Hands remain in the main save while space permits.'
+  if(!writeBlocked&&!storageIssue)storageNotice(archiveError)
+ }).finally(()=>{archiveWrite=null})
+}
+async function readArchive(){
+ if(archiveWrite)await archiveWrite
+ const batches=state.archive||[]
+ if(!batches.length||loadedTail)return []
+ const requests=await handStore('readonly',store=>batches.map(({key})=>store.get(key)))
+ return requests.flatMap(({result},i)=>{
+  if(!Array.isArray(result)||result.length!==batches[i].count)throw Error('Missing hand batch')
+  return result
+ })
+}
+function archiveUnavailable(){
+ storageNotice('Could not load archived hands. Reload to retry. The main save still contains recent hands.')
+}
+function releaseArchive(){
+ if(loadedTail)state.hands.length-=loadedTail
+ loadedTail=0
+}
 function save(){
  state.game=g
  if(writeBlocked)return false
  try{
   if(localStorage.river!==savedRiver){staleSession();return false}
-  const next=JSON.stringify(state)
+  // Opponent reads use a rolling sample. Full hand records live in History.
+  if(g?.observations?.length>60)g.observations=g.observations.slice(-60)
+  archiveHands()
+  const next=JSON.stringify(loadedTail?{...state,hands:state.hands.slice(0,-loadedTail)}:state)
   localStorage.river=next
   savedRiver=next
-  if(storageIssue)storageNotice('')
+  if(storageIssue!==archiveError)storageNotice(archiveError)
   return true
  }catch{
   storageNotice('Progress is not saving. Storage is full or blocked. Export your hands before leaving.')
@@ -73,6 +141,19 @@ function page(i,...args){
  if(webEdition&&i===6)i=3
  if(i!==0)selectedSeriesEvent=null
  silenceTable();stopClock();if(tableOpen&&g?.field)save();tableOpen=i===0
+ const visit=++navigation
+ if(tableOpen){
+  releaseArchive()
+  archiveHands()
+ }else if(!loadedTail&&state.archive?.length&&[3,4,6,9,11,12].includes(i)){
+  main.textContent='Loading hand history…'
+  return readArchive().then(rows=>{
+   if(visit!==navigation)return
+   state.hands=state.hands.concat(rows)
+   loadedTail=rows.length
+   page(i,...args)
+  },()=>{if(visit===navigation){main.textContent='Hand history unavailable.';archiveUnavailable();if(i===12)dataView()}})
+ }
  const nav=document.querySelector('nav')
  const compact=[0,11,8]
  if(!compact.includes(i))compact[1]=i
@@ -246,6 +327,7 @@ function renderHistory(limit=50){
  }).join('')+(matches.length>limit?btn('Show more hands','renderHistory('+(limit+50)+')'):'')
 }
 function backup(){
+ if(state.archive?.length&&!loadedTail)return archiveUnavailable()
  downloadRiver(JSON.stringify(state.hands),'river-hands.json')
 }
 let historyImportPending=false
@@ -555,6 +637,9 @@ function soloReport(id){
  return state.botReports?.[id]||finishingBots.get(id)
 }
 function tournamentReview(selected){
+ if(!loadedTail&&state.archive?.length){
+  return Promise.resolve(page(11)).then(()=>{if(loadedTail&&!tableOpen)tournamentReview(selected)})
+ }
  const groups=new Map()
  for(const hand of state.hands){
   if(hand.source==='Gambit'){
@@ -591,7 +676,9 @@ function scheduleSoloReview(game){
  if(!game.finished||!game.field?.result||!document.createElement||openedSoloReview===game.field.id)return
  prepareSoloReport(game)
  openedSoloReview=game.field.id
- setTimeout(()=>{
+ setTimeout(async()=>{
+  let older
+  try{older=await readArchive()}catch{return archiveUnavailable()}
   if(!tableOpen||g!==game||!game.finished||document.querySelector('dialog[open]'))return
   const dialog=document.createElement('dialog')
   dialog.className='voicePanel tournamentReviewPanel'
@@ -599,7 +686,7 @@ function scheduleSoloReview(game){
   document.body.append(dialog)
   dialog.querySelector('button').onclick=()=>dialog.close()
   dialog.onclose=()=>dialog.remove()
-  const history=state.hands.filter(hand=>hand.source==='Practice')
+  const history=state.hands.concat(older).filter(hand=>hand.source==='Practice')
   renderTournamentCoach(dialog.querySelector('#soloReviewBody'),history.filter(hand=>hand.tournament===game.field.id),
    {source:'Practice',finish:game.field.result.place,history,reportID:game.field.id,botReport:soloReport(game.field.id)})
   dialog.showModal()
@@ -816,13 +903,20 @@ function downloadRiver(text,name){
  link.click()
  setTimeout(()=>URL.revokeObjectURL(url),30000)
 }
+function downloadRecovery(){
+ if(!loadedTail)return downloadRiver(savedRiver,'river-recovery.json')
+ const data=JSON.parse(savedRiver)
+ data.hands=data.hands.concat(state.hands.slice(-loadedTail))
+ delete data.archive
+ downloadRiver(JSON.stringify(data),'river-recovery.json')
+}
 function dataView(){
  main.innerHTML=title('PRIVACY & STORAGE','Your data')+`<div class=grid><section>
  <h2>On this browser</h2><p>${state.hands.length} hands · ${savedRiver?Math.ceil(new Blob([savedRiver]).size/1024):0} KB in the last main save.</p>
  <p>Solo play, quizzes, hands and your practice bankroll stay in this browser at this site address. Private browsing, clearing site data or changing addresses can make saves unavailable. Use one solo tab at a time.</p>
  <div class=row>${btn('Export hands','backup()',true)}${btn('Import hands','page(3)')}${btn('Reload','location.reload()')}</div>
  <p>Transfer hands with History. Personal names and shown cards can be included. The hand file excludes your game, ledger, profile, voice clips and quiz progress.</p>
- ${savedRiver!==undefined?btn('Download last save for recovery','downloadRiver(savedRiver,"river-recovery.json")'):''}
+ ${savedRiver!==undefined?btn('Download last save for recovery','downloadRecovery()'):''}
  <p class=note>The recovery file is a private diagnostic copy, including any live deck and notes. Keep it private. History only imports hand files.</p>
  <details><summary>Reset solo progress</summary><p>Removes solo hands, contacts, tournaments, quiz progress and the virtual ledger at this address. Profile, voice recordings and Friends data have separate controls.</p>
  <button id=resetSolo>Reset solo progress</button><p role=status id=resetMessage></p></details></section>
@@ -830,12 +924,15 @@ function dataView(){
  <p>Use virtual chips only. There are no deposits or withdrawals of real money. Coaching is for practice and cannot predict winnings.</p>
  <p>Only import hands you have permission to use. Do not use River for assistance during outside games.</p>
  ${btn('Manage profile','page(9)')} ${btn('Manage voice clips','openVoices()')}</section></div>`
- $('resetSolo').onclick=()=>{
+ $('resetSolo').onclick=async()=>{
   if(!confirm('Erase solo progress, including the current game? This cannot be undone.'))return
   try{
    if(localStorage.river!==savedRiver){staleSession();return}
    localStorage.removeItem('river')
    writeBlocked=true
+   if(state.archive?.length)await handStore('readwrite',store=>{
+    for(const {key} of state.archive)store.delete(key)
+   })
    location.reload()
   }catch{$('resetMessage').textContent='This browser blocked the reset.'}
  }

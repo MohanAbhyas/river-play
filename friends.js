@@ -131,7 +131,9 @@ const street=b=>['Preflop','','','Flop','Turn','River'][b.length]
 const directMode=typeof directFriends!=='undefined'
 const seatStorage=directMode?'directSeat':'seat',historyStorage=directMode?'directHistory':'friendsHistory'
 let g=null,room=null,token=friendSession[seatStorage]||(directMode?friendSession.directHostSeat:undefined),loading=false,requesting=false,deadline=0,blindEnd=0
-const params=new URLSearchParams(location.hash.slice(1))
+const publicStart=document.body?.dataset?.event
+if(publicStart)token=publicStart
+const params=new URLSearchParams(publicStart?'':location.hash.slice(1))
 const invitation=directMode?null:params.get('host')||params.get('join')
 if(invitation){
  if(friendSession.invite!==invitation)friendSession.removeItem(seatStorage)
@@ -196,6 +198,7 @@ async function request(op,data={}){
   const isSocial=op==='chat'||op==='react'
   if(isSocial)$('chatStatus').textContent=info.error||''
   if(info.error){
+   if(publicStart&&poll){token=null;location.replace('/');return false}
    if(directMode&&/^(Request timed out|Direct connection lost|Disconnected)/.test(info.error)&&directFriends.sharedGuest()){
     lockGuest()
     return false
@@ -490,7 +493,7 @@ function tournamentInfo(info,rank){
   ${deal.map(x=>'<div class="row spread"><span>'+x.name+' · '+num(x.chips)+'</span><b>'+dollars(x.amount)+'</b></div>').join('')}
   ${vote&&playing?`<div class=row>${vote.yes.includes(me)?'Accepted':'<button class=primary id=acceptDeal>Accept split</button>'}<button id=declineDeal>Keep playing</button></div>`:''}`
  }else if(info.phase==='finished'||info.fast)action=info.fast&&info.phase!=='finished'?'Finishing remaining bot hands…':''
- else if(!s.humans.length)action='<button id=finishBots>Fast-forward bot finish</button>'
+ else if(!publicStart&&!s.humans.length)action='<button id=finishBots>Fast-forward bot finish</button>'
  else if(info.requestDeal)action='ICM offer after this hand'
  else if(info.canOffer&&playing)optional='<button id=offerDeal>Propose ICM split</button>'
  return `<section class=fieldSummary>
@@ -568,7 +571,7 @@ function renderHand(){
  const log=document.querySelector('.match .log');if(log)log.scrollTop=log.scrollHeight
 
 }
-let archive=readFriendData(friendSession[historyStorage],{hands:[]})
+let archive=publicStart?{hands:[]}:readFriendData(friendSession[historyStorage],{hands:[]})
 if(!Array.isArray(archive.hands)||archive.seatToken!==token)archive={hands:[]}
 // One compact settlement per completed Friends entry, shared by same-origin
 // River tabs. No cards, opponents, voices or seat credentials in this record.
@@ -584,7 +587,7 @@ function saveFriendResult(info){
  friendLocal[id]=JSON.stringify([s.entries,place,amount,Date.now(),!!split])
 }
 function rememberHands(info){
- if(info.game)saveFriendResult(info)
+ if(info.game&&!publicStart)saveFriendResult(info)
  if(!info.matchId&&!info.game)return
  const id=info.matchId||'legacy'
  if(archive.id!==id||archive.seatToken!==token||(id==='legacy'&&info.game?.num<archive.hands.at(-1)?.game.num)){
@@ -594,7 +597,7 @@ function rememberHands(info){
  for(const hand of batch){
   if(hand.game.num>(archive.hands.at(-1)?.game.num||0))archive.hands.push(hand)
  }
- if(batch.length){
+ if(batch.length&&!publicStart){
   friendSession[historyStorage]=JSON.stringify(archive)
  }
  $('archiveButton').textContent='Hand history · '+archive.hands.length

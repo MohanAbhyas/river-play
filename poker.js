@@ -12,30 +12,57 @@ function cards(s){
  if(!/^(?:[2-9TJQKA][cdhs])*$/i.test(t))throw Error('Use cards like As Kh')
  return (t.match(/../g)||[]).map(x=>x[0].toUpperCase()+x[1].toLowerCase())
 }
+// Bit r represents rank r (2 through ace). The top five ranks retain the
+// original base-15 encoding, including zero padding for partial boards.
+function highRank(mask){return mask?31-Math.clz32(mask):0}
+function straightHigh(mask){
+ if(mask&16384)mask|=2 // ace also plays low
+ const pairs=mask&(mask<<1)
+ return highRank(pairs&(pairs<<2)&(mask<<4))
+}
+function packRanks(category,a=0,b=0,c=0,d=0,e=0){
+ return ((((category*15+a)*15+b)*15+c)*15+d)*15+e
+}
 function score(cs){
- let n=Array(15).fill(0), flush={}
- for(let c of cs){
-  let r=ranks.indexOf(c[0])+2
-  n[r]++
-  ;(flush[c[1]]??=[]).push(r)
+ let seen=0,pairs=0,trips=0,quads=0
+ let clubs=0,diamonds=0,hearts=0,spades=0
+ let nc=0,nd=0,nh=0,ns=0
+ for(let i=0;i<cs.length;i++){
+  const card=cs[i],bit=1<<(ranks.indexOf(card[0])+2)
+  quads|=trips&bit
+  trips|=pairs&bit
+  pairs|=seen&bit
+  seen|=bit
+  switch(card[1]){
+   case 'c':clubs|=bit;nc++;break
+   case 'd':diamonds|=bit;nd++;break
+   case 'h':hearts|=bit;nh++;break
+   case 's':spades|=bit;ns++;break
+  }
  }
- let rs=n.map((v,i)=>i).filter(i=>n[i]).reverse()
- let f=Object.values(flush).find(a=>a.length>=5)
- function straight(a){
-  for(let i=14;i>=5;i--)if([0,1,2,3,4].every(k=>a.includes(i-k===1?14:i-k)))return i
-  return 0
+ const flush=nc>=5?clubs:nd>=5?diamonds:nh>=5?hearts:ns>=5?spades:0
+ const sf=flush&&straightHigh(flush)
+ if(sf)return packRanks(8,sf)
+ if(quads)return packRanks(7,highRank(quads),highRank(seen^quads))
+ const t=highRank(trips),other=pairs&~(1<<t)
+ if(t&&other)return packRanks(6,t,highRank(other))
+ const straight=straightHigh(seen)
+ if(!flush&&straight)return packRanks(4,straight)
+ if(!flush&&trips){
+  const rest=seen^trips,k=highRank(rest)
+  return packRanks(3,t,k,highRank(rest^(1<<k)))
  }
- const pack=(k,...v)=>[0,1,2,3,4].reduce((x,i)=>15*x+(v[i]||0),k)
- let q=rs.find(i=>n[i]===4),t=rs.find(i=>n[i]===3),p=rs.filter(i=>n[i]>=2&&i!==t)
- if(f&&straight(f))return pack(8,straight(f))
- if(q)return pack(7,q,rs.find(i=>i!==q))
- if(t&&p.length)return pack(6,t,p[0])
- if(f)return pack(5,...f.sort((a,b)=>b-a))
- if(straight(rs))return pack(4,straight(rs))
- if(t)return pack(3,t,...rs.filter(i=>i!==t).slice(0,2))
- if(p.length>=2)return pack(2,p[0],p[1],rs.find(i=>!p.slice(0,2).includes(i)))
- if(p.length)return pack(1,p[0],...rs.filter(i=>i!==p[0]).slice(0,3))
- return pack(0,...rs)
+ if(!flush&&pairs){
+  const p=highRank(pairs),q=highRank(pairs^(1<<p))
+  const rest=seen^(1<<p)
+  if(q)return packRanks(2,p,q,highRank(rest^(1<<q)))
+  const k=highRank(rest)
+  const next=rest&~(1<<k),j=highRank(next)
+  return packRanks(1,p,k,j,highRank(next&~(1<<j)))
+ }
+ const mask=flush||seen,a=highRank(mask),rest=mask&~(1<<a),b=highRank(rest)
+ const lower=rest&~(1<<b),c=highRank(lower),last=lower&~(1<<c),d=highRank(last)
+ return packRanks(flush?5:0,a,b,c,d,highRank(last&~(1<<d)))
 }
 // A five-card rank depends only on the multiset of ranks and whether
 // all suits match. Prime products give each multiset a distinct key.
@@ -168,7 +195,8 @@ function gameAt(format,level){
  return games[(level-1)%games.length]
 }
 function pairPower(h){
- const [a,b]=h.map(c=>ranks.indexOf(c[0])+2).sort((x,y)=>y-x)
+ const x=ranks.indexOf(h[0][0])+2,y=ranks.indexOf(h[1][0])+2
+ const a=Math.max(x,y),b=Math.min(x,y)
  return a/22+b/40+(a===b?.28:h[0][1]===h[1][1]?.065:0)+(a-b===1?.035:0)
 }
 function deal(g,blind,ante=0,draw){
@@ -627,12 +655,11 @@ function shownBand(h,board,categoryOnBoard){
  }
  const category=Math.floor(score(h.concat(board))/15**5)
  const community=categoryOnBoard??Math.floor(score(board)/15**5)
- const top=Math.max(...board.map(c=>ranks.indexOf(c[0])))
- const pair=h[0][0]===h[1][0]
- const matched=h.filter(c=>board.some(b=>b[0]===c[0]))
  if(category<=community)return -1
  if(category>=3||category>=community+2)return 1
- if(pair&&ranks.indexOf(h[0][0])>=top||matched.some(c=>ranks.indexOf(c[0])===top))return 1
+ let top=-1
+ for(const card of board)top=Math.max(top,ranks.indexOf(card[0]))
+ if(h[0][0]===h[1][0]&&ranks.indexOf(h[0][0])>=top||h.some(c=>c[0]===ranks[top]))return 1
  return 0
 }
 // Compare a revealed river hand with legal opposing pairs on *its*
@@ -731,6 +758,20 @@ function aggressionRead(g,seat,street){
 function rivalSpot(street,x,pot){
  return street===0?'blind':street+(x<=pot*.5?'small':'large')
 }
+// A changing opponent can invalidate earlier reads. Public rivals use the
+// last twelve comparable decisions per opponent, street and sizing bucket.
+function recordResponse(g,row,action,expected){
+ const sample={folds:Number(action==='fold'),calls:Number(action==='call'),expected}
+ row.n++
+ for(const k of Object.keys(sample))row[k]+=sample[k]
+ if(!g.expert)return
+ const recent=row.recent??=[]
+ recent.push(sample)
+ if(recent.length<=12)return
+ const old=recent.shift()
+ row.n--
+ for(const k of Object.keys(old))row[k]-=old[k]
+}
 function observeRivals(g){
  if(!g.rivalStats)return
  observeAggression(g)
@@ -763,10 +804,7 @@ function observeRivals(g){
      const profile=g.rivalStats[r.i]??={}
      const key=g.variant+'/multi/'+rivalSpot(street,e.x,e.pot)
      const row=profile[key]??={n:0,folds:0,calls:0,expected:0}
-     row.n++
-     row.expected+=(e.x/(e.pot+e.x))**(1/(remaining-1))
-     if(r.a==='fold')row.folds++
-     if(r.a==='call')row.calls++
+     recordResponse(g,row,r.a,(e.x/(e.pot+e.x))**(1/(remaining-1)))
     }
     if(r.a==='raise')break
    }
@@ -777,10 +815,7 @@ function observeRivals(g){
    const profile=g.rivalStats[reply.i]??={}
    const key=g.variant+'/'+rivalSpot(street,e.x,e.pot)
    const row=profile[key]??={n:0,folds:0,calls:0,expected:0}
-   row.n++
-   row.expected+=e.x/(e.pot+e.x)
-   if(reply.a==='fold')row.folds++
-   if(reply.a==='call')row.calls++
+   recordResponse(g,row,reply.a,e.x/(e.pot+e.x))
   }
   if(e.a==='fold')remaining--
   else unopened=false
@@ -1860,12 +1895,18 @@ function payoutModel(g,seats,behind,pot){
 // Regret matching+ with simultaneous updates. Each public action history
 // has a strategy for each private bucket. River nodes are separate for
 // each public card. Turn decisions cannot condition on a future card.
-function solveTurn(sample,model,pot,cap,sizes,oop,checked,iterations=32){
+function finishDecision(work){
+ let result
+ do{result=work.next()}while(!result.done)
+ return result.value
+}
+function solveTurn(...args){return finishDecision(turnIterations(...args))}
+function* turnIterations(sample,model,pot,cap,sizes,oop,checked,iterations=32){
  const {n,count,deals}=sample,nodes=[]
  function node(player,children){
   const width=children.length
   const vector=()=>new Float64Array(n*width)
-  const v={player,children,width,regret:vector(),delta:vector(),policy:vector(),mean:vector()}
+  const v={player,children,width,regret:vector(),delta:vector(),policy:vector()}
   nodes.push(v)
   return v
  }
@@ -1892,21 +1933,25 @@ function solveTurn(sample,model,pot,cap,sizes,oop,checked,iterations=32){
   return node(player,[pass,...sizes.map(x=>node(1-player,[fold(player,0),finish(x)]))])
  }
  const root=turn(0,checked?finish(0):turn(1,finish(0)))
- for(const v of [root,...root.children.slice(1)])v.average=true
+ for(const v of [root,...root.children.slice(1)])v.mean=new Float64Array(n*v.width)
  // Child values use two independent utilities. ICM games with players
  // sitting out are not zero sum and carry no equilibrium guarantee.
  let u0=0,u1=0
  function walk(v,a,b,k,outcome,r0,r1){
-  if(v.rivers)return walk(v.rivers[k],a,b,k,outcome,r0,r1)
-  if(!v.children){
-   const pay=v.fixed||v.pay[outcome]
-   u0=pay[0];u1=pay[1];return
-  }
   const p=v.player,start=(p?b:a)*v.width,reach=p?r0:r1
   let x=0,y=0
   for(let j=0;j<v.width;j++){
    const q=v.policy[start+j]
-   walk(v.children[j],a,b,k,outcome,p?r0:r0*q,p?r1*q:r1)
+   // With zero opponent reach and zero action probability neither
+   // player's regrets nor the parent value can change on this branch.
+   if(!q&&!reach)continue
+   let child=v.children[j]
+   if(child.rivers)child=child.rivers[k]
+   if(child.children)walk(child,a,b,k,outcome,p?r0:r0*q,p?r1*q:r1)
+   else{
+    const pay=child.fixed||child.pay[outcome]
+    u0=pay[0];u1=pay[1]
+   }
    x+=q*u0;y+=q*u1
    v.delta[start+j]+=reach*(p?u1:u0)
   }
@@ -1914,6 +1959,7 @@ function solveTurn(sample,model,pot,cap,sizes,oop,checked,iterations=32){
   u0=x;u1=y
  }
  for(let t=1;t<=iterations;t++){
+  yield
   for(const v of nodes){
    for(let i=0;i<n*v.width;i+=v.width){
     let total=0
@@ -1922,7 +1968,7 @@ function solveTurn(sample,model,pot,cap,sizes,oop,checked,iterations=32){
      const q=total?v.regret[i+j]/total:1/v.width
      v.policy[i+j]=q
      // Root and immediate call nodes have no earlier own action.
-     if(v.average)v.mean[i+j]+=q*t
+     if(v.mean)v.mean[i+j]+=q*t
     }
    }
   }
@@ -1989,7 +2035,8 @@ function streetStrength(h,board){
   weakPair:!strong&&!over&&!topPair&&(paired||matched.length>0),
   air:!strong&&!paired&&!matched.length,overs:h.filter(c=>rank(c)>top).length}
 }
-function turnPlan(g,h,target,cost){
+function turnPlan(...args){return finishDecision(planIterations(...args))}
+function* planIterations(g,h,target,cost){
  const i=g.actor,seats=cost?[target,i]:[i,target]
  const pot=sum(g.paid)-g.bet[target]-g.bet[i]
  const behind=seats.map(k=>g.stacks[k]+g.bet[k]),cap=Math.min(...behind)
@@ -2003,7 +2050,7 @@ function turnPlan(g,h,target,cost){
  const model=payoutModel(g,seats,behind,pot)
  const deep=model.icm.some(Boolean)&&pot>=4*g.bb
  const sample=turnSample(g,h,seats,deep?7:5,deep?7:5)
- const mix=solveTurn(sample,model,pot,cap,sizes,oop,checked,deep?40:24)
+ const mix=yield* turnIterations(sample,model,pot,cap,sizes,oop,checked,deep?40:24)
  return {sizes,...mix,icm:model.icm[seats.indexOf(i)]}
 }
 // All 990 legal opponent pairs. Grade earlier calls and barrels on
@@ -2090,20 +2137,27 @@ function botDelay(g){
 // available from the board alone and distinguish nut flush draws.
 function drawQuality(h,board){
  if(h.length!==2||board.length<3||board.length>4)return 0
- const all=h.concat(board)
- const flush=h.find(c=>all.filter(v=>v[1]===c[1]).length===4)
- const values=new Set(all.map(c=>ranks.indexOf(c[0])+2))
- if(values.has(14))values.add(1)
- const outs=new Set()
- for(let low=1;low<=10;low++){
-  const run=[low,low+1,low+2,low+3,low+4]
-  const missing=run.filter(v=>!values.has(v))
-  if(!missing.length)return 0
-  if(missing.length===1&&board.filter(c=>run.includes(ranks.indexOf(c[0])+2)||low===1&&c[0]==='A').length<4)
-   outs.add(missing[0]===1?14:missing[0])
+ const s=h[0][1],t=h[1][1]
+ let suited=s===t?2:1,other=1,community=0
+ for(const card of board){
+  community|=1<<(ranks.indexOf(card[0])+2)
+  if(card[1]===s)suited++
+  if(card[1]===t)other++
  }
- const nut=flush&&h.some(c=>c[1]===flush[1]&&c[0]==='A')
- return Math.min(1.5,(flush?(nut?1.1:.85):0)+Math.min(2,outs.size)*.42)
+ const flush=suited===4?s:s!==t&&other===4?t:null
+ let values=community|(1<<(ranks.indexOf(h[0][0])+2))|(1<<(ranks.indexOf(h[1][0])+2))
+ if(values&16384)values|=2
+ let outs=0
+ for(let run=62;run<=31<<10;run<<=1){
+  const missing=run&~values
+  if(!missing)return 0
+  if(missing&(missing-1))continue
+  // Count board cards individually, including repeated ranks.
+  if(board.length===4&&board.every(c=>run&(c[0]==='A'?16386:1<<(ranks.indexOf(c[0])+2))))continue
+  outs|=missing===2?16384:missing
+ }
+ const nut=flush&&h.some(c=>c[1]===flush&&c[0]==='A')
+ return Math.min(1.5,(flush?(nut?1.1:.85):0)+(outs&(outs-1)?2:outs?1:0)*.42)
 }
 function streetDelay(visible,locked){
  return locked?({3:2150,4:2550,5:3600})[visible]:1150
@@ -2274,7 +2328,8 @@ function jamShare(h,raises,late,width){
  }
  return share/total
 }
-function bot(g){
+function bot(g){return finishDecision(botDecision(g))}
+function* botDecision(g){
  const i=g.actor,hand=g.hole[i],{cost,raise,min,max}=options(g)
  const pairs=hand.length===3?hand.map((_,k)=>hand.filter((_,j)=>k!==j)):null
  let pick=0
@@ -2500,15 +2555,15 @@ function bot(g){
   const exact=river&&live===2&&h.length===2&&!sidePot&&cost&&!cheap?
    riverRange(g,h,opponents[0],cost,pot,facingRaise):null
   const field=live>2&&g.variant==='holdem'&&!cheap&&!sidePot?
-   fieldEquity(g,h,opponents,river?192:72):null
+   fieldEquity(g,h,opponents,g.expert?(river?768:288):river?192:72):null
   const equity=field?field.equity:exact?exact.equity:
-   cheap||sidePot?callShare(g,h,opponents,cost,pot):botEquity(h,g.board,g.events,opponents)
+   cheap||sidePot?callShare(g,h,opponents,cost,pot):botEquity(h,g.board,g.events,opponents,g.expert?384:undefined)
 
   const inPosition=opponents.every(j=>!g.stacks[j]||g.acted[j]!==null)
   // Personality and future betting risk fade as the price falls.
   const scale=Math.min(1,Math.max(0,(price-.12)/.2))
   const risk=(river||cost===g.stacks[i]?0:.045)+(facingRaise?.10:0)+(price>.32?.08:0)
-  defend=equity>=price+scale*(risk-sticky*.35+(Math.random()-.5)*.06)
+  defend=equity>=price+scale*(risk-sticky*.35+(Math.random()-.5)*(g.expert?.01:.06))
   const wet=!river&&boardPressure(g.board)
   const headsUp=h.length===2&&!river&&live===2
   const draw=headsUp?drawQuality(h,g.board):0
@@ -2568,7 +2623,7 @@ function bot(g){
   if(g.board.length===4&&live===2&&h.length===2&&(!g.variant||g.variant==='holdem')&&
      !sidePot&&!cheap&&!facingRaise&&!read&&g.stacks[target]&&raise){
    const prize=g.contest?.prizes[1]&&botGoals.get(g.contest.names[i])==='prize'
-   const plan=(!cost||!attack)&&chance(prize?.78:.64)&&turnPlan(g,h,target,cost)
+   const plan=(!cost||!attack)&&chance(prize?.78:.64)&&(yield* planIterations(g,h,target,cost))
    if(plan){
     if(!cost){
      const roll=Math.random()
