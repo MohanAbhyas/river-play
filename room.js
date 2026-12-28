@@ -403,17 +403,20 @@ class Room{
  turnId(){
   return this.phase==='turn'?[this.generation||0,this.splitChild?2:1,this.game.num,this.game.events.length,this.game.discards?.length||0,this.game.actor].join('/'):''
  }
- dealTable(g,level,bb){
+ dealTable(g,level,bb,now){
   if(this.adaptive)g.rivalStats??=[]
   g.variant=roomEngine.gameAt(this.format,level+1)
   const ante=this.anteMode==='bba'?'bba':this.anteMode!=='off'&&level>=2?Math.round(bb/10):0
   roomEngine.deal(g,bb,ante,roomRandomInt)
+  const next=roomBlinds[level+1]||bb,bba=ante==='bba'
+  g.blindClock={left:(level+1)*this.seconds-(now-this.started)/1000,next,bba,ante:bba?0:ante,
+   nextAnte:!bba&&this.anteMode!=='off'&&level>=1?Math.round(next/10):0}
   roomEngine.prepareContest(g,g===this.side?g.names:this.names,this.prizes||[],[],g===this.side?2:this.number||1)
  }
  dealSide(now){
   const level=this.level(now),bb=roomBlinds[level]
   this.side.initial=this.side.stacks.slice()
-  this.dealTable(this.side,level,bb)
+  this.dealTable(this.side,level,bb,now)
   this.side.deadline=now+1100
  }
  tickSide(now){
@@ -470,7 +473,7 @@ class Room{
   this.revealId=roomKey()
   g.shown={}
   this.initial=g.stacks.slice()
-  this.dealTable(g,level,bb)
+  this.dealTable(g,level,bb,now)
   this.visible=0;this.set('deal',now,1600)
  }
  isHuman(seat){return this.seats.indexOf(seat)<this.players.length&&this.seats.includes(seat)}

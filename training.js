@@ -679,7 +679,7 @@ function finalistReview(report){
     'Review which hands you take to showdown with that size. Include both value bets and credible bluffs.'],
    catchPrice:['The bot weighed possible value hands and missed draws against a '+pct(r.price)+' chip price'+(Math.abs(r.threshold-r.price)>.001?' and a '+pct(r.threshold)+' payout-adjusted threshold.':'.'),
     'Identify draws that missed. Which bluffs or value hands are less likely because of the cards in your hand?'],
-   overcall:['With two opponents all in, the bot compared simulated payouts for calling and folding, including side pots.',
+   overcall:['With multiple opponents all in, the bot compared simulated payouts for calling and folding, including side pots.',
     'Separate the main pot from the side pot. Check who can bust first and which pots you can win.'],
    risk:['The bot declined a large preflop raise because a covering opponent put too much of its payout equity at risk.',
     'Compare the value of waiting with the blinds and antes you will pay. A medium stack may release hands a shorter stack would play.'],

@@ -123,6 +123,8 @@ function startRound(t,f){
  const level=blindInfo(f)
  t.variant=gameAt(f.format,f.level)
  deal(t,level.bb,f.antes==='bba'?'bba':level.ante)
+ const next=blindInfo(f,f.level+1),bba=f.antes==='bba'
+ t.blindClock={left:f.seconds-f.elapsed,next:next.bb,bba,ante:bba?0:level.ante,nextAnte:bba?0:next.ante}
 }
 function tablesOf(home){return [home,...home.field.others]}
 function fieldCount(t){return t.stacks.filter(v=>v>0).length}

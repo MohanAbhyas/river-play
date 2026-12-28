@@ -173,6 +173,7 @@ function pairPower(h){
 }
 function deal(g,blind,ante=0,draw){
  delete g.contest
+ delete g.blindClock
  g.num++
  g.predictions={}
  g.bb=blind??Math.min(2560,20*2**Math.floor((g.num-1)/(g.level||8)))
@@ -355,7 +356,7 @@ function finishValue(g,stacks){
  const tied=busted.filter(k=>start(k)===start(i)).length
  return sum(prizes.slice(first,first+tied))/tied
 }
-// Price a closing overcall against two all-ins. Use the same sampled
+// Price a closing overcall against two to four all-ins. Use the same sampled
 // holdings and runout for folding and calling. Cache payout calculations
 // by resulting stacks (including side pots, odd chips and tied hands).
 function overcallValue(g,h,opponents,cost,trials=192){
@@ -406,7 +407,7 @@ function tournamentChoice(g,h,action,to,cost,pot,opponents){
  if(remaining<3||remaining>Math.max(15,c.prizes.length+2))return action
  if(h.length===2&&g.board.length===5&&score(g.board)===royalFlushScore)return action
  const stack=g.stacks[i],j=opponents[0]
- if(cost&&remaining<=10&&opponents.length===2&&opponents.every(k=>!g.stacks[k])&&
+ if(cost&&remaining<=10&&opponents.length>=2&&opponents.length<=4&&opponents.every(k=>!g.stacks[k])&&
     h.length===2&&g.variant==='holdem'&&cost>=stack*.15){
   const {call,fold}=overcallValue(g,h,opponents,cost)
   // Keep the original mixed decision inside a narrow sampling margin.
@@ -753,6 +754,23 @@ function observeRivals(g){
   if(e.a==='post')continue
   const street=e.b.length
   const steal=!street&&unopened&&e.i===sb&&reply?.i===bb&&e.to<=3*g.bb
+  if(remaining>2&&street&&e.a==='raise'&&!e.cost&&e.stack>e.x){
+   // Track each response to the initial bet until the price changes.
+   for(let m=k+1;m<g.events.length;m++){
+    const r=g.events[m]
+    if(r.b.length!==street||r.i===e.i)break
+    if(!r.timeout&&r.cost>0&&r.cost<r.stack){
+     const profile=g.rivalStats[r.i]??={}
+     const key=g.variant+'/multi/'+rivalSpot(street,e.x,e.pot)
+     const row=profile[key]??={n:0,folds:0,calls:0,expected:0}
+     row.n++
+     row.expected+=(e.x/(e.pot+e.x))**(1/(remaining-1))
+     if(r.a==='fold')row.folds++
+     if(r.a==='call')row.calls++
+    }
+    if(r.a==='raise')break
+   }
+  }
   if(remaining===2&&e.a==='raise'&&(steal||street&&!e.cost)&&e.pot>0&&
      reply&&reply.i!==e.i&&reply.b.length===street&&!reply.timeout&&
      reply.cost>0&&reply.cost<reply.stack&&e.stack>e.x){
@@ -768,8 +786,8 @@ function observeRivals(g){
   else unopened=false
  }
 }
-function rivalAdjustment(g,seat,x,pot){
- const key=g.variant+'/'+rivalSpot(g.board.length,x,pot)
+function rivalAdjustment(g,seat,x,pot,multi=false){
+ const key=g.variant+(multi?'/multi/':'/')+rivalSpot(g.board.length,x,pot)
  const row=g.rivalStats?.[seat]?.[key]
  if(!row||row.n<4)return 0
  // Shrink small samples and ignore differences under ten percentage points.
@@ -1680,8 +1698,14 @@ function shortOpen(g,hand){
   return prizeEquity([x,y,...rest],c.prizes)
  }
  // Approximate folding the unopened hand by awarding the blinds to BB.
- const fold=value(i,bb,size,behind[bb]+free)
- const steal=value(i,bb,size+free,behind[bb])-fold
+ // Discount waiting by a fraction of the projected forced posts.
+ // Reconstruct pre-shove stacks so callers see the same opening policy.
+ const wait=value(i,bb,size,behind[bb]+free)
+ const winBlinds=value(i,bb,size+free,behind[bb])
+ const burden=blindBurden(g,i,size)
+ const discount=icm&&botGoals.get(c.names[i])!=='title'?.35:1
+ const fold=wait-(winBlinds-wait)*Math.min(.12,burden*.32)*discount
+ const steal=winBlinds-fold
  const pay=rivals.map(j=>{
   const risk=Math.min(size,stacks[j]),extra=free-paid[j]
   const total=size+stacks[j]+extra
@@ -2085,6 +2109,88 @@ function headsUpPlan(g,h,depth,raises,price,aggression,bluff,threshold){
   return {defend,attack,size:depth<=36?Infinity:g.high*2.15}
  }
 }
+// Estimate forced posts through the next BB, assuming unchanged seating
+// and 25 seconds per hand (the same cadence as solo simulated completion).
+function blindBurden(g,i,stack=g.stacks[i]){
+ const clock=g.blindClock
+ if(!clock||g.order.length<3)return 0
+ const n=g.order.length,pos=g.order.indexOf(i),hands=(pos-2+n)%n||n
+ const bb=hands*25>=clock.left?clock.next:g.bb
+ let chips=bb*(clock.bba?2:1)
+ for(let k=1;k<=hands;k++)chips+=k*25>=clock.left?clock.nextAnte:clock.ante
+ return Math.min(1,chips/stack)/hands
+}
+
+// Sample hands before runouts. Test prior calls and barrels on the board
+// where they happened, so missed draws stay in the river distribution.
+function fieldEquity(g,h,seats,trials=96){
+ const pool=deck().filter(c=>!h.includes(c)&&!g.board.includes(c))
+ const lines=seats.map(i=>g.events.filter(e=>e.i===i&&(e.a==='raise'||e.a==='call'&&e.cost))
+  .map(e=>({e,width:!e.b.length&&e.a==='raise'?aggressionRead(g,i,0):0})))
+ const river=g.board.length===5,hero=river&&score(h.concat(g.board))
+ const rows=[]
+ let equity=0
+ for(let t=0;t<trials;t++){
+  let left=pool.length
+  function take(){
+   const k=Math.floor(Math.random()*left),card=pool[k]
+   pool[k]=pool[--left];pool[left]=card
+   return card
+  }
+  const hands=lines.map(line=>{
+   for(let attempt=0;;attempt++){
+    const pair=[take(),take()]
+    let weight=1
+    for(const {e,width} of line){
+     if(!e.b.length){
+      if(pair[0][0]!==pair[1][0]&&pairPower(pair)<(e.a==='raise'?.74-width*.12:.61))weight*=.28
+     }else{
+      const band=shownBand(pair,e.b)
+      if(band<0)weight*=drawQuality(pair,e.b)?.78:e.a==='raise'?.24:.12
+      else if(!band&&e.x>e.pot*.65)weight*=.55
+     }
+    }
+    if(attempt===7||Math.random()<weight)return pair
+    left+=2
+   }
+  })
+  const board=g.board.slice()
+  while(board.length<5)board.push(take())
+  const mine=hero||score(h.concat(board)),others=hands.map(pair=>score(pair.concat(board)))
+  if(river)rows.push(others)
+  if(mine>=Math.max(...others))equity+=1/(1+others.filter(x=>x===mine).length)
+ }
+ return {equity:equity/trials,rows,hero}
+}
+
+// Last to act on the river. Compare checking with two bet sizes on
+// identical deals. Model stronger hands calling first, without reraises.
+// Cap at the shortest stack so every simulated caller can match the bet.
+function riverWager(g,seats,pot,min,max,field){
+ const cap=Math.min(max,...seats.map(i=>g.stacks[i]))
+ if(cap<min)return 0
+ const ranksBySeat=seats.map((_,k)=>field.rows.map(row=>row[k]).sort((a,b)=>a-b))
+ let best=pot*(field.equity+.035),size=0
+ for(const fraction of [.36,.88]){
+  const bet=Math.min(cap,Math.max(min,Math.round(pot*fraction)))
+  const cuts=seats.map((i,k)=>{
+   const read=rivalAdjustment(g,i,bet,pot,true)
+   const fold=Math.min(.93,Math.max(.18,(bet/(bet+pot))**(1/seats.length)+read*.22))
+   return ranksBySeat[k][Math.floor(fold*field.rows.length)]
+  })
+  let total=0
+  for(const row of field.rows){
+   const calls=row.filter((rank,k)=>rank>=cuts[k])
+   if(!calls.length)total+=pot
+   else if(Math.max(...calls)>field.hero)total-=bet
+   else total+=(pot+bet*(1+calls.length))/(1+calls.filter(x=>x===field.hero).length)-bet
+  }
+  const gain=total/field.rows.length
+  if(gain>best){best=gain;size=bet}
+ }
+ return size
+}
+
 function bot(g){
  const i=g.actor,hand=g.hole[i],{cost,raise,min,max}=options(g)
  const pairs=hand.length===3?hand.map((_,k)=>hand.filter((_,j)=>k!==j)):null
@@ -2161,7 +2267,8 @@ function bot(g){
    // and defend the closing blind more widely against late steals.
    if(!raises){
     const base=live===2?.49:late?.60:live<=4?.68:.77
-    const entry=base+(threshold-.66)*.43+(Math.random()-.5)*.07
+    const urgency=firstIn&&depth<=18?blindBurden(g,i):0
+    const entry=base-Math.min(.055,urgency*.22)+(threshold-.66)*.43+(Math.random()-.5)*.07
     defend=(late||live===2?power:strength)>=entry+Math.min(.08,callers*.025)||pair&&(a>=6||late||live<=4)||
      suited&&effective>=18&&a-b===1&&a>=(late?6:9)
    }else if(!committed&&raises===1){
@@ -2267,7 +2374,9 @@ function bot(g){
   // losing from equity, since the best possible hand can still chop.
   const exact=river&&live===2&&h.length===2&&!sidePot&&cost&&!cheap?
    riverRange(g,h,opponents[0],cost,pot,facingRaise):null
-  const equity=exact?exact.equity:
+  const field=live>2&&g.variant==='holdem'&&!cheap&&!sidePot?
+   fieldEquity(g,h,opponents,river?192:72):null
+  const equity=field?field.equity:exact?exact.equity:
    cheap||sidePot?callShare(g,h,opponents,cost,pot):botEquity(h,g.board,g.events,opponents)
 
   const inPosition=opponents.every(j=>!g.stacks[j]||g.acted[j]!==null)
@@ -2293,6 +2402,19 @@ function bot(g){
   const canBluff=!cheap&&!facingRaise&&opponents.every(j=>g.stacks[j]>0)&&g.stacks[i]>cost+pot*.45
   attack=value?chance(.56+aggression*.36):
    canBluff&&(equity<.25||semiBluff)&&chance(bluffChance*(cost?.18:semiBluff?1.6:1))
+  if(field){
+   const behind=opponents.filter(j=>g.stacks[j]&&g.acted[j]!==g.high).length
+   if(cost&&behind&&cost<g.stacks[i]&&equity<price+Math.min(.09,.03*behind))defend=false
+   if(!value){
+    const strongDraw=drawQuality(h,g.board)>=.84
+    if(!strongDraw||cost||behind>1)attack=false
+   }
+   if(river&&!cost&&inPosition&&raise&&opponents.every(j=>g.stacks[j])){
+    size=riverWager(g,opponents,pot,min,max,field)
+    attack=size>0
+    planned=true
+   }
+  }
   if(headsUp&&raise&&!read&&!cheap&&!sidePot&&g.stacks[target]){
    // Check to the aggressor frequently, then mix value and draw
    // check-raises. Keep medium showdown hands in the checking range.
