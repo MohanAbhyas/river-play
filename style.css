@@ -814,3 +814,7 @@ button:not(:disabled):not(.rack):active,summary:active,a.hostLink:active{
  #handGuide summary small{display:block;margin:5px 0 0 20px}
  #handGuide li{gap:8px}
 }
+
+/* Land the chips and folded cards before the next Friends turn. */
+#content .room .chip:not(.wonChip),#content .room .acted .hands,
+#content .room .folded.acted:not(.hero) .pockets{animation-duration:.48s}

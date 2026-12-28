@@ -143,7 +143,7 @@ if(invitation){
 function notice(msg){$('network').textContent=msg}
 // Require a host response sent after the last interruption. An old queued
 // reply can arrive immediately on wake, before the current turn is known.
-let syncEpoch=0,awaitingSync=false
+let friendsPoll,syncEpoch=0,awaitingSync=false
 function lockGuest(){
  if(!directMode||!token||!room||!directFriends.sharedGuest())return
  syncEpoch++
@@ -190,7 +190,7 @@ async function request(op,data={}){
  else requesting=true
  try{
   const sent=performance.now()
-  const message={op,reading:playingAction&&speaking?playingAction:null,soundRev:sharedSounds.rev,rev:awaitingSync?undefined:room?.rev,turn:room?.turn,token,matchId:archive.id,after:archive.hands.length,...data}
+  const message={op,soundRev:sharedSounds.rev,rev:awaitingSync?undefined:room?.rev,turn:room?.turn,token,matchId:archive.id,after:archive.hands.length,...data}
   const info=directMode?await directFriends.call(message):await (await fetch('/table',{
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(message),signal:AbortSignal.timeout(5000)
   })).json()
@@ -235,6 +235,7 @@ async function request(op,data={}){
   }
   receiveSounds(info.sounds)
   updateTime(info.level)
+  scheduleFriendsPoll()
   if(room?.phase==='finished'&&(info.completed?.length||0)<50)scheduleFriendsReview()
   return true
  }catch(e){
@@ -443,7 +444,7 @@ function relative(info){
  const ids=rotate(a.stacks.map((_,i)=>i))
  names.fill('')
  rotate(info.names).forEach((name,i)=>names[i]=name)
- return {...a,shownSeats:(info.shown||[]).map(index),watching:info.watching,online:true,finalTable:!!info.field?.final,ids,voiceKeys:info.names.map(x=>'friend:'+x),
+ return {...a,speed:publicStart?1:1.5,shownSeats:(info.shown||[]).map(index),watching:info.watching,online:true,finalTable:!!info.field?.final,ids,voiceKeys:info.names.map(x=>'friend:'+x),
   discardSeats:a.discardSeats?.map(index),stacks:rotate(a.stacks),hole:rotate(a.hole),out:rotate(a.out),awards:a.awards&&rotate(a.awards),
   button:index(a.button),actor:index(a.actor),order:a.order.map(index),events:a.events.map(e=>({...e,i:index(e.i)}))}
 }
@@ -684,5 +685,21 @@ setupFriendsChat()
 if(directMode)directFriends.setup()
 else if(token)request('poll')
 else entry()
-setInterval(()=>{if(token&&(!directMode||directFriends.ready()))request('poll')},500)
+// The host advances the table on requests. Aim one poll at each phase
+// boundary instead of rounding every transition up to another 500 ms.
+function scheduleFriendsPoll(){
+ clearTimeout(friendsPoll)
+ let delay=500
+ if(!publicStart&&room?.game&&room.phase!=='finished'&&!room.vote){
+  const left=deadline-performance.now()
+  if(left>0&&left<=600)delay=Math.max(50,left+8)
+  else if(room.phase==='turn'&&!room.choices)delay=250
+ }
+ friendsPoll=setTimeout(()=>{
+  // Keep a retry scheduled even on disconnection or a rejected action.
+  scheduleFriendsPoll()
+  if(token&&(!directMode||directFriends.ready()))request('poll')
+ },delay)
+}
+scheduleFriendsPoll()
 setInterval(()=>updateTime(),250)

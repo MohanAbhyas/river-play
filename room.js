@@ -432,7 +432,7 @@ class Room{
    return
   }
   roomEngine.bot(side)
-  side.deadline=now+(side.done?4400:500+roomEngine.botDelay(side))
+  side.deadline=now+(side.done?2400:520+Math.min(750,roomEngine.botDelay(side)))
   if(side.done){
    roomEngine.collectBotPots(this.botBook,side)
    roomEngine.observeRivals(side)
@@ -465,8 +465,9 @@ class Room{
  set(phase,now,delay){
   if(phase==='action'){
    this.actionId=roomKey()
-   this.audioLimit=now+8000
-   delay=Math.max(delay,1150)
+   // Speech belongs to each device. A slow or suspended voice must
+   // never extend the shared clock, even for clients on an older build.
+   if(this.publicEvent)delay=Math.max(delay,1150)
   }
   this.phase=phase;this.deadline=now+delay;this.revision++
  }
@@ -476,7 +477,7 @@ class Room{
   g.shown={}
   this.initial=g.stacks.slice()
   this.dealTable(g,level,bb,now)
-  this.visible=0;this.set('deal',now,1600)
+  this.visible=0;this.set('deal',now,this.publicEvent?1600:1100)
  }
  isHuman(seat){return this.seats.indexOf(seat)<this.players.length&&this.seats.includes(seat)}
  proceed(now,book=this.botBook){
@@ -485,9 +486,13 @@ class Room{
    return this.set('showdown',now,1700)
   if(this.visible<g.board.length){
    this.visible=this.visible?this.visible+1:3
-   return this.set('street',now,roomEngine.streetDelay(this.visible,g.done))
+   return this.set('street',now,g.done||this.publicEvent?roomEngine.streetDelay(this.visible,g.done):550)
   }
-  if(!g.done)return this.set('turn',now,this.isHuman(g.actor)?30000:roomEngine.botDelay(g))
+  if(!g.done){
+   if(this.isHuman(g.actor))return this.set('turn',now,30000)
+   const think=roomEngine.botDelay(g)
+   return this.set('turn',now,this.publicEvent?think:Math.min(750,think))
+  }
   if(book)roomEngine.collectBotPots(book,g)
   roomEngine.observeRivals(g)
   const alive=g.order.filter(i=>g.stacks[i])
@@ -495,7 +500,11 @@ class Room{
   const sideRemaining=this.split?.liveCount()??this.externalLive??(this.side?(this.side.done?this.side.stacks.filter(Boolean).length:this.side.order.length):0)
   for(const i of out)this.places[i]=alive.length+sideRemaining+1+out.filter(j=>this.initial[j]>this.initial[i]).length
   if(alive.length===1&&!this.side&&!this.split&&!this.splitChild){this.ended=now;this.places[alive[0]]=1;this.set('finished',now,0)}
-  else this.set('award',now,4400)
+  else{
+   // Preserve the reveal window before separate host/guest tables merge.
+   const separate=this.split||this.splitChild&&!this.fieldChild
+   this.set('award',now,this.publicEvent||separate?4400:this.visible===5?2800:2200)
+  }
   // Archive the same filtered cards each seat actually saw.
   this.players.forEach((player,i)=>{
    if(this.split&&i===1)return
@@ -854,12 +863,6 @@ function tickTournament(r,msg,now){
    r.tick(r.fastTime)
   }
   return
- }
- if(msg.reading&&r.players.some(p=>p.token===msg.token)){
-  const viewer=r.index(msg.token)
-  const table=r.fieldGames?r.fieldLocation(viewer)||r.fieldGames[0]:r.split&&viewer===1?r.split:r
-  if(table.phase==='action'&&msg.reading===table.actionId)
-   table.deadline=Math.max(table.deadline,Math.min(now+850,table.audioLimit))
  }
  r.tick(now)
  if(r.requestDeal)offerSplit(r,now)
