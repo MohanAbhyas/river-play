@@ -632,3 +632,34 @@ function leaveGame(){
   g=null;paused=false;save();table()
  }else schedule()
 }
+
+// Keep the reference outside the changing table so it stays open between hands.
+function pokerHandGuide(){
+ const examples=[
+  ['Royal flush','As Ks Qs Js Ts','Ace through ten, all in one suit.'],
+  ['Straight flush','9h 8h 7h 6h 5h','Five consecutive cards of one suit.'],
+  ['Four of a kind','Qc Qd Qh Qs 4c','Four cards of the same rank.'],
+  ['Full house','8s 8d 8c Kh Kd','Three of a kind plus a pair.'],
+  ['Flush','Ad Jd 8d 5d 2d','Five cards of one suit.'],
+  ['Straight','Tc 9h 8s 7d 6c','Five consecutive ranks.'],
+  ['Three of a kind','7h 7s 7d Ac 4d','Three cards of the same rank.'],
+  ['Two pair','Js Jd 5h 5c 2s','Two different pairs.'],
+  ['One pair','Kh Kc 9d 6s 3c','Two cards of the same rank.'],
+  ['High card','As Qh 9c 6d 3s','No pair or better. Compare the highest cards first.']
+ ]
+ const suits={s:['♠','spades'],c:['♣','clubs'],h:['♥','hearts'],d:['♦','diamonds']}
+ const ranks={A:'ace',K:'king',Q:'queen',J:'jack',T:'10'}
+ const rows=examples.map(([name,hand,tip],i)=>{
+  const faces=hand.split(' ').map(([r,s])=>{
+   const [symbol,suit]=suits[s]
+   return `<span class="guideFace ${suit}" role=img aria-label="${ranks[r]||r} of ${suit}">${r==='T'?'10':r}${symbol}</span>`
+  }).join('')
+  return `<li><span class=guideRank>${i+1}</span><div><b>${name}</b><div class=guideCards>${faces}</div><p>${tip}</p></div></li>`
+ }).join('')
+ return `<details id=handGuide open><summary>Poker hand rankings <small>Strongest to weakest</small></summary>
+ <p>In Texas Hold’em, make your best five cards using the board and zero, one or both of your cards. In Omaha, use exactly two of your cards and three from the board.</p>
+ <ol>${rows}</ol>
+ <p><b>Aces</b> can be high (10–J–Q–K–A) or low (A–2–3–4–5). Suits are equal.</p>
+ <p><b>Ties</b> go to the higher ranks in the combination, then to the highest remaining cards in the best five. Identical best hands split the pot.</p></details>`
+}
+document.querySelector?.('footer')?.insertAdjacentHTML?.('beforebegin',pokerHandGuide())

@@ -796,3 +796,21 @@ button:not(:disabled):not(.rack):active,summary:active,a.hostLink:active{
 #endTable .row input{width:110px}
 #endgame select{max-width:100%}
 #endgame label{max-width:100%;min-width:0}
+
+/* Always available below the table, outside the live action updates. */
+#handGuide{max-width:1110px;margin:24px auto;width:calc(100% - 32px);content-visibility:auto;contain-intrinsic-size:auto 800px}
+#handGuide summary{font:normal 25px Georgia;color:#fff6e3}
+#handGuide summary small{display:inline-block;margin-left:10px;text-transform:uppercase;color:#e5c387}
+#handGuide p{font-size:14px;margin:10px 0 0}
+#handGuide ol{display:grid;grid-template:repeat(5,auto)/repeat(2,minmax(0,1fr));grid-auto-flow:column;gap:0 32px;padding:0;list-style:none}
+#handGuide li{display:flex;gap:12px;border-top:1px solid var(--edge);padding:14px 0}
+#handGuide li p{margin:5px 0 0}
+.guideRank{font:600 13px/26px system-ui;text-align:center;color:var(--mint);border:1px solid #457264;border-radius:50%;width:28px;height:28px;flex:none}
+.guideCards{display:flex;gap:5px;margin-top:6px}
+.guideFace{display:grid;place-items:center;width:clamp(33px,9vw,43px);height:1.95em;border-radius:5px;background:#fffaf0;color:#112831;font:bold clamp(16px,4.5vw,20px) Georgia}
+.guideFace:is(.diamonds,.hearts){color:#b42440}
+@media(max-width:760px){
+ #handGuide ol{display:block}
+ #handGuide summary small{display:block;margin:5px 0 0 20px}
+ #handGuide li{gap:8px}
+}
