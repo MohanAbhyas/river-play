@@ -244,16 +244,42 @@ function layoutPicker(){
  <input type=radio name=finalLayout value="${id}" ${id===selected?'checked':''} onchange="setAppearance('layout',this.value)">
  <span><i data-finish="${id}" aria-hidden=true></i>${name}</span></label>`).join('')}</fieldset>`
 }
+// Static artwork shares the selected table's felt and metal finishes.
+function welcomeArt(){
+ const card=(angle,x,ink,suit)=>`<g transform="translate(${x} 110) rotate(${angle})" fill="${ink}">
+ <rect x="-60" y="-84" width="120" height="168" rx="10" fill="url(#ivory)" stroke="#e1c99d"/>
+ <rect x="-55" y="-79" width="110" height="158" rx="7" fill="none" stroke="#ceb585"/>
+ ${[0,180].map(turn=>`<g transform="rotate(${turn})"><text x="-41" y="-54" font-size="23">A</text>
+ <use href="#${suit}" transform="translate(-41 -43) scale(.22)"/></g>`).join('')}
+ <use href="#${suit}"/></g>`
+ const chip=(x,y,base,edge)=>`<g transform="translate(${x} ${y}) scale(1 .78)">
+ <circle cy="7" r="33" fill="var(--rim)"/>
+ <circle r="33" fill="${base}" stroke="${edge}"/>
+ <circle r="29" stroke="${edge}" stroke-width="8" stroke-dasharray="11 11.78" fill="none"/>
+ <circle r="22" stroke="${edge}" fill="none"/>
+ <circle r="19" stroke="${edge}" stroke-dasharray="2 3" fill="none"/>
+ <use href="#aceSpade" transform="scale(.42)" fill="${edge}"/></g>`
+ return `<div class=welcomeArt aria-hidden=true><svg viewBox="0 0 340 260" text-anchor="middle" font-family="Georgia,serif" font-weight="bold">
+ <defs>
+ <linearGradient id="ivory" x2=".8" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#f8eed7"/></linearGradient>
+ <path id="aceHeart" d="M0 28C-4 20-32 4-32-12C-32-33-8-35 0-19C8-35 32-33 32-12C32 4 4 20 0 28Z"/>
+ <path id="aceSpade" d="M0-35C-5-24-33-9-33 7C-33 25-11 28-3 13Q-4 27-15 32H15Q4 27 3 13C11 28 33 25 33 7C33-9 5-24 0-35Z"/>
+ </defs>
+ ${card(-16,119,'#b2383d','aceHeart')}${card(12,218,'#14292c','aceSpade')}
+ ${chip(93,201,'var(--felt)','var(--metal)')}${chip(93,193,'var(--felt)','var(--metal)')}
+ ${chip(93,185,'var(--felt)','var(--metal)')}${chip(152,214,'var(--metal)','var(--shade)')}
+ </svg></div>`
+}
 function lobby(){
  syncNames()
  const intro=selectedSeriesEvent?title('RIVER  /  CIRCUIT','Take your seat'):`<div class=welcome>
- <div><small>TOURNAMENT STUDIO &nbsp; / &nbsp; PLAY CHIPS</small><h1>Take your seat</h1>
- <p>9 seats · 3 minute levels · Play chips</p>
+ <div><small>PLAY CHIPS</small><h1>Take your seat</h1>
+ <p>9 seats · 3-minute levels</p>
  <div class="two quickOptions"><label>GAME<select id=quickGame>${gameOptions()}</select></label>
  <label>ANTE<select id=quickAnte>${antePicker()}</select></label></div>
- <div class=row><button class=primary id=quickPlay onclick="quickStart()">Quick play · Free →</button>
+ <div class=row><button class=primary id=quickPlay onclick="quickStart()">Quick play →</button>
  ${btn('Play with a friend','page(8)')}${state.hands.length?btn('My training plan','page(11)'):btn('Learn the basics','page(1)')}</div></div>
- <div class=welcomeArt aria-hidden=true><i>A<span>♠</span></i><i>K<span>♥</span></i></div></div>`
+ ${welcomeArt()}</div>`
  main.innerHTML=intro+layoutPicker()+(selectedSeriesEvent?'':endgamePanel())+`
  ${selectedSeriesEvent?'':'<button class="phoneToggle customToggle" aria-expanded="false" aria-controls="customSetup" onclick="togglePhone(this)">Custom tournament</button>'}
  <div id=customSetup><div class="eventHeader row spread"><h2>Custom tournament</h2><div class=row><button onclick="setPreset(0)">Single table</button><button onclick="setPreset(1)">Turbo MTT</button><button onclick="setPreset(2)">Deep stack</button><button class=jumpSetup onclick="document.getElementById('fieldSize').focus()">Settings ↓</button></div></div>
