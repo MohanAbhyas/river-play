@@ -1049,12 +1049,15 @@ const colomboDays=[
 function colomboDay(now=Date.now()){
  return Math.floor((now+330*60000-colomboStart)/86400000)
 }
-function showColombo(day,answer){
+function showColombo(day){
  const today=colomboDay(),root=$('colombo')
  const date=i=>new Date(colomboStart+i*86400000).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'})
  const done=Array.isArray(state.colomboDone)?state.colomboDone:[]
  if(day==null)day=Math.min(19,Math.max(0,today))
- const [name,minutes,task,question,choices,key,reason,spot]=colomboDays[day]
+ const [name,minutes,task]=colomboDays[day]
+ const session=state.campSessions?.[day],reviews=session?.review||campReviews(day)
+ const count=campHands[day],progress=session?session.answers.length+session.played:0
+ const steps=reviews.length+2+count
  const phase=today<0?'Starts 29 Dec':today===12?'1 day to go':today<13?(13-today)+' days to go':today<=19?'Festival week':'Completed calendar'
  const total=Array.from({length:13},(_,i)=>done.includes(i)).filter(Boolean).length
  root.innerHTML=`<div class=campHero data-finish=sapphire><i class=stone aria-hidden=true></i><small>COLOMBO · 11–17 JAN 2027</small>
@@ -1064,25 +1067,159 @@ function showColombo(day,answer){
  ${colomboDays.map(([title,mins],i)=>'<button onclick="showColombo('+i+')"><b>'+date(i)+'</b><span>'+title+'</span><span>'+(done.includes(i)?'✓':mins+'m')+'</span></button>').join('')}</details>
  <div class=campBody><div class="row spread"><label>Hold’em session<select id=campDay>${Array.from({length:20},(_,i)=>'<option value='+i+' '+(i===day?'selected':'')+'>'+(done.includes(i)?'✓ ':'')+date(i)+(today===i?' · Today':'')+' · '+colomboDays[i][0]+'</option>').join('')}</select></label>
  <b>${minutes} min</b></div>
- <h3>${name}</h3><p>${task}</p>
- <div class=row>${spot!=null?btn('Deal this spot','campSpot('+spot+')',true):day===6?btn('River practice','page(1,17)',true):day===3?btn('Flop practice','page(1,16)',true):btn('Open table','page(0)',true)}
- ${btn('Review tournament','tournamentReview()')}</div>
- <div class=campQuestion><small>Quick check</small><p>${question}</p><div class=row>${choices.map((c,i)=>btn(c,'showColombo('+day+','+i+')',answer===i)).join('')}</div>
- <p role=status>${answer==null?'':(answer===key?'Correct. ':'Try again. ')+reason}</p></div>
- <div class=row><button id=campDone ${!done.includes(day)&&answer!==key?'disabled':''}>${done.includes(day)?'Undo completion':'Mark session complete'}</button>
- ${day<19?btn('Next session →','showColombo('+(day+1)+')'):''}</div>
- <p class=note>Answer correctly and finish the exercise before marking it complete. Dates follow Colombo time. Practice stacks are examples. Use this plan away from live play.</p></div>`
+ <h3>${name}</h3>
+ <button class=primary id=campStart>${session?.finished?'View results':session?'Resume training':'Start training for the day'}</button>
+ <p>${task}</p>
+ <div class=row>${btn('Open table','page(0)')}${btn('Review tournament','tournamentReview()')}</div>
+ <div class=campQuestion><small>Guided session · ${progress} / ${steps} steps</small>
+ <h3>${session?.finished?'Session complete':reviews.length?'Start with your mistakes':'Warm up and apply'}</h3>
+ <p>${reviews.length?reviews.length+' retries from the previous day · ':''}Warm-up question · ${count?count+' hands with instant feedback · ':''}Final scenario</p>
+ <progress value=${progress} max=${steps} aria-label="Daily progress"></progress>
+ <p>${session?campSummary(session):'Your answers and completed hands save automatically. Missed questions and your biggest clear chip EV mistake shape the next session.'}</p>
+ ${session?.finished?campNext(day):''}</div>
+ <p class=note>Times include independent practice. The guided session tracks in-app exercises only. Dates follow Colombo time. Practice away from live play.</p></div>`
  $('campDay').onchange=e=>showColombo(+e.target.value)
- $('campDone').onclick=()=>{
-  state.colomboDone=done.includes(day)?done.filter(i=>i!==day):[...done,day]
-  if(!save()){state.colomboDone=done;return}
-  showColombo(day)
+ $('campStart').onclick=()=>startCamp(day)
+}
+// A second, applied decision follows the daily concept and table exercise.
+const campCases=[
+ ['You have 40 BB. The cutoff opens to 2.5 BB with 23 BB behind. Everyone else folds. What is the effective starting stack?',['23 BB','25.5 BB','40 BB'],1,'Include the opening bet. The cutoff began with 25.5 BB.'],
+ ['You open from the cutoff. Only the button calls. Who acts first on the flop?',['You','Button'],0,'You are out of position against the button. Plan for that before opening.'],
+ ['You posted 1 BB. A raise to 3 BB leaves 5.5 BB in the middle including antes. How much equity does a closing call need before future betting?',['36.4%','40%','26.7%'],2,'You add 2 BB, not 3. Divide 2 by 7.5.'],
+ ['You hold 9♣ 8♣ on 7♣ 6♣ A♥. How many distinct turn cards make a straight or flush?',['17','15','12'],1,'Nine clubs and eight straight outs overlap at 5♣ and T♣. Count each card once.'],
+ ['On the turn you have eight clean outs. Calling an all-in costs 6 into 34. No payout pressure.',['Call','Fold'],0,'Eight of 46 cards win, about 17.4%. The price is 6 / 40 or 15%.'],
+ ['On the river you hold the nuts. A 10 BB bet gets called 70% of the time. A 20 BB bet gets called 40%. Which size adds more?',['10 BB','20 BB'],1,'The larger size adds 8 BB on average versus 7 BB.'],
+ ['A river call needs 25% equity. You beat two equally likely bluff combinations and lose to eight value combinations.',['Call','Fold'],1,'You win two out of ten, or 20%. That falls short of the price.'],
+ ['You start with 15 BB on the button heads-up and raise to 2 BB. The big blind shoves for 15 BB. How much more to call?',['13 BB','14.5 BB','15 BB'],0,'The 2 BB is already committed. Recalculate before comparing the price to your range.'],
+ ['Four remain and three cash. You have 18 BB against 42, 6 and 24. Who can eliminate you heads-up?',['Only 42','Everyone','42 and 24'],2,'Both larger stacks cover you. Even against 6 BB, losing chips can still affect prize equity.'],
+ ['You cover the table. Which opponent risks the largest share of their stack calling a 6 BB bet?',['24 BB','18 BB','6 BB'],2,'The shortest stack risks everything. Their calling range also depends on the price and payout pressure.'],
+ ['A pay jump is approaching. Which figure tells you how much prize equity you risk in a close all-in?',['Average stack','ICM estimates after folding, winning and losing'],1,'Compare each payout outcome using all remaining stacks. The average stack hides short stacks.'],
+ ['A player says raise. You cannot see the chips. What is the first step?',['Confirm the total with the dealer','Put out a calling chip'],0,'Confirm the amount and whose turn it is before committing any chips.'],
+ ['A call averages +2 BB but lost 20 BB today. Which number belongs in your strategy notes as the estimated value?',['−20 BB','+2 BB'],1,'Record the result separately. The estimated average describes the decision under the assumed range.'],
+ ['At 600 / 1,200 with a 1,200 big blind ante, how many chips are in the pot before voluntary bets?',['1,800','2,400','3,000'],2,'Add the small blind, big blind and ante.'],
+ ['Blinds rise by 25%. You had 20 BB and your chips are unchanged. New depth?',['16 BB','15 BB','25 BB'],0,'Divide 20 by 1.25.'],
+ ['The pot is 10 BB. One player bets 4, another raises to 12 and the bettor calls. Final pot?',['38 BB','34 BB','30 BB'],1,'Both players contribute 12 in total. Do not count the first 4 twice.'],
+ ['You face a 6 BB river bet into 6 BB. What is the break-even win rate?',['50%','25%','33⅓%'],2,'Call 6 to contest a final pot of 18.'],
+ ['You call 5 into 15 and win 20% of the time. Average chip result without ties?',['−1','0','+1'],0,'Your expected share is 4. Subtract the 5-chip call.'],
+ ['At a final table a player has 2 BB. You have 20 BB facing a covering shove. What should you check alongside pot odds?',['Previous winner','Pay jumps and all stack sizes'],1,'The short stack can make survival especially valuable.'],
+ ['Which note helps reconstruct a difficult hand?',['Lost a big pot','Opponent looked strong','Positions, effective stacks, cards and bet sizes by street'],2,'The betting sequence and stacks let you reconstruct each decision without relying on the result.']
+]
+const campHands=[20,20,5,5,5,3,5,10,10,10,10,20,0,0,0,0,0,0,0,0]
+function campTable(day){
+ const spot=colomboDays[day][7]
+ if(spot!=null)return endgameSpots[spot]
+ if(day>=3&&day<=6)return endgameSpots[1]
+ return ['Full ring · 50 BB',Array(9).fill(50),[50,30,20]]
+}
+// Earlier actions are scripted for these practice spots. Only grade
+// decisions after control passes to the player.
+function campSetup(day,played,game){
+ if(day===2){
+  while(game.actor!==game.button)act(game,'fold')
+  act(game,'raise',[200,250,300][played%3])
+  act(game,'fold')
+ }else if(day>=3&&day<=6){
+  const boardSize=[3,4,5,5][day-3]
+  while(game.board.length<boardSize)act(game,'call')
+  if(game.actor!==0)act(game,day===6?'raise':'call',[100,150,300][played%3])
+ }
+ return game.events.length
+}
+function campReviews(day){
+ const previous=state.campSessions?.[day-1]
+ if(!previous)return []
+ return [previous.loss,...(previous.missed||[]).slice(-2)].filter(Boolean)
+}
+function saveCamp(day,session){
+ const sessions=state.campSessions,done=state.colomboDone
+ state.campSessions={...sessions,[day]:session}
+ if(session.finished)state.colomboDone=[...new Set([...(done||[]),day])]
+ if(save())return true
+ state.campSessions=sessions
+ state.colomboDone=done
+ return false
+}
+function campSteps(day,session){
+ const count=campHands[day]
+ return session.review.length+2+count
+}
+function campSummary(session){
+ return session.correct+' / '+session.answers.length+' correct · '+session.played+' hands · '+session.errors+' clear chip EV misses'
+}
+function startCamp(day){
+ let session=state.campSessions?.[day]
+ if(!session){
+  session={review:campReviews(day),answers:[],missed:[],correct:0,played:0,errors:0}
+  if(!saveCamp(day,session))return
+ }
+ const root=$('colombo'),[name,,,q,choices,key,why]=colomboDays[day]
+ const questions=[...session.review,[q,choices,key,why],campCases[day]]
+ const total=campSteps(day,session),count=campHands[day]
+ const progress=session.answers.length+session.played
+ const i=session.answers.length-(session.feedback?1:0)
+ const playing=!session.feedback&&i===questions.length-1&&session.played<count
+ const stage=playing?'Table practice':i<session.review.length?'Review a previous mistake':i===session.review.length?'Warm-up':'Apply what you learned'
+ root.innerHTML=`<div class=campHero data-finish=sapphire><small>${session.finished?'SESSION COMPLETE':stage}</small>
+ <h2>${name}</h2><div id=campCount>${progress} / ${total} steps complete</div>
+ <progress id=campMeter value=${progress} max=${total} aria-label="Session progress"></progress></div>
+ <div class=campGuide><div id=campWork></div><button id=campPause>${session.finished?'Back to plan':'Pause and save'}</button>
+ <p class=note>Answers and finished hands save automatically in this browser. A paused hand is redealt.</p></div>`
+ root.scrollIntoView({block:'start'})
+ $('campPause').onclick=()=>showColombo(day)
+ const work=$('campWork')
+ if(playing){
+  const spot=campTable(day)
+  work.innerHTML=`<p>Hand ${session.played+1} of ${count} · ${spot[0]} · 1 BB = 100 chips</p>
+   <p class=note>${colomboDays[day][2]} ${day>=2&&day<=6?'Earlier actions are set up for you. Only your decisions count.':''} Stacks reset each hand.</p><div id=endTable></div>`
+  let first=0
+  startEndgame({spot,played:session.played,button:day===2?7:day===6?0:undefined,
+   setup(game){first=campSetup(day,session.played,game)},finish(game,start,players){
+   const hand={start,players,bb:game.bb,order:game.order,hole:game.hole[0],board:game.board,events:game.events}
+   const ranking=rankedDecisions([hand])
+   const mistakes=ranking.mistakes.filter(r=>r.index>=first),all=ranking.all.filter(r=>r.index>=first)
+   const updated={...session,played:session.played+1,errors:session.errors+mistakes.length}
+   const row=mistakes[0]||all.find(r=>r.model&&!r.model.close)||all[0]
+   if(mistakes.length&&row.loss>(session.loss?.[4]||0)){
+    const {model,index}=row,e=hand.events[index]
+    const moves=model.moves.slice().sort((a,b)=>a.x-b.x)
+    const history=hand.events.slice(0,index).filter(a=>a.a!=='post').map(a=>street(a.b)+' '+players[a.i]+' '+liveLabel(a)).join(' · ')
+    const faces=cards=>cards.map(c=>c[0]+'♣♦♥♠'[suits.indexOf(c[1])]).join(' ')
+    const prompt=[street(e.b),faces(hand.hole),faces(e.b),'Pot '+e.pot,'Call '+e.cost,'Stack '+e.stack,history,'Which tested action has the highest chip EV?'].filter(Boolean).join(' · ')
+    updated.loss=[prompt,moves.map(m=>m.label),moves.indexOf(model.best),
+     'You originally chose '+model.chosen.label+'. '+model.best.label+' improves estimated EV by '+evNumber(row.loss/game.bb)+' BB. '+decisionReason(hand,index,model)+' Payout pressure is excluded.',row.loss]
+   }
+   const next=$('endNext')
+   if(!saveCamp(day,updated)){next.disabled=true;return}
+   $('campCount').textContent=(progress+1)+' / '+total+' steps complete'
+   $('campMeter').value=progress+1
+   next.textContent=updated.played===count?'Final exercise →':'Next hand →'
+   next.onclick=()=>startCamp(day)
+   next.insertAdjacentHTML('beforebegin',row?'<div class=campFeedback><small>Hand review · '+street(hand.events[row.index].b)+' · chips</small>'+decisionPanel(hand,row.index)+'<p class=note>Chip EV excludes payout pressure. Use the payout estimate above for close all-ins when available.</p></div>':'<p>No voluntary decision this hand.</p>')
+  }})
+  return
+ }
+ const [prompt,options,answer,reason]=questions[i]
+ const picked=session.answers[i]
+ work.innerHTML=`<div class=campQuestion><small>${stage}</small><h3>${safeText(prompt)}</h3>
+ <div class=row>${options.map((c,j)=>'<button data-choice='+j+' '+(session.feedback?'disabled':'')+'>'+safeText(c)+'</button>').join('')}</div>
+ ${session.feedback?'<p role=status><b>'+(picked===answer?'Correct.':'You chose '+safeText(options[picked])+'. Correct answer · '+safeText(options[answer])+'.')+'</b> '+safeText(reason)+'</p>':''}</div>`
+ work.querySelectorAll('[data-choice]').forEach((button,j)=>button.onclick=()=>{
+  const correct=j===answer
+  const updated={...session,feedback:true,finished:i===questions.length-1,answers:[...session.answers,j],
+   correct:session.correct+Number(correct),missed:correct?session.missed:[...session.missed,questions[i]]}
+  if(saveCamp(day,updated))startCamp(day)
+ })
+ if(session.finished){
+  work.insertAdjacentHTML('beforeend','<h3>Session results</h3><p>'+campSummary(session)+'</p>'+campNext(day))
+ }else if(session.feedback){
+  work.insertAdjacentHTML('beforeend','<button class=primary id=campContinue>'+(i===session.review.length&&count?'Deal first hand':'Continue')+' →</button>')
+  $('campContinue').onclick=()=>{
+   if(saveCamp(day,{...session,feedback:false}))startCamp(day)
+  }
  }
 }
-function campSpot(index){
- if(!$('endSpot'))$('colombo').insertAdjacentHTML('beforeend',endgamePanel())
- $('endgame').open=true
- $('endSpot').value=index
- startEndgame()
- $('endgame').scrollIntoView({block:'start'})
+function campNext(day){
+ if(day===19)return '<p>Festival complete. Use Tournament review to keep working on your toughest spots.</p>'
+ const next=state.campSessions?.[day+1],reviews=next?.review||campReviews(day+1)
+ return '<p>Next session · '+colomboDays[day+1][0]+'. '+(reviews.length?'Starts with '+reviews.length+' mistake'+(reviews.length===1?'':'s')+' to retry.':'No extra retries scheduled.')+'</p>'+btn('View next session','showColombo('+(day+1)+')')
 }

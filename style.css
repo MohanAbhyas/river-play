@@ -1198,3 +1198,20 @@ html[data-theme=light] header{background:#fffdf7;border-color:#d7ded4}
  .championPanel:has(.celebrationParticles i):before{animation:crownLight 3s ease-out}
  @keyframes crownLight{from{transform:rotate(-16deg);opacity:.36}to{transform:none;opacity:.13}}
 }
+.campGuide{padding:clamp(12px,3vw,24px);overflow-wrap:anywhere}
+.campGuide .campQuestion{margin:0 0 16px}
+.campGuide h3{font:600 20px/1.4 Georgia,serif;margin:12px 0}
+.campGuide #campPause{margin-top:14px}
+.campQuestion progress{width:100%;accent-color:#409e86}
+.campGuide .campFeedback{margin:14px 0}
+.campGuide .felt{padding:10px}
+.campGuide .seat{min-width:0}
+.campGuide #endTable input{max-width:140px}
+.campGuide #endTable .row{flex-wrap:wrap}
+.campGuide button{white-space:normal}
+@media(max-width:699px){
+ .campBody{display:flex;flex-direction:column}
+ .campBody .campQuestion{order:1;margin-top:6px}
+ .campBody>.row:not(.spread),.campBody>.note{order:2}
+ .campGuide .seat{font-size:12px}
+}

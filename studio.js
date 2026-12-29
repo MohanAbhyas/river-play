@@ -159,19 +159,23 @@ function endgamePanel(){
  <button id=endStart class=primary onclick="startEndgame()">Deal practice hand</button></div>
  <div id=endTable></div></details>`
 }
-function startEndgame(){
- const [label,depths,prizes]=endgameSpots[+$('endSpot').value]
+function startEndgame(session){
+ const [label,depths,prizes]=session?.spot||endgameSpots[+$('endSpot').value]
  const root=$('endTable'),game=tournament(50,0,depths.length),bb=100
- const bots=[1,4,2,0,5].map(botIdentity).slice(0,depths.length-1)
+ const bots=[1,4,2,0,5,3,6,7].slice(0,depths.length-1).map(botIdentity)
  const names=['You',...bots.map(b=>b.name)]
  game.variant='holdem';game.types=[0,...bots.map(b=>b.type)]
- if($('endAdaptive').checked)game.rivalStats=[]
+ if(session){
+  game.num=session.played
+  game.button=((session.button??game.num)+depths.length-1)%depths.length
+ }else if($('endAdaptive').checked)game.rivalStats=[]
  const chips=x=>+(x/bb).toFixed(2)
  const pct=x=>(x*100).toFixed(1)+'%'
  let lesson=''
  function nextHand(){
   game.stacks=depths.map(x=>x*bb)
   deal(game,bb,'bba')
+  session?.setup?.(game)
   prepareContest(game,names,prizes,[],1)
   lesson=''
   run()
@@ -200,7 +204,11 @@ function startEndgame(){
     `<p><b>${net>0?'+':''}${+net.toFixed(2)} BB</b> · ${game.awards.map((v,i)=>v?names[i]+' received '+chips(v)+' BB':'').filter(Boolean).join(' · ')}</p>
      <p>${lesson||'Review who covered whom before the hand. One outcome cannot tell you whether the play was profitable.'}</p>
      <button id=endNext class=primary>Next hand · rotate button</button>`}`
-  if(!offer){$('endNext').onclick=nextHand;return}
+  if(!offer){
+   if(session)session.finish(game,depths.map(d=>d*bb),names)
+   else $('endNext').onclick=nextHand
+   return
+  }
   const logView=root.querySelector('.log')
   logView.scrollTop=logView.scrollHeight
   function play(action,to){
