@@ -210,7 +210,7 @@ function afterAction(discard=false){
  g.stage=discard?'discard':'action'
  const e=g.events.at(-1)
  if(!discard&&state.voices)sayAtTable(liveLabel(e),g.ids?.[e.i]??e.i)
- save();paint()
+ save(true);paint()
 }
 function settle(){
  if(g.saved)return
@@ -267,7 +267,8 @@ function step(){
   afterAction();return
  }
  else return
- save();paint()
+ if(!g.saved)save(true)
+ paint()
 }
 function waitTime(){
  // Keep exposed hands and the runout readable even at fast play speeds.
@@ -454,11 +455,15 @@ function showdownView(game,seats){
  }
  const {pool,pools,rows}=oddsCache
  const row=rows[pool],winners=board.length===5?pools[pool].filter(i=>row[i]>0):[]
- const focus=winners.includes(oddsCache.seat)?oddsCache.seat:winners[0]
- const highlights=focus===undefined?[]:winningFive(holes[focus],board)
+ // A split may use different hole cards for each winner. Start with the
+ // union for this pot, while allowing inspection of a single best five.
+ const focus=winners.includes(oddsCache.seat)?oddsCache.seat:undefined
+ const selected=focus===undefined?winners:[focus]
+ const highlights=[...new Set(selected.flatMap(i=>winningFive(holes[i],board)))]
  const controls=pools.length===1?'':pools.map((_,k)=>
   `<button aria-pressed="${k===pool}" onclick="chooseShowdown(${k})">${k?'Side '+k:'Main pot'}</button>`).join('')
- const winnerText=winners.map(i=>winners.length===1?
+ const all=winners.length>1?`<button aria-pressed="${focus===undefined}" onclick="chooseShowdown(${pool})">All winners</button>`:''
+ const winnerText=all+winners.map(i=>winners.length===1?
   `<b>${names[seats[i]]} · ${exposedHand(game,seats[i])}</b>`:
   `<button aria-pressed="${i===focus}" onclick="chooseShowdown(${pool},${i})">${names[seats[i]]}</button>`).join('')
  const note=state.showOdds===false?'':`<span>${board.length?'Equity':'Estimated equity'} · Ties split</span>`

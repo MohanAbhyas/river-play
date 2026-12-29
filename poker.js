@@ -12,30 +12,57 @@ function cards(s){
  if(!/^(?:[2-9TJQKA][cdhs])*$/i.test(t))throw Error('Use cards like As Kh')
  return (t.match(/../g)||[]).map(x=>x[0].toUpperCase()+x[1].toLowerCase())
 }
+// Bit r represents rank r (2 through ace). The top five ranks retain the
+// original base-15 encoding, including zero padding for partial boards.
+function highRank(mask){return mask?31-Math.clz32(mask):0}
+function straightHigh(mask){
+ if(mask&16384)mask|=2 // ace also plays low
+ const pairs=mask&(mask<<1)
+ return highRank(pairs&(pairs<<2)&(mask<<4))
+}
+function packRanks(category,a=0,b=0,c=0,d=0,e=0){
+ return ((((category*15+a)*15+b)*15+c)*15+d)*15+e
+}
 function score(cs){
- let n=Array(15).fill(0), flush={}
- for(let c of cs){
-  let r=ranks.indexOf(c[0])+2
-  n[r]++
-  ;(flush[c[1]]??=[]).push(r)
+ let seen=0,pairs=0,trips=0,quads=0
+ let clubs=0,diamonds=0,hearts=0,spades=0
+ let nc=0,nd=0,nh=0,ns=0
+ for(let i=0;i<cs.length;i++){
+  const card=cs[i],bit=1<<(ranks.indexOf(card[0])+2)
+  quads|=trips&bit
+  trips|=pairs&bit
+  pairs|=seen&bit
+  seen|=bit
+  switch(card[1]){
+   case 'c':clubs|=bit;nc++;break
+   case 'd':diamonds|=bit;nd++;break
+   case 'h':hearts|=bit;nh++;break
+   case 's':spades|=bit;ns++;break
+  }
  }
- let rs=n.map((v,i)=>i).filter(i=>n[i]).reverse()
- let f=Object.values(flush).find(a=>a.length>=5)
- function straight(a){
-  for(let i=14;i>=5;i--)if([0,1,2,3,4].every(k=>a.includes(i-k===1?14:i-k)))return i
-  return 0
+ const flush=nc>=5?clubs:nd>=5?diamonds:nh>=5?hearts:ns>=5?spades:0
+ const sf=flush&&straightHigh(flush)
+ if(sf)return packRanks(8,sf)
+ if(quads)return packRanks(7,highRank(quads),highRank(seen^quads))
+ const t=highRank(trips),other=pairs&~(1<<t)
+ if(t&&other)return packRanks(6,t,highRank(other))
+ const straight=straightHigh(seen)
+ if(!flush&&straight)return packRanks(4,straight)
+ if(!flush&&trips){
+  const rest=seen^trips,k=highRank(rest)
+  return packRanks(3,t,k,highRank(rest^(1<<k)))
  }
- const pack=(k,...v)=>[0,1,2,3,4].reduce((x,i)=>15*x+(v[i]||0),k)
- let q=rs.find(i=>n[i]===4),t=rs.find(i=>n[i]===3),p=rs.filter(i=>n[i]>=2&&i!==t)
- if(f&&straight(f))return pack(8,straight(f))
- if(q)return pack(7,q,rs.find(i=>i!==q))
- if(t&&p.length)return pack(6,t,p[0])
- if(f)return pack(5,...f.sort((a,b)=>b-a))
- if(straight(rs))return pack(4,straight(rs))
- if(t)return pack(3,t,...rs.filter(i=>i!==t).slice(0,2))
- if(p.length>=2)return pack(2,p[0],p[1],rs.find(i=>!p.slice(0,2).includes(i)))
- if(p.length)return pack(1,p[0],...rs.filter(i=>i!==p[0]).slice(0,3))
- return pack(0,...rs)
+ if(!flush&&pairs){
+  const p=highRank(pairs),q=highRank(pairs^(1<<p))
+  const rest=seen^(1<<p)
+  if(q)return packRanks(2,p,q,highRank(rest^(1<<q)))
+  const k=highRank(rest)
+  const next=rest&~(1<<k),j=highRank(next)
+  return packRanks(1,p,k,j,highRank(next&~(1<<j)))
+ }
+ const mask=flush||seen,a=highRank(mask),rest=mask&~(1<<a),b=highRank(rest)
+ const lower=rest&~(1<<b),c=highRank(lower),last=lower&~(1<<c),d=highRank(last)
+ return packRanks(flush?5:0,a,b,c,d,highRank(last&~(1<<d)))
 }
 // A five-card rank depends only on the multiset of ranks and whether
 // all suits match. Prime products give each multiset a distinct key.
@@ -1897,16 +1924,20 @@ function solveTurn(sample,model,pot,cap,sizes,oop,checked,iterations=32){
  // sitting out are not zero sum and carry no equilibrium guarantee.
  let u0=0,u1=0
  function walk(v,a,b,k,outcome,r0,r1){
-  if(v.rivers)return walk(v.rivers[k],a,b,k,outcome,r0,r1)
-  if(!v.children){
-   const pay=v.fixed||v.pay[outcome]
-   u0=pay[0];u1=pay[1];return
-  }
   const p=v.player,start=(p?b:a)*v.width,reach=p?r0:r1
   let x=0,y=0
   for(let j=0;j<v.width;j++){
    const q=v.policy[start+j]
-   walk(v.children[j],a,b,k,outcome,p?r0:r0*q,p?r1*q:r1)
+   // With zero opponent reach and zero action probability neither
+   // player's regrets nor the parent value can change on this branch.
+   if(!q&&!reach)continue
+   let child=v.children[j]
+   if(child.rivers)child=child.rivers[k]
+   if(child.children)walk(child,a,b,k,outcome,p?r0:r0*q,p?r1*q:r1)
+   else{
+    const pay=child.fixed||child.pay[outcome]
+    u0=pay[0];u1=pay[1]
+   }
    x+=q*u0;y+=q*u1
    v.delta[start+j]+=reach*(p?u1:u0)
   }

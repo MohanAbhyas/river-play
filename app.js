@@ -46,12 +46,35 @@ function staleSession(){
  paused=true
  storageNotice('Another tab changed your progress. This tab cannot overwrite it. Export any unsaved hands, then reload.')
 }
-function save(){
+// During betting and the runout, completed hands and notebook observations
+// are unchanged. Reuse their JSON only within that hand. Settlement can
+// reassign seats in old observations, so every ordinary save invalidates it.
+let handSnapshot
+function actionSaveJSON(){
+ const {hands,game,...rest}=state
+ const {observations,...live}=game
+ if(!Array.isArray(observations))return JSON.stringify(state)
+ if(handSnapshot?.game!==game||handSnapshot.num!==game.num||
+    handSnapshot.hands!==hands||handSnapshot.count!==hands.length||
+    handSnapshot.observations!==observations||handSnapshot.seen!==observations.length){
+  handSnapshot={game,num:game.num,hands,count:hands.length,observations,seen:observations.length,
+   history:JSON.stringify(hands),notebook:JSON.stringify(observations)}
+ }
+ // Keep one atomic localStorage write with the original save schema.
+ function append(object,fields){
+  const json=JSON.stringify(object)
+  return json.slice(0,-1)+(json==='{}'?'':',')+fields+'}'
+ }
+ const current=append(live,'"observations":'+handSnapshot.notebook)
+ return append(rest,'"game":'+current+',"hands":'+handSnapshot.history)
+}
+function save(inHand=false){
+ if(!inHand)handSnapshot=undefined
  state.game=g
  if(writeBlocked)return false
  try{
   if(localStorage.river!==savedRiver){staleSession();return false}
-  const next=JSON.stringify(state)
+  const next=inHand?actionSaveJSON():JSON.stringify(state)
   localStorage.river=next
   savedRiver=next
   if(storageIssue)storageNotice('')
