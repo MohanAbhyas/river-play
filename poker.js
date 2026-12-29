@@ -2208,7 +2208,7 @@ function blindBurden(g,i,stack=g.stacks[i]){
 
 // Sample hands before runouts. Test prior calls and barrels on the board
 // where they happened, so missed draws stay in the river distribution.
-function fieldEquity(g,h,seats,trials=96){
+function fieldEquity(g,h,seats,trials=96,random=Math.random,onDeal){
  const pool=deck().filter(c=>!h.includes(c)&&!g.board.includes(c))
  const lines=seats.map(i=>g.events.filter(e=>e.i===i&&(e.a==='raise'||e.a==='call'&&e.cost))
   .map(e=>({e,width:!e.b.length&&e.a==='raise'?aggressionRead(g,i,0):0})))
@@ -2218,7 +2218,7 @@ function fieldEquity(g,h,seats,trials=96){
  for(let t=0;t<trials;t++){
   let left=pool.length
   function take(){
-   const k=Math.floor(Math.random()*left),card=pool[k]
+   const k=Math.floor(random()*left),card=pool[k]
    pool[k]=pool[--left];pool[left]=card
    return card
   }
@@ -2235,14 +2235,15 @@ function fieldEquity(g,h,seats,trials=96){
       else if(!band&&e.x>e.pot*.65)weight*=.55
      }
     }
-    if(attempt===7||Math.random()<weight)return pair
+    if(attempt===7||random()<weight)return pair
     left+=2
    }
   })
   const board=g.board.slice()
   while(board.length<5)board.push(take())
   const mine=hero||score(h.concat(board)),others=hands.map(pair=>score(pair.concat(board)))
-  if(river)rows.push(others)
+  if(onDeal)onDeal(hands,mine,others)
+  else if(river)rows.push(others)
   if(mine>=Math.max(...others))equity+=1/(1+others.filter(x=>x===mine).length)
  }
  return {equity:equity/trials,rows,hero}
@@ -2305,6 +2306,7 @@ function jamShare(h,raises,late,width){
  }
  return share/total
 }
+function humanTurnMs(g){return g.board.length?30000:20000}
 function bot(g){
  const i=g.actor,hand=g.hole[i],{cost,raise,min,max}=options(g)
  const pairs=hand.length===3?hand.map((_,k)=>hand.filter((_,j)=>k!==j)):null
@@ -2783,4 +2785,4 @@ function bot(g){
  else play(cost&&!defend?'fold':'call')
 }
 
-if(typeof module!=='undefined')module.exports={prizeEquity,prepareContest,otherStacks,collectBotPots,botFinalists,observeAggression,observeRivals,botIdentity,exposedEquity,winningFive,botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options,cards,score,omahaShowdown,potLimitMaximum}
+if(typeof module!=='undefined')module.exports={humanTurnMs,prizeEquity,prepareContest,otherStacks,collectBotPots,botFinalists,observeAggression,observeRivals,botIdentity,exposedEquity,winningFive,botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options,cards,score,omahaShowdown,potLimitMaximum}

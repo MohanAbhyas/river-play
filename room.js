@@ -1,6 +1,6 @@
 const roomEngine=typeof module!=='undefined'&&module.exports
  ? require('./poker.js')
- : {prepareContest,otherStacks,collectBotPots,botFinalists,observeAggression,observeRivals,botIdentity,botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options}
+ : {humanTurnMs,prepareContest,otherStacks,collectBotPots,botFinalists,observeAggression,observeRivals,botIdentity,botDelay,streetDelay,formats,gameAt,tournament,deal,bot,act,options}
 const roomBlinds=typeof module!=='undefined'&&module.exports?require('./circuit.js').BLINDS:BLINDS
 // Shared by the LAN server and the browser host.
 const roomKey=()=>Array.from(globalThis.crypto.getRandomValues(new Uint8Array(24)),byte=>byte.toString(16).padStart(2,'0')).join('')
@@ -137,7 +137,7 @@ class Room{
   roomCheck(i>=0,'Seat no longer available. Rejoin with the current invitation.')
   return i
  }
- start({seats,depth,seconds,bots,adaptive=false,tables=1,split=false,paid=0,lateLevels=0,format='holdem',anteMode='bba'},now){
+ start({seats,depth,seconds,bots,layout='sapphire',adaptive=false,tables=1,split=false,paid=0,lateLevels=0,format='holdem',anteMode='bba'},now){
   roomCheck(this.phase==='lobby'&&this.players.length,'Already started.')
   roomCheck(Number.isInteger(paid)&&paid>=0&&paid<=90,'Invalid places.')
   roomCheck([1,2,3,5,10].includes(tables),'Choose a supported number of tables.')
@@ -147,6 +147,8 @@ class Room{
   this.maxEntries=seats*tables
   roomCheck(typeof adaptive==='boolean','Invalid adaptive setting.')
   this.botBook={}
+  roomCheck(['sapphire','garnet','jade','onyx'].includes(layout),'Invalid final table layout.')
+  this.layout=layout
   this.adaptive=adaptive
   this.format=format;this.anteMode=anteMode
   this.initialChips=depth*20
@@ -190,7 +192,7 @@ class Room{
    const guest=this.players[1]
    child.host=guest.token
    child.join(child.host,guest.name)
-   child.start({adaptive,format,anteMode,seats,depth,seconds,bots:bots-featuredBots},now)
+   child.start({layout,adaptive,format,anteMode,seats,depth,seconds,bots:bots-featuredBots},now)
    child.splitChild=true
    child.seats.slice(1).forEach((seat,i)=>child.setBot(seat,featuredBots+i,child.game))
    this.split=child
@@ -222,7 +224,7 @@ class Room{
   this.results=[];this.phase='playing'
   this.fieldGames=Array.from({length:tables},(_,index)=>{
    const t=new Room()
-   t.adaptive=this.adaptive
+   t.layout=this.layout;t.adaptive=this.adaptive
    t.format=this.format;t.anteMode=this.anteMode;t.fieldChild=true;t.splitChild=true;t.holdAtAward=true;t.number=index+1
    t.started=now;t.seconds=seconds;t.places={};t.generation=1
    const game=t.game=roomEngine.tournament(depth,0,seats)
@@ -485,7 +487,7 @@ class Room{
    this.visible=this.visible?this.visible+1:3
    return this.set('street',now,roomEngine.streetDelay(this.visible,g.done))
   }
-  if(!g.done)return this.set('turn',now,this.isHuman(g.actor)?30000:roomEngine.botDelay(g))
+  if(!g.done)return this.set('turn',now,this.isHuman(g.actor)?roomEngine.humanTurnMs(g):roomEngine.botDelay(g))
   if(book)roomEngine.collectBotPots(book,g)
   roomEngine.observeRivals(g)
   const alive=g.order.filter(i=>g.stacks[i])
@@ -613,7 +615,7 @@ class Room{
   const show=g.done&&(ended||this.phase==='showdown'||this.phase==='street')&&g.order.filter(i=>!g.out[i]).length>1
   const turn=this.phase==='turn'&&g.actor===seat
   // Copy only public fields. Never serialize the deck, other hands, tokens or future streets.
-  return {...base,adaptive:this.adaptive,seat,revealDeal:this.canReveal(seat)?this.revealId:null,shown:ended?Object.keys(g.shown||{}).map(Number):[],actionId:this.phase==='action'?this.actionId:null,turn:this.turnId(),names:this.names,places:this.places,choices:turn?roomEngine.options(g):null,
+  return {...base,layout:this.layout,adaptive:this.adaptive,seat,revealDeal:this.canReveal(seat)?this.revealId:null,shown:ended?Object.keys(g.shown||{}).map(Number):[],actionId:this.phase==='action'?this.actionId:null,turn:this.turnId(),names:this.names,places:this.places,choices:turn?roomEngine.options(g):null,
    game:{format:this.format,variant:g.variant,discardSeats:g.discards?.slice(),discarding:!!g.discards?.length,num:g.num,bb:g.bb,order:g.order,out:g.out,button:g.button,high:g.high,
     actor:this.phase==='turn'?g.actor:-1,stage:this.phase==='turn'||ended?'':this.phase,
     visible:this.visible,board:g.board.slice(0,this.visible),events:g.events,

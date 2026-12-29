@@ -30,13 +30,20 @@ function chipBank(amount,i,x,y,bb,preview){
 function legend(){
  return '<div class=key>'+units.map((v,i)=>'<span><i style="--ink:'+paintColors[i]+'"></i>'+num(v)+'</span>').join('')+'</div>'
 }
+const stackPrompt='Select a stack for its value and chip count.'
+let stackReadout=stackPrompt,stackTimer
 function inspectStack(i,value,bb){
  const el=$('countReadout')
  if(!el)return
- el.innerHTML='<b>'+names[i]+' · '+num(value)+' chips · '+(value/bb).toFixed(1)+' BB</b> &nbsp; '+countChips(value).map(p=>p.count+' × '+num(p.value)).join(' · ')
+ el.innerHTML=stackReadout='<b>'+names[i]+' · '+num(value)+' chips · '+(value/bb).toFixed(1)+' BB</b> &nbsp; '+countChips(value).map(p=>p.count+' × '+num(p.value)).join(' · ')
+ clearTimeout(stackTimer)
+ stackTimer=setTimeout(()=>{
+  stackReadout=stackPrompt
+  setClockText('countReadout',stackPrompt)
+ },5000)
 }
 function legended(){
- return '<div class="chipGuide"><div id=countReadout aria-live=polite>Select a stack for its value and chip count.</div>'+legend()+'</div>'
+ return '<div class="chipGuide"><div id=countReadout aria-live=polite>'+stackReadout+'</div>'+legend()+'</div>'
 }
 function syncNames(){
  for(let i=0;i<names.length;i++)names[i]=entrant(g?.ids?.[i]??i)
@@ -280,11 +287,11 @@ function lobby(){
  <div class=row><button class=primary id=quickPlay onclick="quickStart()">Quick play →</button>
  ${btn('Play with a friend','page(8)')}${state.hands.length?btn('My training plan','page(11)'):btn('Learn the basics','page(1)')}</div></div>
  ${welcomeArt()}</div>`
- main.innerHTML=intro+layoutPicker()+(selectedSeriesEvent?'':endgamePanel())+`
+ main.innerHTML=intro+(selectedSeriesEvent?'':endgamePanel())+`
  ${selectedSeriesEvent?'':'<button class="phoneToggle customToggle" aria-expanded="false" aria-controls="customSetup" onclick="togglePhone(this)">Custom tournament</button>'}
  <div id=customSetup><div class="eventHeader row spread"><h2>Custom tournament</h2><div class=row><button onclick="setPreset(0)">Single table</button><button onclick="setPreset(1)">Turbo MTT</button><button onclick="setPreset(2)">Deep stack</button><button class=jumpSetup onclick="document.getElementById('fieldSize').focus()">Settings ↓</button></div></div>
  <div class="grid lobby"><div><div class=summaryStrip id=previewStats></div><div id=demo></div>${legended()}<div id=structure></div></div>
- <section class=setup><small>FREEZEOUT</small><h2>Event settings</h2>
+ <section class=setup><small>FREEZEOUT</small><h2>Event settings</h2>${layoutPicker()}
  ${gamePicker()}<label>TABLES<select id=fieldSize onchange="lobbyUpdate()"><option value=1>Single table</option><option value=2>MTT · 2 tables</option><option value=3 selected>MTT · 3 tables</option><option value=5>MTT · 5 tables</option><option value=10>MTT · 10 tables</option></select></label>
  <div class=two><label>SEATS<select id=chairs onchange="lobbyUpdate()"><option value=9>9-max</option><option value=8>8-max</option></select></label>
  <label>STACK<select id=depth onchange="lobbyUpdate()"><option value=50>50 BB</option><option value=20>20 BB</option><option value=100>100 BB</option></select></label>
@@ -356,7 +363,7 @@ function tournamentPanel(){
  const places=f.prizes
  const tips=f.remaining===places.length+1&&f.pool?'One more elimination pays. Compare the cost of busting with the value of doubling. Identify the stacks that cover you.':
   f.remaining<=places.length&&f.remaining>1&&f.pool?'Next pay jump · '+dollars(places[f.remaining-2]-places[f.remaining-1])+'. Consider the other short stacks before risking elimination.':
-  'Blinds change on the next deal. The clock pauses for quizzes, breaks and away from the table.'
+  'Blinds change on the next deal. The clock runs in background tabs. Your turn lasts 20s preflop and 30s postflop.'
  return `<section class=fieldDesk><p class=note>${tournamentStatus(f)} · ${gameLabel(g)}</p><div class="row spread"><small>FIELD · ${eventLabel(f)}</small><b>${dollars(f.pool)} pool</b></div>
  <p class=note>${tips}</p><div id=fieldRows>${fieldRows()}</div>
  <p class=note>Independent deals · Hand for hand one place before the money while multiple tables remain.</p>
@@ -447,7 +454,7 @@ function downloadLedger(){
 
 let previousTick=0,previousSave=0
 function clockEnabled(){
- return g?.field&&!g.field.result&&tableOpen&&!document.hidden&&!paused&&!g.buddy&&(!g.saved||g.field.intermission>0)
+ return g?.field&&!g.field.result&&tableOpen&&!paused&&!g.buddy&&(!g.saved||g.field.intermission>0)
 }
 function tickRoom(now=performance.now()){
  const elapsed=previousTick?Math.max(0,now-previousTick):0
@@ -467,6 +474,7 @@ function tickRoom(now=performance.now()){
  }
  if(level!==f.level||now-previousSave>=5000){save(!g.saved);previousSave=now}
  updateClock()
+ checkSoloTurn(now)
  const rows=$('fieldRows')
  if(rows&&f.others.length){
   const html=fieldRows()
@@ -492,6 +500,7 @@ function skipBreak(){
 }
 let roomTimer=null
 function syncRoomTimer(){
+ syncSoloTurn()
  if(typeof document.addEventListener!=='function')return
  if(clockEnabled()){
   if(roomTimer===null)roomTimer=setInterval(()=>tickRoom(),400)

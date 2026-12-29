@@ -320,7 +320,7 @@ function eventCoaching(hands){
    const audit=closingCallAudit(hand)
    if(audit&&(audit.reading==='review'||audit.reading==='variance')){
     allSpots.push({handIndex,index:audit.index,priority:audit.reading==='review'?7:5,
-     title:audit.reading==='review'?'Review the call':'Loss consistent with variance',
+     title:'Closing call at showdown',
      tip:'Against the hand shown, you had '+Math.round(audit.equity*100)+'% equity and needed '+Math.round(audit.required*100)+'%. Use this comparison alongside the opponent’s likely range and tournament pressure.'})
    }
   }
@@ -628,11 +628,126 @@ function coachingTrends(hands){
 }
 
 const reviewText=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+// Compare the same unseen deals across actions. Only public information
+// before the decision enters this estimate. Shown cards are audited separately.
+const decisionCache=new WeakMap()
+function decisionEV(hand,index){
+ const event=hand.events[index]
+ if(!event||event.i!==0||event.timeout||event.a==='post'||hand.hole?.length!==2||
+    hand.variant&&hand.variant!=='holdem')return null
+ const cached=decisionCache.get(hand)
+ if(cached?.has(index))return cached.get(index)
+ let game
+ try{game=buildRivalPractice(hand,index)}catch{return null}
+ const {cost,raise,min,max}=options(game),pot=sum(game.paid)
+ const seats=game.order.filter(i=>i&&!game.out[i])
+ if(!seats.length||!pot)return null
+ const moves=[]
+ if(cost)moves.push({label:'Fold',x:0,fold:true})
+ moves.push({label:cost?'Call '+cost:'Check',x:cost})
+ if(raise){
+  const target=event.a==='raise'||event.a==='bet'?event.to??event.x+game.bet[0]:
+   Math.min(max,Math.max(min,game.high+Math.round((pot+cost)*.6)))
+  if(!Number.isInteger(target)||target<min||target>max)return null
+  moves.push({label:(game.high?'Raise to ':'Bet ')+target,x:target-game.bet[0]})
+ }
+ const chosen=moves.find(m=>event.a==='fold'?m.fold:!m.fold&&m.x===event.x)
+ if(!chosen)return null
+ const trials=2048,rows=[]
+ let seed=17653
+ const random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296)
+ const field=fieldEquity(game,hand.hole,seats,trials,random,(hands,mine,others)=>{
+  const scores=game.paid.map(()=>0)
+  scores[0]=mine
+  const strength=hands.map((pair,k)=>{
+   scores[seats[k]]=others[k]
+   // Response strength uses today's board only, never the simulated runout.
+   if(!game.board.length)return pairPower(pair)
+   return score(pair.concat(game.board))/15**5+drawQuality(pair,game.board)*.65
+  })
+  rows.push({strength,scores})
+ })
+ const ranks=seats.map((_,k)=>rows.map(row=>row.strength[k]).sort((a,b)=>a-b))
+ for(const move of moves){
+  const high=Math.max(game.high,game.bet[0]+move.x)
+  const costs=seats.map(i=>Math.min(game.stacks[i],high-game.bet[i]))
+  // Like riverWager, split the defense across players facing a price.
+  const facing=costs.filter(x=>x>0).length
+  const cuts=costs.map((x,k)=>{
+   if(!x)return -Infinity
+   const fraction=(x/(pot+move.x))**(1/facing)
+   return ranks[k][Math.floor(trials*Math.min(.97,fraction))]
+  })
+  move.returns=rows.map(({strength,scores})=>{
+   if(move.fold)return 0
+   const paid=game.paid.slice(),alive=[0]
+   paid[0]+=move.x
+   seats.forEach((seat,k)=>{
+    if(strength[k]>=cuts[k]){alive.push(seat);paid[seat]+=costs[k]}
+   })
+   return potAwards(game,alive,paid,scores)[0]-move.x
+  })
+  move.ev=sum(move.returns)/trials
+ }
+ moves.sort((a,b)=>b.ev-a.ev)
+ const best=moves[0],other=chosen===best?moves[1]:best
+ const gap=Math.abs(chosen.ev-other.ev)
+ const noise=Math.sqrt(sum(chosen.returns.map((v,i)=>(v-other.returns[i])**2))/trials/trials)
+ const close=gap<=Math.max(2*noise,pot*.02)
+ for(const move of moves)delete move.returns
+ const result={moves,best,chosen,close,gap,equity:field.equity,assumption:game.practiceAssumption}
+ if(!cached)decisionCache.set(hand,new Map())
+ decisionCache.get(hand).set(index,result)
+ return result
+}
+function decisionResult(hand,index){
+ const e=hand.events[index]
+ const chips=x=>(x>0?'+':'')+Number(x.toFixed(1)).toLocaleString('en-US')
+ const net=Number.isFinite(hand.net)?'Whole hand '+chips(hand.net)+' chips. ':''
+ const last=hand.events.at(-1)
+ const locked=last.b.length<5&&last.a==='call'&&hand.events.slice(index).every(a=>a.b.length===e.b.length)&&
+  (last.stack===last.x||hand.events.some(a=>a.a==='raise'&&a.stack===a.x&&a.b.length===last.b.length))
+ const live=hand.order?.filter(i=>!hand.events.some(a=>a.i===i&&a.a==='fold'))
+ let luck='This result alone cannot separate luck from play.'
+ if(e.a==='fold')luck='Folding ended your chance to win. The unseen outcome is unknown.'
+ else if(e.b.length===5)luck='All board cards were known. There was no further draw to get lucky on.'
+ else if(locked&&live?.length===2&&live.includes(0)&&hand.board?.length===5){
+  const cards=[hand.hole,hand.shown?.[live.find(i=>i)]]
+  if(cards[1]?.length===cards[0].length&&[2,4].includes(cards[0].length)&&
+    new Set([...cards.flat(),...hand.board]).size===cards[0].length*2+5){
+   const share=exposedEquity(cards,e.b)[0][0]
+   const actual=exposedEquity(cards,hand.board)[0][0]
+   luck='Against the shown cards you had '+(share*100).toFixed(1)+'% equity when betting ended. '+
+    (actual===share?'The board delivered your expected share.':actual>share?'The runout helped you.':'The runout hurt you.')
+  }
+ }
+ return '<p>'+net+luck+'</p>'
+}
+function decisionPanel(hand,index){
+ const event=hand.events[index]
+ if(event?.i!==0||event.a==='post')return ''
+ if(event.timeout)return '<p>Automatic timeout. No player decision to grade.</p>'
+ const model=decisionEV(hand,index)
+ const outcome=decisionResult(hand,index)
+ if(!model)return '<p>EV unavailable for this format or incomplete betting history.</p>'+outcome
+ const {chosen,best,moves,close,gap,equity,assumption}=model
+ const fmt=x=>(x>0?'+':'')+Number(x.toFixed(1)).toLocaleString('en-US')
+ const verdict=close?'Too close to call':chosen===best?'Best tested action':'Prefer '+best.label
+ const delta=chosen===best?gap:-gap
+ const edge=close?'The difference is too small for a firm recommendation.':
+  (chosen===best?'EV gained versus '+moves[1].label:'EV lost versus '+best.label)+' · '+fmt(delta)+' chips per decision, about '+fmt(delta*100)+' over 100 repeats.'
+ return '<section class=decisionEV><b>'+verdict+' · Your EV '+fmt(chosen.ev)+' chips</b>'+
+  '<p>'+edge+'</p><div class=row>'+moves.map(m=>'<span>'+m.label+(m===chosen?' (you)':'')+' · '+fmt(m.ev)+'</span>').join('')+'</div>'+
+  '<p>Chip EV assumes no reraises or later bets. Estimated showdown equity against all current opponents · '+(100*equity).toFixed(1)+'%</p>'+outcome+
+  '<details><summary>How to read this estimate</summary><p>EV is the average chip change from this point. Earlier bets are already in the pot. Folding earns 0. Equity is your share if everyone reaches showdown. A positive EV can still trail another choice.</p>'+
+  '<p>2,048 simulated deals weighted by prior calls and raises. Opponents continue with a tighter range as the price rises. No reraises or later bets, and no payout pressure. Results can change with opponent ranges and future play. Only the listed sizes were compared. Shown cards are used only to explain the result. '+reviewText(assumption||'')+'</p></details></section>'
+}
+
 function explainDecision(hand,spot){
  const e=hand.events[spot.index]
  if(!e)return ''
  const street=['Preflop','','','Flop','Turn','River'][e.b.length]
- const action=e.a==='raise'?(e.cost?'raised to ':'bet ')+e.to:e.a==='fold'?'folded':e.a==='call'?'called '+e.x:'checked'
+ const action=e.a==='raise'||e.a==='bet'?(e.cost?'raised to ':'bet ')+(e.to??e.x):e.a==='fold'?'folded':e.a==='call'?'called '+e.x:'checked'
  const price=e.cost&&e.pot?Math.round(100*e.cost/(e.pot+e.cost)):0
  const takeaway={
   'First-in limp':'Calling first invites more opponents. Open for a raise with playable hands or fold weak ones.',
@@ -642,7 +757,8 @@ function explainDecision(hand,spot){
   'Review the call':'Against the hand shown, the price was too high. Identify enough bluffs or weaker hands to justify calling again.'
  }[spot.title]
  return `<p><b>${street} · You ${reviewText(action)}.</b> ${price?'A closing call needs '+price+'% equity before payout pressure and side pots.':''}</p>
- <p>${reviewText(takeaway||spot.tip)}</p>`
+ ${decisionPanel(hand,spot.index)}
+ ${decisionEV(hand,spot.index)?'':'<p>'+reviewText(takeaway||spot.tip)+'</p>'}`
 }
 // Only the bounded, public report reaches the Friends client.
 function finalistReview(report){
@@ -753,11 +869,12 @@ function renderTournamentCoach(root,hands,{source,finish,botReport,reportID,unav
   function paint(){
    const action=hand.events[index]
    const showResult=index===hand.events.length
-   root.innerHTML=`<button id=reviewBack>Back to review</button><h3>Hand ${hand.num??'recorded'} · Replay</h3><p>${reviewText(spot.tip)}</p>
+   root.innerHTML=`<button id=reviewBack>Back to review</button><h3>Hand ${hand.num??'recorded'} · Replay</h3>
     <p>Your cards</p><div>${display(hand.hole)}</div>
     <p>Board at this step</p><div>${display(showResult?hand.board:action.b,5)}</div>
     <p id=replayAction>${showResult?(Number.isFinite(hand.net)?'Result · '+(hand.net>0?'+':'')+num(hand.net)+' chips':'Result not recorded'):
       street(action.b)+' · '+reviewText(action.i===0?'You':hand.players?.[action.i]||'Opponent '+action.i)+' · '+liveLabel(action)}</p>
+    ${showResult?'':decisionPanel(hand,index)}
     <div class=row><button id=replayPrevious ${index===0?'disabled':''}>Previous action</button>
     <span>${index+1} / ${hand.events.length+1}</span>
     <button id=replayNext ${showResult?'disabled':''}>Next action</button></div>

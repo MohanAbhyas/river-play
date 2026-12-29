@@ -151,7 +151,7 @@ function canAutoDeal(){
 function toggleDeal(){state.autoDeal=state.autoDeal===false;save();paint()}
 function dealDelay(){return g.visible===5?4500:Math.max(1800,4000/(g.speed||1))}
 function waitForAction(line,until){
- if(!tableOpen||document.hidden||paused)return
+ if(!tableOpen||paused)return
  if(line&&speaking===line){
   if(performance.now()<until){
    turnClock=setTimeout(()=>waitForAction(line,until),90)
@@ -202,14 +202,46 @@ function next(){
  focusSeat=g.order.find(i=>i&&!g.out[i])
  save();table()
 }
+// Keep the deadline across repaints and freeze only for explicit pauses or navigation.
+let soloTurn=null
+function syncSoloTurn(){
+ if(!g?.field||g.done||g.stage||g.actor!==0||g.buddy){soloTurn=null;return}
+ const now=performance.now()
+ if(soloTurn?.game!==g||soloTurn.hand!==g.num||soloTurn.action!==g.events.length){
+  soloTurn={game:g,hand:g.num,action:g.events.length,left:humanTurnMs(g)}
+ }
+ if(paused||!tableOpen){
+  if(soloTurn.end!=null)soloTurn.left=Math.max(0,soloTurn.end-now)
+  soloTurn.end=null
+ }else{
+  soloTurn.end??=now+soloTurn.left
+  showSoloTime(soloTurn.end-now)
+ }
+}
+function showSoloTime(ms){
+ setClockText('soloTurn','Your turn · '+Math.max(0,Math.ceil(ms/1000))+'s')
+}
+function checkSoloTurn(now=performance.now()){
+ if(soloTurn?.end==null||soloTurn.game!==g||paused||!tableOpen||g.done||g.stage||g.actor!==0)return false
+ if(now<soloTurn.end){showSoloTime(soloTurn.end-now);return false}
+ const discard=!!g.discards?.length
+ if(discard)bot(g)
+ else{
+  act(g,options(g).cost?'fold':'call')
+  g.events.at(-1).timeout=true
+ }
+ afterAction(discard)
+ return true
+}
 function move(a,to){
  if(g.actor!==0||g.done||g.stage||paused||!tableOpen)return
+ if(checkSoloTurn())return
  try{act(g,a,to);actionFeedback(a==='discard'?'Card discarded':liveLabel(g.events.at(-1)));afterAction(a==='discard')}catch(e){alert(e.message)}
 }
 function afterAction(discard=false){
  g.stage=discard?'discard':'action'
  const e=g.events.at(-1)
- if(!discard&&state.voices)sayAtTable(liveLabel(e),g.ids?.[e.i]??e.i)
+ if(!discard&&state.voices&&!document.hidden)sayAtTable(liveLabel(e),g.ids?.[e.i]??e.i)
  save(true);paint(true)
 }
 function settle(){
@@ -285,11 +317,11 @@ function waitTime(){
 function schedule(){
  stopClock()
  syncRoomTimer()
- if(!tableOpen||paused||document.hidden)return
+ if(!tableOpen||paused)return
  if(canAutoDeal()){
   const hand=g.num,game=g
   turnClock=setTimeout(()=>{
-   if(tableOpen&&!paused&&!document.hidden&&g===game&&g.num===hand&&canAutoDeal())next()
+   if(tableOpen&&!paused&&g===game&&g.num===hand&&canAutoDeal())next()
   },dealDelay())
   return
  }
@@ -299,9 +331,9 @@ function schedule(){
  turnClock=setTimeout(()=>waitForAction(line,until),waitTime())
 }
 if(typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{
- previousTick=performance.now()
- if(document.hidden){syncRoomTimer();silenceTable();stopClock();if(g?.field&&tableOpen)save()}
- else if(tableOpen&&g)schedule()
+ if(!tableOpen||!g?.field)return
+ tickRoom()
+ if(document.hidden){silenceTable();save()}
 })
 function playToggle(){
  paused=!paused
@@ -614,6 +646,7 @@ function paint(actionOnly=false){
  `${sizingButtons(g,o)}<div class=row>${o.cost?btn('Fold',"move('fold')"):''}${btn(o.cost?'Call '+o.cost:'Check',"move('call')",true)}
  ${o.raise?`<input aria-label="Total bet" inputmode=numeric type=number id=size data-hand=${g.num} data-action=${g.events.length} value="${draft??o.min}" min=${o.min} max=${o.max}>${btn(g.high?'Raise to':'Bet',"move('raise',+$('size').value)")}${btn(o.potCapped?'Pot · '+o.max:'All in',"move('raise',"+o.max+")")}`:''}</div>`:
  paused?'Paused · resume or step through the action.':g.stage==='showdown'||g.done&&g.stage==='street'?'Betting is closed · Watch the board run out.':'Watch the table · choose a player to make a read.'
+ if(ready)controls='<b id=soloTurn></b> '+controls
  if(canAutoDeal()&&!paused)controls='<div class="autoNext" style="--dealTime:'+dealDelay()+'ms">Next hand in '+(dealDelay()/1000)+'s</div>'+controls
  if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
  const events=displayedEvents(g)
@@ -624,7 +657,6 @@ function paint(actionOnly=false){
   updateTable($('felt'),scene(g))
   updateTable($('tableControls'),controls)
   updateTable($('actionLog'),actionLog)
-  setClockText('countReadout','Select a stack for its value and chip count.')
  }else{
  updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()&&!g.field.result?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' coaching actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar soloBar"><small>${tableGame(g)} · Hand ${g.num}</small>
  ${phoneToggle('soloTools','Settings')}

@@ -252,7 +252,7 @@ const street=b=>['Preflop','','','Flop','Turn','River'][b.length]
 const pct=x=>Math.round(1000*x)/10+'%'
 function log(events,index){
  const actors=state.hands[index]?.players
- return events.map((e,k)=>`<div class=line>${street(e.b)} · ${index===undefined?names[e.i]:e.i?safeText(actors?.[e.i]||'Opponent '+e.i):'You'} ${e.bba?'BB ante':e.ante?'ante':e.a==='raise'&&e.b.length&&!e.cost?'bet':e.a}${e.to?' to '+e.to:e.x?' '+e.x:''}
+ return events.map((e,k)=>`<div class=line>${street(e.b)} · ${index===undefined?names[e.i]:e.i?safeText(actors?.[e.i]||'Opponent '+e.i):'You'} ${e.bba?'BB ante':e.ante?'ante':e.a==='raise'&&e.b.length&&!e.cost?'bet':e.a}${e.to?' to '+e.to:e.x?' '+e.x:''}${e.timeout?' · timed out':''}
  ${index!==undefined&&!e.i&&e.a!=='post'&&(state.hands[index]?.variant!=='crazy'||e.b.length>=4)?btn('Review','review('+index+','+k+')'):''}</div>`).join('')
 }
 function hint(){
@@ -315,6 +315,7 @@ function review(i,k){
   return
  }
  page(2,h.hole.join(' '),e.b.join(' '),e.pot,e.cost,e.a)
+ $('answer').innerHTML=decisionPanel(h,k)
 }
 function lab(h='As Kh',b='Ah 7c 2d',pot=600,cost=200,action=''){
  main.innerHTML=title('HEADS-UP APPROXIMATION  /  CHIP EV','Hand lab')+`<div class=grid><section><div id=preview></div>
@@ -520,7 +521,7 @@ function friendsPage(){
  <p class=note>Network mode listens on port 8770 using unencrypted HTTP. Use it only on a trusted home network. Anyone with the invitation can join before you start. Keep the host link private.</p>
  </section><section><small>JOIN A GAME</small><h2>Got an invite?</h2>
  <p>Open the link your friend sent. Reload the same tab to reclaim your seat if the connection drops.</p>
- <p>Up to nine players share timed levels and a 30-second turn clock. Practice chips only. Your solo bankroll, coaching and recordings stay separate.</p>
+ <p>Up to nine players share timed levels. Each player has 20 seconds preflop and 30 seconds postflop. Practice chips only. Your solo bankroll, coaching and recordings stay separate.</p>
  ${friendDirectory()}
  <details><summary>Alternate launcher</summary><p>Open River Friends.command in the River folder. Keep the Terminal window open during play. Control-C stops that room.</p></details></section></div>`
  manageFriends('status')

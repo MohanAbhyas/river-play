@@ -806,9 +806,9 @@ button:not(:disabled):not(.rack):active,summary:active,a.hostLink:active{
  border-radius:var(--shape);border:2px solid var(--rim);box-shadow:0 0 0 1px var(--metal),inset 0 0 0 1px var(--metal)
 }
 .layoutPicker i:after{content:"♠";color:var(--metal);font:15px Georgia}
-#content .layoutPicker{margin-top:20px;flex-wrap:wrap}
-#content .layoutPicker legend{width:100%}
-#content .layoutPicker span{flex-direction:column;gap:4px;font-size:11px}
+:is(#content,.setup) .layoutPicker{margin-top:20px;flex-wrap:wrap}
+:is(#content,.setup) .layoutPicker legend{width:100%}
+:is(#content,.setup) .layoutPicker span{flex-direction:column;gap:4px;font-size:11px}
 @media(max-width:740px){
  .layoutPicker{flex-wrap:wrap;gap:6px}
  .layoutPicker legend{width:100%}

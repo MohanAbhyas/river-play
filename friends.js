@@ -164,7 +164,7 @@ function confirmGuest(){
 
 function entry(){
  $('content').innerHTML=`<section class=joinCard><small>RIVER / FRIENDS</small><h1>Take a seat</h1>
- <p>Join a private tournament with friends. Everyone starts with the same stack. Decisions time out after 30 seconds.</p>
+ <p>Join a private tournament with friends. Everyone starts with the same stack. You have 20 seconds preflop and 30 seconds postflop.</p>
  <form id=takeSeat><label>DISPLAY NAME<input id=nickname required maxlength=12 placeholder="Your name" autocomplete=nickname></label>
  <button class="primary register">Join table →</button></form>
  <p class=note>Keep this tab open. Reload here to recover your seat.</p></section>`
@@ -361,8 +361,8 @@ function renderLobby(){
  <label>HOST ADDRESS<select id=address></select></label>
  <div class=row><input id=share readonly aria-label="Join link"><button id=copyLink>Copy invite</button></div>
  <p class=note id=copyStatus></p>`:host?($('sharedURL')?.value?'':'<p>Invite players using the connection options below.</p>'):'<p>The host will start the tournament. Keep this tab open.</p>'}
- ${layoutPicker()}</section><section><small>FREEZEOUT</small>
- ${host?`<h2>Table setup</h2>${gamePicker()}
+ </section><section><small>FREEZEOUT</small>
+ ${host?`<h2>Table setup</h2>${layoutPicker()}${gamePicker()}
  <div class=two><label>TABLES<select id=friendTables><option value=1>Single table</option><option value=2>Two tables · ${group?'balanced field':'humans together'}</option>${n===2?'<option value=3>Two tables · one human per table</option>':''}<option value=4>3 tables</option><option value=5>5 tables</option><option value=10>10 tables</option></select></label><label>SEATS<select id=capacity><option>9</option><option>8</option></select></label>
  <label>ANTE<select id=antes>${antePicker()}</select></label><label>BOTS<select id=bots></select></label>
  <label>STACK<select id=depth><option value=50>50 BB</option><option value=20>20 BB</option><option value=100>100 BB</option></select></label>
@@ -373,7 +373,7 @@ function renderLobby(){
  <label id=friendPaidLabel hidden>Practice payout places<input id=friendPaid type=number min=0 value=0 step=1><small>Use 0 for no payout line. Tables play hand for hand on the bubble.</small></label>
  ${group?'<p class=note>Keep the host online. Standby recovery requires direct connections.</p>':''}
  <p class=note id=fieldCount></p><button id=startRoom class="primary register">Start tournament →</button>`:'<h2>Waiting for host</h2>'}
- <details><summary>Table rules</summary><p>30 seconds to act. A timeout checks when possible and folds otherwise. Crazy Pineapple discards automatically on timeout. Big blind ante starts at level 1, live blind first. Free entry · $1 virtual prize money per player. At the final table, all remaining humans can agree to an ICM split.</p></details></section></div>`
+ <details><summary>Table rules</summary><p>20 seconds preflop and 30 seconds postflop. A timeout checks when possible and folds otherwise. Crazy Pineapple discards automatically on timeout. Big blind ante starts at level 1, live blind first. Free entry · $1 virtual prize money per player. At the final table, all remaining humans can agree to an ICM split.</p></details></section></div>`
  if(!host)return
  if(!directMode){
  links.forEach((link,i)=>$('address').add(new Option(i?new URL(link).hostname:'This Mac only',i)))
@@ -435,7 +435,7 @@ function renderLobby(){
   botOptions($('bots').value)
  }
  botOptions(old[3]??(group?0:undefined))
- $('startRoom').onclick=()=>request('start',{adaptive:$('friendAdaptive').checked,lateLevels:late(),format:$('gameFormat').value,anteMode:$('antes').value,paid:$('friendTables').value==='1'?0:Number($('friendPaid').value),tables:tableCount(),split:$('friendTables').value==='3',seats:+$('capacity').value,bots:+$('bots').value,depth:+$('depth').value,seconds:+$('pace').value})
+ $('startRoom').onclick=()=>request('start',{layout:document.documentElement.dataset.layout,adaptive:$('friendAdaptive').checked,lateLevels:late(),format:$('gameFormat').value,anteMode:$('antes').value,paid:$('friendTables').value==='1'?0:Number($('friendPaid').value),tables:tableCount(),split:$('friendTables').value==='3',seats:+$('capacity').value,bots:+$('bots').value,depth:+$('depth').value,seconds:+$('pace').value})
 }
 function relative(info){
  if(info.watching)info={...info,seat:0}
@@ -516,6 +516,7 @@ function bindFinish(){
 }
 let playingAction=null
 function renderHand(){
+ if(room.layout&&document.documentElement?.dataset?.layout!==room.layout)setAppearance('layout',room.layout,false)
  const first=!g
  const previous=$('size')
  const keep=room.turn&&previous?.dataset.turn===room.turn
