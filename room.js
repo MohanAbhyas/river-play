@@ -607,7 +607,7 @@ class Room{
   }
   if(rev===this.revision)return base
   Object.assign(base,{viewer,owner:token===this.host,hostIndex:this.fieldChild?-1:this.index(this.host),phase:this.phase,players:this.players.map(p=>p.name)})
-  if(this.game)base.field={table:this.splitChild?2:1,side:this.otherLive(),sideBusts:this.sideBusts,final:this.tableCount===2&&!this.side&&!this.split,paid:this.paidPlaces,bubble,waiting:bubble&&this.phase==='award'}
+  if(this.game)base.field={table:this.splitChild?2:1,side:this.otherLive(),sideBusts:this.sideBusts,final:!this.splitChild&&(this.tableCount===1||this.tableCount===2&&!this.side&&!this.split),paid:this.paidPlaces,bubble,waiting:bubble&&this.phase==='award'}
   if(!g)return base
   const seat=viewer===-1?-1:this.seats[viewer],ended=['award','finished'].includes(this.phase)
   const show=g.done&&(ended||this.phase==='showdown'||this.phase==='street')&&g.order.filter(i=>!g.out[i]).length>1

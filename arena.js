@@ -489,7 +489,8 @@ function showdownView(game,seats){
  const selected=focus===undefined?winners:[focus]
  const combinations=selected.map(i=>winningFive(holes[i],board))
  const highlights=[...new Set(combinations.flat())]
- const result=combinations.length?handRibbon(score(combinations[0])):''
+ const tier=combinations.length?handTier(score(combinations[0])):-1
+ const result=tier>=0?handRibbon(tier):''
  const controls=pools.length===1?'':pools.map((_,k)=>
   `<button aria-pressed="${k===pool}" onclick="chooseShowdown(${k})">${k?'Side '+k:'Main pot'}</button>`).join('')
  const all=winners.length>1?`<button aria-pressed="${focus===undefined}" onclick="chooseShowdown(${pool})">All winners</button>`:''
@@ -505,7 +506,7 @@ function showdownView(game,seats){
   const text=pct>0&&pct<.05?'&lt;0.1':pct>99.95&&pct<100?'&gt;99.9':Number(pct.toFixed(1))
   return `<b class=allInOdds>${board.length?'':'≈'}${text}%</b>`
  }
- return {highlights,badge,strip,result}
+ return {highlights,badge,strip,result,tier}
 }
 function feltCards(cards,length,show){
  if(!show?.highlights.length)return display(cards,length)
@@ -515,15 +516,23 @@ function exposedHand(game,seat){
  const board=game.board.slice(0,game.visible),hole=game.hole[seat]
  if(board.length<3)return 'Cards up'
  const rank=game.variant==='omaha'?omahaRank(hole,board):score(hole.concat(board))
- return ['High card','Pair','Two pair','Trips','Straight','Flush','Full house','Quads','Straight flush'][Math.floor(rank/15**5)]
+ return ['High card','Pair','Two pair','Trips','Straight','Flush','Full house','Quads','Straight flush','Royal flush'][handTier(rank)]
 }
-function handRibbon(rank){
+function handTier(rank){
  const category=Math.floor(rank/15**5)
- const tier=category===8&&Math.floor(rank/15**4)%15===14?9:category
+ return category===8&&Math.floor(rank/15**4)%15===14?9:category
+}
+function handRibbon(tier){
  const title=['High card','One pair','Two pair','Three of a kind','Straight','Flush','Full house','Four of a kind','Straight flush','Royal flush'][tier]
- const finish=['silver','silver','jade','jade','gold','gold','sapphire','sapphire','imperial','royal'][tier]
- const crown=tier>=6?'<svg aria-hidden="true" viewBox="0 0 32 22"><path d="M4 17 1 4l9 6 6-9 6 9 9-6-3 13zM5 19h22v2H5z"/></svg>':''
- return `<span class="handRibbon ${finish}">${crown}${title}</span>`
+ const finish=['silver','silver','jade','jade','gold','gold','sapphire','imperial','imperial','royal'][tier]
+ const crown=tier>=6?`<svg class=coronet aria-hidden="true" viewBox="0 0 48 30"><path d="M5 23 1 7l10 8 2-11 6 10 5-13 5 13 6-10 2 11L47 7l-4 16zM6 25h36v3H6z"/><path class=gem d="m24 13 4 5-4 4-4-4z"/></svg>`:''
+ const wing=tier>=6?`<svg class=filigree aria-hidden="true" viewBox="0 0 48 30"><path d="M47 15C28 17 28 1 3 2c14 4 12 10 29 14-12-1-13-6-27-5 9 2 11 11 31 8-9 4-13 1-21 6 10-1 13 5 32-10Z"/></svg>`:''
+ return `<span class="handRibbon ${finish}" data-tier="${tier}">${wing}${crown}${title}${wing}</span>`
+}
+function winEffect(kind){
+ const chips=kind==='bigPot'?Array.from({length:12},(_,i)=>
+  `<i style="--x:${i%2?100-(i*13%21):i*13%21}%;--delay:${(i*7%12)*.065}s"></i>`).join(''):''
+ return `<div class="winBurst ${kind}" aria-hidden="true">${chips}</div>`
 }
 function winMoment(game,remaining,events,pot){
  if(game.watching||!game.awards[0]||game.out[0])return ''
@@ -533,9 +542,9 @@ function winMoment(game,remaining,events,pot){
  const net=game.awards[0]-paid[0]
  if(net<=0)return ''
  const gain=' · +'+num(net)
- if(remaining.some(i=>game.stacks[i]===game.awards[i]))return 'All-in win'+gain
+ if(remaining.some(i=>game.stacks[i]===game.awards[i]))return {kind:'allIn',label:'All-in win'+gain}
  const [largest,second]=paid.sort((a,b)=>b-a)
- return pot-largest+second>=40*game.bb?'Big pot win'+gain:''
+ return pot-largest+second>=40*game.bb?{kind:'bigPot',label:'Big pot win'+gain}:''
 }
 function dealerCards(visible){
  const count=visible>=3?visible-2:0
@@ -559,9 +568,9 @@ function scene(game,preview=false){
  const motion=fresh?(game.stage==='deal'?'dealing':game.stage==='street'?'street'+game.visible:''):''
  const final=game.finalTable||atSoloFinalTable(game)
  const chips=!preview&&!done&&pot?'<span class="potRack">'+towers(pot)+'</span>':''
- return `<div id=showdownFelt><div class="room ${final?'finalTableFelt':''} seats${n} ${motion}" data-multi="${game.variant==="omaha"||game.variant==="crazy"}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail></div>
+ return `<div id=showdownFelt><div class="room ${final?'finalTableFelt':''} seats${n} ${motion}" data-multi="${game.variant==="omaha"||game.variant==="crazy"}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail${show?.tier>=6?' data-rank="'+show.tier+'"':''}></div>
  <div class=tableCrest aria-hidden=true><svg viewBox="0 0 54 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 17h12L9 7l11 6 7-11 7 11 11-6-5 10h12M16 21h22"/></svg>${final?'FINAL TABLE':'RIVER'}</div>
- <div class=centerfelt>${moment?'<div class="winBurst" aria-hidden="true"></div>':''}<small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':moment?moment:done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=boardRow>${dealerCards(preview?0:game.visible)}<div class=community>${feltCards(preview?[]:game.board.slice(0,game.visible),5,show)}</div></div>
+ ${moment?winEffect(moment.kind):''}<div class=centerfelt><small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':moment?moment.label:done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=boardRow>${dealerCards(preview?0:game.visible)}<div class=community>${feltCards(preview?[]:game.board.slice(0,game.visible),5,show)}</div></div>
  <div class=announce>${preview?n+' seats':show?.result|| (done?'Hand complete':game.stage==='showdown'?'All in · Cards up':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='discard'?'Card discarded':game.stage==='ante'?last.bba?'Big blind ante':'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0&&!game.watching?game.discarding||game.discards?.length?'Choose a discard':'Your move':names[actor]+' is thinking…')}</div></div>
  ${game.order.map(i=>{
   const [x,y]=layout(n,i),fold=game.out[i],won=done&&game.awards[i],turn=i===actor
@@ -581,7 +590,7 @@ function scene(game,preview=false){
 }
 function previewScene(){
  const n=+$('chairs').value||9
- $('demo').innerHTML=scene({...tournament(+$('depth').value||50,24,n),events:[],button:0,order:Array.from({length:n},(_,i)=>i),out:[]},true)
+ $('demo').innerHTML=scene({...tournament(+$('depth').value||50,24,n),finalTable:+$('fieldSize').value===1,events:[],button:0,order:Array.from({length:n},(_,i)=>i),out:[]},true)
 }
 function table(){
  stopClock()
@@ -617,7 +626,7 @@ function paint(actionOnly=false){
   updateTable($('actionLog'),actionLog)
   setClockText('countReadout','Select a stack for its value and chip count.')
  }else{
- updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' coaching actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar soloBar"><small>${tableGame(g)} · Hand ${g.num}</small>
+ updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()&&!g.field.result?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' coaching actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar soloBar"><small>${tableGame(g)} · Hand ${g.num}</small>
  ${phoneToggle('soloTools','Settings')}
  <button aria-pressed="${state.autoDeal!==false}" onclick="toggleDeal()">Auto-deal ${state.autoDeal===false?'off':'on'}</button>
  ${oddsSwitch()} ${speechButton()} <button onclick="openVoices()">Customize voices</button>

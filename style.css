@@ -37,7 +37,8 @@ input,textarea,select{display:block;width:100%;margin:6px 0 14px;background:#0e1
 input[type=range]{accent-color:var(--mint)}
 @media(max-width:760px){.readgrid{display:block}}
 /* Tournament room */
-body:has(#arena),body:has(#demo){background:radial-gradient(ellipse at 38% 30%,#192b30,#0a1016 72%);min-height:100vh}
+body:has(#arena,#demo){min-height:100vh}
+html:not([data-theme=light]) body:has(#arena,#demo){background:radial-gradient(ellipse at 38% 30%,#192b30,#0a1016 72%)}
 main:has(#arena),main:has(#demo){max-width:1320px;margin-top:18px}
 .toolbar{padding:0 0 12px}.toolbar small{margin-right:auto}
 .toolbar select{width:auto;margin:0}.toolbar button,.toolbar select{font-size:13px;padding:9px 12px}
@@ -795,46 +796,213 @@ button:not(:disabled):not(.rack):active,summary:active,a.hostLink:active{
 #endgame select{max-width:100%}
 #endgame label{max-width:100%;min-width:0}
 
-/* Keep the winning hand in the existing announcement line. */
+/* The lobby samples and the table use the same cloth, metal and rail profile. */
+.layoutPicker{
+ display:flex;gap:8px;align-items:center;min-width:0;margin:0 0 18px;padding:0;border:0
+}
+.layoutPicker legend{float:left;margin-right:10px;color:var(--mint);font:650 11px system-ui;letter-spacing:.12em}
+.layoutPicker label{position:relative;flex:1;cursor:pointer;min-width:0}
+.layoutPicker input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.layoutPicker span{display:flex;justify-content:center;gap:10px;align-items:center;padding:8px 4px;border-radius:12px;border:1px solid var(--edge);color:inherit;letter-spacing:.02em}
+.layoutPicker input:checked+span{border-color:currentColor;background:color-mix(in srgb,currentColor 9%,transparent)}
+.layoutPicker input:focus-visible+span{outline:2px solid currentColor;outline-offset:2px}
+.layoutPicker i{
+ width:52px;height:29px;display:grid;place-items:center;background:radial-gradient(ellipse,var(--felt),var(--shade));
+ border-radius:var(--shape);border:2px solid var(--rim);box-shadow:0 0 0 1px var(--metal),inset 0 0 0 1px var(--metal)
+}
+.layoutPicker i:after{content:"♠";color:var(--metal);font:15px Georgia}
+#content .layoutPicker{margin-top:20px;flex-wrap:wrap}
+#content .layoutPicker legend{width:100%}
+#content .layoutPicker span{flex-direction:column;gap:4px;font-size:11px}
+@media(max-width:740px){
+ .layoutPicker{flex-wrap:wrap;gap:6px}
+ .layoutPicker legend{width:100%}
+ .layoutPicker span{flex-direction:column;font-size:11px;gap:4px}
+}
+.room{
+ --metal:#e5c895;--trim:#9c8156;--felt:#1b755d;--shade:#083d33;--rim:#101f21;--shape:50%;
+ --gold:var(--metal);--mint:#abe4c9;color:#fff9eb;
+ background:radial-gradient(ellipse at 50% 46%,#294d43,#0b1b1e 72%)
+}
+:is(.room.finalTableFelt,.finalTableBanner,.championPanel),[data-finish]{
+ --metal:#f3d59e;--trim:#ad8958;--felt:#285e8e;--shade:#0b2747;--rim:#091526;--shape:50%
+}
+[data-layout=garnet] :is(.room.finalTableFelt,.finalTableBanner,.championPanel),[data-finish=garnet]{
+ --metal:#ffd2af;--trim:#c58c6c;--felt:#933b50;--shade:#451325;--rim:#240e1a;--shape:23% / 38%
+}
+[data-layout=jade] :is(.room.finalTableFelt,.finalTableBanner,.championPanel),[data-finish=jade]{
+ --metal:#f3e1a4;--trim:#a89963;--felt:#137d74;--shade:#063f3d;--rim:#071f23;--shape:999px
+}
+[data-layout=onyx] :is(.room.finalTableFelt,.finalTableBanner,.championPanel),[data-finish=onyx]{
+ --metal:#e1e8f6;--trim:#95a3b9;--felt:#49566b;--shade:#1d2231;--rim:#0e1019;--shape:32% / 29%
+}
+.room.finalTableFelt{
+ --gold:var(--metal);border-color:var(--trim);
+ background:radial-gradient(ellipse at 50% 15%,var(--shade),transparent 73%),var(--rim);
+ box-shadow:inset 0 0 0 4px var(--rim),inset 0 0 0 5px color-mix(in srgb,var(--metal) 35%,transparent),inset 0 0 56px #0007
+}
+.room .rail{
+ border-radius:var(--shape);
+ background:radial-gradient(ellipse at 50% 44%,var(--felt),var(--shade) 81%) padding-box,
+ linear-gradient(155deg,#ffffff45,transparent 30%,#0005 65%,#ffffff22) border-box,var(--rim)
+}
+.room .rail:before,.room .rail:after{border-radius:inherit}
+.room .rail:before{inset:6% 5%;border-color:color-mix(in srgb,var(--metal) 40%,transparent);box-shadow:0 0 0 3px #fff1}
+.finalTableFelt .rail:after{background:repeating-linear-gradient(42deg,#fff1 0 1px,transparent 1px 4px),repeating-linear-gradient(-42deg,#fff1 0 1px,transparent 1px 4px);opacity:.4}
+.room .nameplate,.room .hero .nameplate{background:linear-gradient(155deg,var(--shade),var(--rim));border-color:color-mix(in srgb,var(--metal) 42%,var(--rim))}
+.room .hero .nameplate{border-color:var(--metal)}
+.room :is(.turn,.won,.hero.won,.hero.turn) .nameplate{
+ background:linear-gradient(150deg,var(--felt),var(--rim));border-color:var(--metal);
+ box-shadow:0 0 0 1px var(--trim),0 0 16px color-mix(in srgb,var(--metal) 38%,transparent)
+}
+.room :is(.turn,.won) .nameplate span,.room .potLabel{color:var(--metal)}
+.room .potLabel{background:var(--rim)}
+.room .card.bestFive{background:color-mix(in srgb,var(--metal) 25%,white);box-shadow:inset 0 0 0 2px var(--metal),0 0 0 1px var(--trim),0 0 9px color-mix(in srgb,var(--metal) 57%,transparent)}
+.finalTableBanner,.championPanel{background:linear-gradient(115deg,var(--shade),var(--rim));border-color:var(--trim)}
+.finalTableBanner h2,.championPanel h2,.finalTableMark,.championPanel small{color:var(--metal)}
+.finalTableMark{background:var(--rim);border-color:var(--trim)}
+.finalTableBanner{padding:7px 14px;gap:12px;margin-bottom:9px}
+.finalTableBanner>div:last-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px}
+.finalTableBanner h2{font-size:21px}
+.finalTableBanner p{font-size:13px;margin:0}
+.finalTableMark{width:32px;height:32px;font-size:21px;border-radius:50%}
+@media(max-width:640px){
+ .finalTableBanner{padding:5px 10px;gap:7px}
+ .finalTableBanner h2{font-size:17px}
+ .finalTableBanner p{font-size:12px}
+ .finalTableBanner>div:last-child{gap:0 8px}
+}
+
+/* Hand honours stay below the cards. The win animation runs behind them. */
 .announce:has(.handRibbon){position:relative;height:1.25em}
 .handRibbon{
- --edge:#afc5cf;--ink:#f4fbff;--velvet:#263943;
- position:absolute;left:50%;top:0;transform:translateX(-50%);
- display:inline-flex;align-items:center;justify-content:center;gap:.6em;
- padding:.3em .9em;border:1px solid var(--edge);border-radius:2em;
- color:var(--ink);background:linear-gradient(110deg,#07131b,var(--velvet),#07131b);
- font:700 clamp(12px,2.25cqw,22px)/1.1 Georgia,serif;letter-spacing:.035em;
- text-transform:capitalize;text-shadow:0 1px 3px #000;box-shadow:0 3px 7px #0006
+ position:absolute;left:50%;top:0;transform:translateX(-50%);display:inline-flex;
+ align-items:center;justify-content:center;gap:.5em;padding:.32em .85em;border-radius:2em;
+ font:700 clamp(12px,2.1cqw,21px)/1.1 Georgia,serif;letter-spacing:.025em;text-transform:capitalize;
+ color:#fffaf0;background:linear-gradient(110deg,var(--rim),var(--shade),var(--rim));
+ border:1px solid var(--trim);text-shadow:0 1px 3px #000;box-shadow:0 3px 7px #0006
 }
-.handRibbon:before,.handRibbon:after{content:"";width:.35em;height:.35em;background:var(--edge);transform:rotate(45deg)}
-.handRibbon.jade{--edge:#7ee7c2;--velvet:#075448}
-.handRibbon:is(.gold,.sapphire,.imperial,.royal){
- --ink:#fff0bf;--edge:#f8cb70;--velvet:#75451c;
- box-shadow:inset 0 0 0 2px #100c10,inset 0 0 0 3px #ffdb8677,0 0 .7em #faba474d
+.handRibbon:not(.silver):before,.handRibbon:not(.silver):after{
+ content:"";width:.36em;height:.36em;background:var(--metal);transform:rotate(45deg)
 }
-.handRibbon.sapphire{--velvet:#234f98}
-.handRibbon svg{width:1.2em;fill:var(--edge)}
-.handRibbon:is(.imperial,.royal){
- --velvet:#732274;--edge:#ffe099;padding:.4em 1.1em;
- box-shadow:inset 0 0 0 2px #391632,inset 0 0 0 3px var(--edge),0 0 1em #ffc76199
+.handRibbon:not(.silver,.jade){
+ color:var(--metal);border-color:var(--metal);box-shadow:inset 0 0 0 2px var(--rim),inset 0 0 0 3px var(--trim),0 3px 8px #0006
 }
-.handRibbon.royal{--velvet:#a21838;letter-spacing:.09em}
-.handRibbon:is(.imperial,.royal):before,.handRibbon:is(.imperial,.royal):after{
- box-shadow:.32em .32em 0 -.07em var(--edge),-.32em -.32em 0 -.07em var(--edge),0 0 .6em #fff
+.handRibbon:is(.sapphire,.imperial,.royal){
+ padding:.4em .8em;background:linear-gradient(105deg,var(--rim),var(--felt),var(--rim));
+ font-size:clamp(12px,2.36cqw,24px);border-radius:.5em;
+ box-shadow:inset 0 0 0 2px var(--rim),inset 0 0 0 3px var(--trim),0 0 .9em color-mix(in srgb,var(--metal) 42%,transparent)
 }
-.room .winBurst + .potLabel{color:#241405;background:linear-gradient(110deg,#efb553,#fff5ca,#eeb451);font-weight:800}
+.handRibbon:is(.sapphire,.imperial,.royal):before,.handRibbon:is(.sapphire,.imperial,.royal):after{display:none}
+.handRibbon svg{fill:var(--metal);filter:drop-shadow(0 1px 2px #0007)}
+.coronet{width:1.45em}
+.gem{fill:var(--shade)}
+.filigree{position:absolute;right:99%;width:1.45em}
+.filigree:last-child{right:auto;left:99%;transform:scaleX(-1)}
+.imperial .filigree,.royal .filigree{width:2em}
+.handRibbon.royal{letter-spacing:.07em;background:linear-gradient(110deg,var(--rim),var(--shade),var(--rim));color:#fff9de}
+.handRibbon.royal .coronet{width:1.7em}
+.room .rail[data-rank]:before{
+ opacity:1;border-color:var(--metal);box-shadow:0 0 0 3px #0002,inset 0 0 24px color-mix(in srgb,var(--metal) 24%,transparent)
+}
+.room .rail[data-rank]:not([data-rank="6"]):before{border:3px double var(--metal)}
+.room .rail[data-rank="9"]:before{outline:1px solid var(--trim);outline-offset:5px}
+.room .winBurst + .centerfelt .potLabel{
+ font-weight:750;background:linear-gradient(120deg,var(--metal),#fff9e9 47%,var(--metal));color:var(--rim);border-color:var(--trim)
+}
+.room .allIn + .centerfelt .potLabel{background:linear-gradient(110deg,var(--rim),var(--felt),var(--rim));color:#fff;border:1px solid var(--metal);box-shadow:0 0 10px var(--trim)}
+.winBurst{position:absolute;inset:0;pointer-events:none;overflow:hidden;opacity:0}
 @media(prefers-reduced-motion:no-preference){
- .winBurst{position:absolute;inset:0;pointer-events:none;z-index:-1;opacity:0;animation:potGlow 2s ease-out}
- .winBurst:before,.winBurst:after{
-  content:"";position:absolute;left:50%;top:50%;width:clamp(4px,1cqw,10px);aspect-ratio:1;
-  color:#ffda77;transform:rotate(45deg);
-  box-shadow:-18cqw 8cqw,-13cqw 14cqw,-7cqw 18cqw,0 20cqw,7cqw 18cqw,13cqw 14cqw,18cqw 8cqw,
-   18cqw -8cqw,13cqw -14cqw,7cqw -18cqw,0 -20cqw,-7cqw -18cqw,-13cqw -14cqw,-18cqw -8cqw
+ .handRibbon:is(.sapphire,.imperial,.royal){animation:honours 1.2s ease-out}
+ .handRibbon.royal{animation-duration:1.8s}
+ .handRibbon:is(.imperial,.royal) .filigree{animation:unfurl .85s ease-out}
+ .handRibbon:is(.sapphire,.imperial,.royal) .coronet{animation:polish 1.7s ease-out}
+ .room .rail[data-rank="9"]:after{
+  opacity:0;inset:6% 5%;background:conic-gradient(transparent 10%,#fff9 14%,transparent 18% 60%,#fff9 64%,transparent 68%);
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude;
+  padding:6px;animation:royalLight 2.1s ease-out
  }
- .winBurst:after{color:#fff8df;transform:rotate(58deg) scale(.76)}
- @keyframes potGlow{
-  0%{opacity:0;transform:scale(.55)}
-  22%,54%{opacity:1}
-  100%{opacity:0;transform:scale(1.48)}
+ @keyframes polish{30%,75%{filter:drop-shadow(0 0 4px var(--metal)) brightness(1.5)}}
+ @keyframes royalLight{0%,100%{opacity:0}35%,63%{opacity:1}}
+ .room .rail[data-rank]:before{animation:railLight 1.7s ease-out}
+ .winBurst{animation:winLight 2s ease-out}
+ .bigPot i{
+  position:absolute;left:var(--x);top:-5%;width:clamp(13px,3cqw,30px);aspect-ratio:1;
+  background:radial-gradient(circle,var(--shade) 37%,var(--metal) 39% 48%,transparent 50%),repeating-conic-gradient(var(--trim) 0 15deg,var(--metal) 15deg 45deg);
+  border-radius:50%;border:1px solid var(--metal);box-shadow:0 2px 0 var(--trim),0 4px 5px #0006;
+  animation:chipFall 1.25s cubic-bezier(.4,0,.82,.6) var(--delay) both
  }
+ .allIn:before,.allIn:after{
+  content:"";position:absolute;inset:13% 8% 14%;border-radius:var(--shape);border:2px solid var(--metal);
+  box-shadow:0 0 12px var(--metal),inset 0 0 24px var(--metal);
+  animation:allInWave 1.5s ease-out both
+ }
+ .allIn:after{animation-delay:.38s}
+ @keyframes honours{0%{opacity:0;transform:translate(-50%,.3em) scale(.84)}28%{opacity:1;transform:translateX(-50%) scale(1.045);filter:brightness(1.55)}}
+ @keyframes unfurl{from{width:0;opacity:0}}
+ @keyframes railLight{0%{opacity:0}30%{filter:brightness(1.8);opacity:1}}
+ @keyframes winLight{0%,100%{opacity:0}12%,77%{opacity:1}}
+ @keyframes chipFall{from{transform:translate(-50%,0) rotateY(0)}to{transform:translate(-50%,112cqh) rotateY(570deg) rotate(95deg)}}
+ @keyframes allInWave{0%{opacity:0;transform:scale(.54)}24%{opacity:.9}100%{opacity:0;transform:scale(1.19)}}
 }
+
+/* Daylight surfaces. Keep cards and the cloth on their own palettes. */
+#themeToggle{border-radius:22px;padding:8px 14px;font-size:13px;min-height:38px}
+header>small{margin-left:auto}
+@media(max-width:640px){
+ html:not(.peerPage):has(#arena) header{gap:3px;flex-wrap:nowrap}
+ html:not(.peerPage):has(#arena) nav{flex:1;order:0}
+ html:has(#arena) #themeToggle{width:34px;overflow:hidden;white-space:nowrap;font-size:0;padding:0}
+ html:has(#arena) #themeToggle:first-letter{font-size:18px}
+}
+html[data-theme=light]{color-scheme:light;--ink:#172f32;--copy:#405d60;--brass:#765226}
+html[data-theme=light] body{
+ --mint:#116049;--edge:#c8d7cf;color:var(--ink);
+ background:radial-gradient(ellipse at top,#fbf8ef,transparent 720px),#edf2ef
+}
+html[data-theme=light] header{background:#fffdf7;border-color:#d7ded4}
+[data-theme=light] header strong, [data-theme=light] header .homeMark strong, [data-theme=light] .homeMark, [data-theme=light] .tip, [data-theme=light] .setup .row b, [data-theme=light] .match .log .line:last-child, [data-theme=light] .fieldRow b, [data-theme=light] .fieldSummary summary, [data-theme=light] .clockNote:not(:empty){color:var(--brass)}
+[data-theme=light] h1, [data-theme=light] h2, [data-theme=light] .summaryStrip b, [data-theme=light] .fieldNumbers b, [data-theme=light] .result h2, [data-theme=light] .metrics b, [data-theme=light] .dashboardMetrics b{color:var(--ink)}
+[data-theme=light] p, [data-theme=light] footer, [data-theme=light] .note, [data-theme=light] .controls, [data-theme=light] .chipGuide, [data-theme=light] .clockNote, [data-theme=light] .welcome p, [data-theme=light] .fieldRow small, [data-theme=light] .fieldNumbers span, [data-theme=light] .rulesInfo, [data-theme=light] .chatMessage, [data-theme=light] .voicePanel, [data-theme=light] .riverMenu{color:var(--copy)}
+[data-theme=light] section:not(.finalTableBanner,.championPanel), [data-theme=light] details, [data-theme=light] .summaryStrip, [data-theme=light] .riverMenu, [data-theme=light] .voicePanel, [data-theme=light] .metrics div, [data-theme=light] .dashboardMetrics>div, [data-theme=light] .connectionSteps>div, [data-theme=light] .planGrid .trainingPlanItem, [data-theme=light] .chatMessage{
+ background:#fffefa;border-color:var(--edge);box-shadow:0 4px 18px #183e3410
+}
+[data-theme=light] .welcome, [data-theme=light] .peerIntro, [data-theme=light] .joinCard, [data-theme=light] #sharedJoin{
+ background:radial-gradient(ellipse at 82% 50%,#c5e3d7,transparent 61%),linear-gradient(115deg,#fffdf6,#e7f2ec);
+ border-color:#c4d7cc
+}
+[data-theme=light] .summaryStrip>div{border-color:var(--edge)}
+[data-theme=light] .summaryStrip small, [data-theme=light] .setup>small, [data-theme=light] .welcome small, [data-theme=light] .joinCard small, [data-theme=light] .peerIntro small, [data-theme=light] .toolbar small, [data-theme=light] .soloBar small, [data-theme=light] .friendTableBar small{color:var(--brass)}
+[data-theme=light] input, [data-theme=light] textarea, [data-theme=light] select, [data-theme=light] .toolbar select, [data-theme=light] button:not(.rack,.primary,.active,.seat,.card,[aria-pressed=true]){
+ color:var(--ink);background-color:#f4f8f5;border-color:#b5c9bf
+}
+[data-theme=light] .primary, [data-theme=light] button[aria-current], [data-theme=light] button[aria-pressed=true], [data-theme=light] .hostLink, [data-theme=light] .active{
+ background:linear-gradient(115deg,#1a6956,#105341);color:white;border-color:#165f4c
+}
+[data-theme=light] nav button:not([aria-current]){background:transparent;border-color:transparent}
+[data-theme=light] button:hover:not(.rack){filter:brightness(.96);border-color:var(--mint)}
+[data-theme=light] :is(button,input,select,textarea):focus-visible{outline-color:#21725b}
+[data-theme=light] .finalTableBanner, [data-theme=light] .championPanel{background:linear-gradient(115deg,var(--shade),var(--rim));border-color:var(--trim)}
+[data-theme=light] :is(.finalTableBanner,.championPanel) :is(h2,p){color:var(--metal)}
+[data-theme=light] .showdownInfo{background:#e2ede6;color:#26483b;border:1px solid var(--edge)}
+[data-theme=light] .showdownInfo span{color:var(--copy)}
+[data-theme=light] .felt, [data-theme=light] .botPot, [data-theme=light] .room, [data-theme=light] .showdownInfo button[aria-pressed=true]{color:#fff8eb}
+[data-theme=light] .botPot :is(small,p){color:#c8e9d9}
+[data-theme=light] #clock, [data-theme=light] #countdown, [data-theme=light] #answer, [data-theme=light] #chatStatus, [data-theme=light] #voiceMessage, [data-theme=light] #sharedStatus, [data-theme=light] #linkDetails, [data-theme=light] #network:not(.syncNotice){color:var(--brass)}
+[data-theme=light] #sharedOutput strong, [data-theme=light] #content .friendTableBar small, [data-theme=light] #arena .soloBar small{color:var(--brass)}
+[data-theme=light] #showCards{color:#ffe4ab;background:#302b22}
+[data-theme=light] #planQuestion:not(:empty), [data-theme=light] #outgoing, [data-theme=light] .roleChoice, [data-theme=light] .chatPanel[open]{background:#f7fbf9;border-color:var(--edge)}
+.room .rack[data-owner=hero]{background:linear-gradient(var(--shade),var(--rim));border-color:var(--trim)}
+.room .rack[data-owner=hero] strong,.room .rack[data-owner=hero] b{color:var(--metal)}
+.room .allInOdds{color:color-mix(in srgb,var(--metal) 60%,white)}
+@media(max-width:570px){
+ .room .winBurst + .centerfelt .potLabel{font-size:clamp(10px,3.1cqw,12px);padding-inline:1.5cqw;letter-spacing:.025em}
+ .room .winBurst + .centerfelt .dealerCards{right:calc(100% + 1.6cqw)}
+ .room.seats9 .tableCrest{top:1.4%;font-size:8px;letter-spacing:.1em}
+ .room.seats9 .tableCrest svg{width:4cqw;margin-bottom:1px}
+ .room .handRibbon:is(.sapphire,.imperial,.royal){font-size:clamp(11px,3.3cqw,15px);padding-inline:.65em}
+ .room .filigree{width:1.15em}
+}
+[data-theme=light] .chatPanel>summary, [data-theme=light] .chatMessage b, [data-theme=light] .planScore, [data-theme=light] .botFinalist>summary span, [data-theme=light] .connectionSteps p, [data-theme=light] .connectionStatus p, [data-theme=light] .peerPage .roleHelp, [data-theme=light] .phoneToggle:after{color:var(--mint)}
+[data-theme=light] #peerStatus, [data-theme=light] #outgoing textarea, [data-theme=light] #handTools:after, [data-theme=light] #recordClip:not(.recording){color:var(--copy)}
+[data-theme=light] #oddsSwitch[aria-checked=true] i:before{background:#fff}

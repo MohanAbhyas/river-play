@@ -217,6 +217,33 @@ function startEndgame(){
  }
  nextHand()
 }
+// Appearance belongs to the viewer, independent of room state and hand saves.
+const finalLayouts={sapphire:'Sapphire',garnet:'Garnet',jade:'Jade',onyx:'Onyx'}
+function setAppearance(key,value,persist=true){
+ const root=document.documentElement
+ root.dataset[key]=value
+ if(key==='theme'){
+  const toggle=document.getElementById('themeToggle')
+  if(toggle)toggle.textContent=value==='light'?'☾ Dark':'☀ Light'
+ }
+ if(persist)try{localStorage.setItem('river.'+key,value)}catch{}
+}
+function toggleRiverTheme(){
+ setAppearance('theme',document.documentElement.dataset.theme==='light'?'dark':'light')
+}
+if(document.documentElement?.dataset){
+ let theme,layout
+ try{theme=localStorage.getItem('river.theme');layout=localStorage.getItem('river.layout')}catch{}
+ setAppearance('theme',theme==='light'?'light':'dark',false)
+ setAppearance('layout',Object.hasOwn(finalLayouts,layout)?layout:'sapphire',false)
+}
+function layoutPicker(){
+ const selected=document.documentElement?.dataset?.layout||'sapphire'
+ return `<fieldset class=layoutPicker><legend>FINAL TABLE</legend>
+ ${Object.entries(finalLayouts).map(([id,name])=>`<label>
+ <input type=radio name=finalLayout value="${id}" ${id===selected?'checked':''} onchange="setAppearance('layout',this.value)">
+ <span><i data-finish="${id}" aria-hidden=true></i>${name}</span></label>`).join('')}</fieldset>`
+}
 function lobby(){
  syncNames()
  const intro=selectedSeriesEvent?title('RIVER  /  CIRCUIT','Take your seat'):`<div class=welcome>
@@ -227,7 +254,7 @@ function lobby(){
  <div class=row><button class=primary id=quickPlay onclick="quickStart()">Quick play · Free →</button>
  ${btn('Play with a friend','page(8)')}${state.hands.length?btn('My training plan','page(11)'):btn('Learn the basics','page(1)')}</div></div>
  <div class=welcomeArt aria-hidden=true><i>A<span>♠</span></i><i>K<span>♥</span></i></div></div>`
- main.innerHTML=intro+(selectedSeriesEvent?'':endgamePanel())+`
+ main.innerHTML=intro+layoutPicker()+(selectedSeriesEvent?'':endgamePanel())+`
  ${selectedSeriesEvent?'':'<button class="phoneToggle customToggle" aria-expanded="false" aria-controls="customSetup" onclick="togglePhone(this)">Custom tournament</button>'}
  <div id=customSetup><div class="eventHeader row spread"><h2>Custom tournament</h2><div class=row><button onclick="setPreset(0)">Single table</button><button onclick="setPreset(1)">Turbo MTT</button><button onclick="setPreset(2)">Deep stack</button><button class=jumpSetup onclick="document.getElementById('fieldSize').focus()">Settings ↓</button></div></div>
  <div class="grid lobby"><div><div class=summaryStrip id=previewStats></div><div id=demo></div>${legended()}<div id=structure></div></div>
@@ -332,7 +359,7 @@ function championPanel(key,name,description,actions=''){
 }
 function atSoloFinalTable(game=g){
  const field=game?.field
- return !!(field&&field.tables>1&&!field.others.length&&!field.result)
+ return !!(field&&field.tables>=1&&!field.others.length)
 }
 function endSummary(){
  const r=g.field?.result

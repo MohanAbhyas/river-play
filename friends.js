@@ -361,7 +361,7 @@ function renderLobby(){
  <label>HOST ADDRESS<select id=address></select></label>
  <div class=row><input id=share readonly aria-label="Join link"><button id=copyLink>Copy invite</button></div>
  <p class=note id=copyStatus></p>`:host?($('sharedURL')?.value?'':'<p>Invite players using the connection options below.</p>'):'<p>The host will start the tournament. Keep this tab open.</p>'}
- </section><section><small>FREEZEOUT</small>
+ ${layoutPicker()}</section><section><small>FREEZEOUT</small>
  ${host?`<h2>Table setup</h2>${gamePicker()}
  <div class=two><label>TABLES<select id=friendTables><option value=1>Single table</option><option value=2>Two tables · ${group?'balanced field':'humans together'}</option>${n===2?'<option value=3>Two tables · one human per table</option>':''}<option value=4>3 tables</option><option value=5>5 tables</option><option value=10>10 tables</option></select></label><label>SEATS<select id=capacity><option>9</option><option>8</option></select></label>
  <label>ANTE<select id=antes>${antePicker()}</select></label><label>BOTS<select id=bots></select></label>
