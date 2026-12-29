@@ -412,7 +412,7 @@ function tickRoom(now=performance.now()){
  if(wasBreak&&!f.intermission){
   save();paint();return
  }
- if(level!==f.level||now-previousSave>=5000){save();previousSave=now}
+ if(level!==f.level||now-previousSave>=5000){save(!g.saved);previousSave=now}
  updateClock()
  if($('fieldRows'))$('fieldRows').innerHTML=fieldRows()
 }

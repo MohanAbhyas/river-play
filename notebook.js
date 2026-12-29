@@ -40,10 +40,22 @@ function renderBook(){
  </div></div>
  <h3>Showdown evidence · ${s.shows.length}</h3>
  <p>Hands that reach showdown are a selected sample. Folds and uncontested pots reveal no cards.</p>
- ${s.shows.reverse().map(x=>`<details ${x.num===g.num?'open':''}><summary>#${x.num} · ${x.pos} · ${x.cards.join(' ')} · ${handTypes[handType(x.cards)]}</summary>
- <p>${x.guess?'Predicted '+handTypes[x.guess.type]+' on '+street(x.guess.board)+' · Plan: '+plans[x.guess.plan]:''}</p>
+ ${s.shows.reverse().map((x,index)=>`<details data-evidence="${index}" ${x.num===g.num?'open':''}><summary>#${x.num} · ${x.pos} · ${x.cards.join(' ')} · ${handTypes[handType(x.cards)]}</summary>
+${x.num===g.num?evidenceBody(x):''}</details>`).join('')}`
+ // Keep every summary searchable. Build the card and action markup only
+ // for the current reveal or when the reader opens an older hand.
+ function evidenceBody(x){
+  return ` <p>${x.guess?'Predicted '+handTypes[x.guess.type]+' on '+street(x.guess.board)+' · Plan: '+plans[x.guess.plan]:''}</p>
  ${display(x.cards)} &nbsp; ${display(x.board)}
- <p>${x.mine.map(e=>street(e.b)+' '+(e.a==='raise'&&!e.cost&&e.b.length?'bet':e.a)+(e.x?' '+((e.to||e.x)/x.bb).toFixed(1)+' BB':'')).join(' → ')}</p></details>`).join('')}`
+ <p>${x.mine.map(e=>street(e.b)+' '+(e.a==='raise'&&!e.cost&&e.b.length?'bet':e.a)+(e.x?' '+((e.to||e.x)/x.bb).toFixed(1)+' BB':'')).join(' → ')}</p>`
+ }
+ for(const row of $('book').querySelectorAll?.('details[data-evidence]:not([open])')||[]){
+  row.ontoggle=()=>{
+   if(!row.open)return
+   row.ontoggle=null
+   row.insertAdjacentHTML('beforeend',evidenceBody(s.shows[row.dataset.evidence]))
+  }
+ }
  $('book').insertAdjacentHTML('beforeend',defensePanel(n))
  $('note').value=g.notes?.[i]||''
 }

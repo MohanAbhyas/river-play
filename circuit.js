@@ -140,7 +140,7 @@ function swapReadSeat(home,seat,from,to){
   for(const h of obs){
    if(!h.order.includes(oldKey))continue
    h.order=h.order.map(v=>v===oldKey?newKey:v)
-   for(const e of h.events)if(e.i===oldKey)e.i=newKey
+   h.events=h.events.map(e=>e.i===oldKey?{...e,i:newKey}:e)
    for(const dict of [h.shown,h.predictions]){
     if(dict&&oldKey in dict){dict[newKey]=dict[oldKey];delete dict[oldKey]}
    }

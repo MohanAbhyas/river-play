@@ -495,11 +495,14 @@ class Room{
   if(alive.length===1&&!this.side&&!this.split&&!this.splitChild){this.ended=now;this.places[alive[0]]=1;this.set('finished',now,0)}
   else this.set('award',now,4400)
   // Archive the same filtered cards each seat actually saw.
-  this.players.forEach((player,i)=>{
-   if(this.split&&i===1)return
+  // Clone all already-filtered views together. Shared public actions,
+  // boards and standings need only one snapshot per deal.
+  const views=this.players.map((player,i)=>{
+   if(this.split&&i===1)return null
    const {game,seat,names}=this.view(player.token,now)
-   this.history[i].push(structuredClone({game,seat,names}))
+   return {game,seat,names}
   })
+  structuredClone(views).forEach((view,i)=>{if(view)this.history[i].push(view)})
  }
  prepareTables(){
   const tables=this.fieldGames||[this,...(this.split?[this.split]:[])]
@@ -659,11 +662,17 @@ function recoveryRoom(current,successor,now){
   }
   return snapshot
  }
+ // Recovery sends the latest four filtered hands per seat. Slice before
+ // cloning or redacting, without mutating the host archive or full handoff.
+ const recent=current.history?{...current,
+  history:current.history.map(hands=>hands.slice(-4)),
+  historyOffsets:current.history.map((hands,i)=>(current.historyOffsets?.[i]||0)+Math.max(0,hands.length-4))
+ }:current
  const multiTable=current.split||current.side
  let next
  if(multiTable){
   roomCheck(current.players.length===2&&current.players.some(player=>player.token===successor)&&current.host!==successor,'Connect the guest first.')
-  next=structuredClone(current)
+  next=structuredClone(recent)
   delete next.chatAt
   next.host=successor
   next.revision++
@@ -691,14 +700,7 @@ function recoveryRoom(current,successor,now){
    if(index===successorIndex)continue
    for(const hand of hands)scrubCompletedCards(hand.game,-1,hand.seat)
   }
- }else next=handoffRoom(current,successor,now)
- if(!next.history)return next
- next.historyOffsets=next.historyOffsets||[0,0]
- next.history=next.history.map((hands,i)=>{
-  const removed=Math.max(0,hands.length-4)
-  next.historyOffsets[i]+=removed
-  return hands.slice(removed)
- })
+ }else next=handoffRoom(recent,successor,now)
  return next
 }
 function scrubCompletedCards(game,keep,restrictTo){

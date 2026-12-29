@@ -1,15 +1,133 @@
 const $=id=>document.getElementById(id),main=document.querySelector('main')
 const webEdition=document.documentElement?.dataset?.edition==='web'
-let savedRiver,storageIssue='',writeBlocked=false
+let savedRiver,savedTurn,turnBase,storageIssue='',writeBlocked=false
+// Completed hands are immutable and newest first. Persist the older tail
+// once, separately from mutable table state. Every full save is readable
+// until a later save publishes a committed batch. Keep the complete list
+// available to coaching, reports, imports and exports.
+const historyPages=[]
+let archivedCount=0,writingPage=null,archiveDisabled=false
+function historyTransaction(mode,work){
+ return new Promise((resolve,reject)=>{
+  const open=indexedDB.open('river_completed_hands',1)
+  open.onupgradeneeded=()=>open.result.createObjectStore('pages')
+  open.onerror=()=>reject(open.error)
+  open.onsuccess=()=>{
+   const db=open.result
+   try{
+    const tx=db.transaction('pages',mode)
+    const result=work(tx.objectStore('pages'))
+    tx.oncomplete=()=>resolve(result)
+    tx.onabort=()=>reject(tx.error)
+   }catch(error){reject(error)}
+   finally{db.close()}
+  }
+ })
+}
+function archiveCompleted(){
+ const hands=state.hands,end=hands.length-archivedCount
+ if(end<48||writingPage||archiveDisabled||writeBlocked||typeof indexedDB==='undefined')return
+ const rows=hands.slice(16,end),key=crypto.randomUUID()
+ writingPage=historyTransaction('readwrite',store=>store.add(JSON.stringify(rows),key)).then(()=>{
+  if(writeBlocked||hands!==state.hands||hands.at(-archivedCount-rows.length)!==rows[0]){
+   return historyTransaction('readwrite',store=>store.delete(key))
+  }
+  historyPages.unshift({key,count:rows.length})
+  archivedCount+=rows.length
+  // Publish immediately, even if the player stops between hands.
+  if(!save()){
+   historyPages.shift()
+   archivedCount-=rows.length
+   return historyTransaction('readwrite',store=>store.delete(key))
+  }
+ }).catch(()=>{archiveDisabled=true}).finally(()=>{writingPage=null})
+}
+async function restorePages(data){
+ const pages=data.historyPages
+ const reads=await historyTransaction('readonly',store=>pages.map(p=>store.get(p.key)))
+ const tail=reads.flatMap((request,i)=>{
+  const rows=JSON.parse(request.result)
+  if(!Array.isArray(rows)||rows.length!==pages[i].count||rows.some(h=>!Array.isArray(h?.events)))throw Error('Invalid hand page')
+  return rows
+ })
+ data.hands=data.hands.concat(tail)
+ historyPages.push(...pages)
+ archivedCount=tail.length
+ delete data.historyPages
+}
+// The notebook and History share completed actions. A seat transfer
+// replaces the affected action array, leaving the original transcript intact.
+const eventSources=new WeakMap()
+function expandNotebook(data){
+ const rows=data.game?.observations
+ if(!rows?.some(row=>row.eventSource))return
+ const byId=new Map(data.hands.map(hand=>[hand.id,hand]))
+ for(const row of rows)if(row.eventSource){
+  const source=byId.get(row.eventSource)
+  if(!source||source.num!==row.num)throw Error('Missing hand for notebook')
+  row.events=source.events
+  eventSources.set(row.events,source.id)
+  delete row.eventSource
+ }
+}
+function fullSaveJSON(base){
+ const data={...state,turnBase:base}
+ if(archivedCount){
+  data.historyPages=historyPages
+  data.hands=state.hands.slice(0,-archivedCount)
+ }
+ if(g?.observations?.length>=32){
+  data.game={...g,observations:g.observations.map(row=>{
+   const eventSource=eventSources.get(row.events)
+   return eventSource?{...row,events:undefined,eventSource}:row
+  })}
+ }
+ return JSON.stringify(data)
+}
+// Long events keep a complete save at each deal and settlement. Between
+// them only the live game changes. A unique base ties each checkpoint to
+// exactly one full save, even if the browser exits before cleanup.
+function readProgress(full,turn){
+ const data=JSON.parse(full)
+ if(data?.turnBase&&turn){
+  const checkpoint=JSON.parse(turn)
+  if(checkpoint.base===data.turnBase){
+   if(!data.game||checkpoint.game?.num!==data.game.num||
+      checkpoint.game.field?.id!==data.game.field?.id)throw Error('Invalid checkpoint')
+   data.game={...checkpoint.game,observations:data.game.observations}
+  }
+ }
+ return data
+}
+function storageChanged(){
+ return localStorage.river!==savedRiver||localStorage.riverTurn!==savedTurn
+}
+function recoveryJSON(){
+ try{
+  const data=readProgress(savedRiver,savedTurn)
+  if(data.historyPages){
+   const n=data.historyPages.reduce((sum,p)=>sum+p.count,0)
+   if(n>archivedCount)return savedRiver
+   data.hands=data.hands.concat(state.hands.slice(-n))
+   delete data.historyPages
+  }
+  expandNotebook(data)
+  return JSON.stringify(data)
+ }
+ catch{return savedTurn?JSON.stringify({savedRiver,savedTurn}):savedRiver}
+}
 function loadRiver(){
  const empty={hands:[],quiz:{}}
- try{savedRiver=localStorage.river}
+ try{savedRiver=localStorage.river;savedTurn=localStorage.riverTurn}
  catch{storageIssue='Storage is unavailable. You can practice temporarily. Export hands before leaving.';return empty}
  if(savedRiver===undefined)return empty
  try{
-  const data=JSON.parse(savedRiver)
+  const data=readProgress(savedRiver,savedTurn)
   if(!Array.isArray(data?.hands)||!data.quiz||typeof data.quiz!=='object'||
     data.hands.some(h=>!h||!Array.isArray(h.events)||!Array.isArray(h.hole)||!Array.isArray(h.board)))throw Error()
+  if(!data.historyPages)expandNotebook(data)
+  turnBase=data.turnBase
+  delete data.turnBase
   return data
  }catch{
   writeBlocked=true
@@ -69,14 +187,35 @@ function actionSaveJSON(){
  return append(rest,'"game":'+current+',"hands":'+handSnapshot.history)
 }
 function save(inHand=false){
- if(!inHand)handSnapshot=undefined
+ if(!inHand){handSnapshot=undefined;turnBase=undefined}
  state.game=g
  if(writeBlocked)return false
  try{
-  if(localStorage.river!==savedRiver){staleSession();return false}
-  const next=inHand?actionSaveJSON():JSON.stringify(state)
-  localStorage.river=next
-  savedRiver=next
+  if(storageChanged()){staleSession();return false}
+  if(inHand&&turnBase&&g?.field&&!g.saved){
+   const {observations,...game}=g
+   const turn=JSON.stringify({base:turnBase,game})
+   try{localStorage.riverTurn=turn}
+   catch{
+    // A second key may not fit near quota. Retry a single complete save
+    // without discarding the last valid checkpoint.
+    turnBase=undefined
+    return save(true)
+   }
+   savedTurn=turn
+  }else{
+   // Only clear the previous checkpoint after the full write succeeds.
+   const base=!inHand&&g?.field&&!g.saved&&g.num>=32
+     ?crypto.randomUUID():undefined
+   const next=inHand&&!archivedCount?actionSaveJSON():fullSaveJSON(base)
+   localStorage.river=next
+   savedRiver=next
+   turnBase=base
+   if(savedTurn!==undefined){
+    try{localStorage.removeItem('riverTurn')}catch{return true}
+    savedTurn=undefined
+   }
+  }
   if(storageIssue)storageNotice('')
   return true
  }catch{
@@ -85,8 +224,8 @@ function save(inHand=false){
  }
 }
 window.addEventListener?.('storage',event=>{
- if(event.key!=='river'&&event.key!==null)return
- if(localStorage.river!==savedRiver)staleSession()
+ if(event.key!=='river'&&event.key!=='riverTurn'&&event.key!==null)return
+ if(storageChanged())staleSession()
 })
 const names=['You','Mira','Otis','Kai','Lea','Ash','Dev','Nia','Jin']
 const display=(cs,n=0)=>cs.map(c=>'<span class="card '+('hd'.includes(c[1])?'red':'')+'">'+c[0]+'♣♦♥♠'[suits.indexOf(c[1])]+'</span>').join('')+'<span class="card empty"></span>'.repeat(Math.max(0,n-cs.length))
@@ -792,9 +931,21 @@ function recordSeriesResult(){
  if(event&&!event.result)updateSeries(series=>finishSeriesEvent(series,series.events.find(event=>event.id===g.seriesEvent),g.field.result))
 }
 
-if(storageIssue)storageNotice(storageIssue)
-if(writeBlocked)dataView()
-else page(typeof location!=='undefined'&&location.hash==='#friends'?8:typeof location!=='undefined'&&location.hash==='#history'?3:typeof location!=='undefined'&&location.hash==='#recordings'?6:0)
+function startRiver(){
+ if(storageIssue)storageNotice(storageIssue)
+ if(writeBlocked)dataView()
+ else page(typeof location!=='undefined'&&location.hash==='#friends'?8:typeof location!=='undefined'&&location.hash==='#history'?3:typeof location!=='undefined'&&location.hash==='#recordings'?6:0)
+}
+if(state.historyPages){
+ main.textContent='Loading completed hands…'
+ restorePages(state).then(()=>{
+  expandNotebook(state)
+  if(storageChanged())staleSession()
+ }).catch(()=>{
+  writeBlocked=true
+  storageIssue='Completed hands could not be opened. Your save is preserved. Reload to retry before resetting.'
+ }).finally(startRiver)
+}else startRiver()
 
 function planQuestion(item){
  const e=item.hand.events[item.index],pot=e.pot
@@ -845,7 +996,7 @@ function dataView(){
  <p>Solo play, quizzes, hands and your practice bankroll stay in this browser at this site address. Private browsing, clearing site data or changing addresses can make saves unavailable. Use one solo tab at a time.</p>
  <div class=row>${btn('Export hands','backup()',true)}${btn('Import hands','page(3)')}${btn('Reload','location.reload()')}</div>
  <p>Transfer hands with History. Personal names and shown cards can be included. The hand file excludes your game, ledger, profile, voice clips and quiz progress.</p>
- ${savedRiver!==undefined?btn('Download last save for recovery','downloadRiver(savedRiver,"river-recovery.json")'):''}
+ ${savedRiver!==undefined?btn('Download last save for recovery','downloadRiver(recoveryJSON(),"river-recovery.json")'):''}
  <p class=note>The recovery file is a private diagnostic copy, including any live deck and notes. Keep it private. History only imports hand files.</p>
  <details><summary>Reset solo progress</summary><p>Removes solo hands, contacts, tournaments, quiz progress and the virtual ledger at this address. Profile, voice recordings and Friends data have separate controls.</p>
  <button id=resetSolo>Reset solo progress</button><p role=status id=resetMessage></p></details></section>
@@ -856,10 +1007,13 @@ function dataView(){
  $('resetSolo').onclick=()=>{
   if(!confirm('Erase solo progress, including the current game? This cannot be undone.'))return
   try{
-   if(localStorage.river!==savedRiver){staleSession();return}
+   if(storageChanged()){staleSession();return}
+   const pages=state.historyPages||historyPages
    localStorage.removeItem('river')
+   localStorage.removeItem('riverTurn')
    writeBlocked=true
-   location.reload()
+   if(pages.length)historyTransaction('readwrite',store=>pages.forEach(p=>store.delete(p.key))).then(()=>location.reload(),()=>location.reload())
+   else location.reload()
   }catch{$('resetMessage').textContent='This browser blocked the reset.'}
  }
 }

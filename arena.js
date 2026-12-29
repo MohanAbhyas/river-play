@@ -217,11 +217,12 @@ function settle(){
  g.saved=true;g.stage=''
  if(g.field)finishRound(g,bank())
  recordSeriesResult()
- const observation=structuredClone(publicHand(g))
+ const observation=publicHand(g)
  if(!g.variant||g.variant==='holdem')(g.observations??=[]).push(observation)
- const hand={id:crypto.randomUUID(),source:'Practice',variant:g.variant,num:g.num,tournament:g.field?.id,order:g.order.slice(),bb:g.bb,start:g.stacks.map((s,i)=>s+g.paid[i]-g.awards[i]),awards:g.awards.slice(),players:names.slice(0,g.stacks.length),hole:g.hole[0],board:g.board,events:g.events,net:g.awards[0]-g.paid[0],shown:observation.shown}
+ const hand={id:crypto.randomUUID(),source:'Practice',variant:g.variant,num:g.num,tournament:g.field?.id,order:g.order.slice(),bb:g.bb,start:g.stacks.map((s,i)=>s+g.paid[i]-g.awards[i]),awards:g.awards.slice(),players:names.slice(0,g.stacks.length),hole:g.hole[0],board:g.board,events:g.events,net:g.awards[0]-g.paid[0],shown:{...observation.shown}}
  if(g.payoutSpot)hand.payoutSpot=g.payoutSpot
  completeRivalHand(g,hand)
+ eventSources.set(hand.events,hand.id)
  state.hands.unshift(hand)
  if(g.rival){
   refreshRivalEvidence(g.rival,state.hands)
@@ -231,6 +232,7 @@ function settle(){
  if(Object.keys(g.predictions||{}).length)focusSeat=Number(Object.keys(g.predictions)[0])
  if(!g.variant||g.variant==='holdem')scheduleBuddy()
  save()
+ archiveCompleted()
 }
 function step(){
  stopClock()
@@ -311,7 +313,12 @@ function changeSpeed(v){g.speed=Number(v);save();if(canAutoDeal())paint();else s
 function speeds(v=1){
  return [1,2,4].map(n=>'<option value="'+n+'" '+(n===v?'selected':'')+'>'+['','Natural','Brisk','','Fast'][n]+' · '+n+'×</option>').join('')
 }
-function avatar(seat){
+// Keep the mounted SVG when the same player remains in this seat.
+function portraitKey(seat){
+ return botPresentation.get(names[seat])?.index??('seat'+seat)
+}
+function avatar(seat,placeholder=false){
+ if(placeholder)return `<svg data-portrait="${portraitKey(seat)}" data-slot="${seat}"></svg>`
  const bot=botPresentation.get(names[seat])
  const i=bot?(bot.index+1)%9:seat
  const skin=['#c27d52','#a65b3c','#895037','#eabd90','#c88253','#f4c399','#9a5b32','#714332','#d59364'][i]
@@ -319,7 +326,7 @@ function avatar(seat){
  const outfit=bot?(i+Math.floor(bot.index/9))%9:i
  const cloth=['#248775','#b44757','#31679e','#d69b37','#845fa5','#567694','#ae643d','#26787b','#6166a7'][outfit]
  const glasses=[0,3,6].includes(i),long=bot?bot.gender==='female':[1,4,7].includes(i)
- return `<svg viewBox="0 0 100 88" aria-hidden="true">
+ return `<svg data-portrait="${portraitKey(seat)}" viewBox="0 0 100 88" aria-hidden="true">
  <rect x="13" y="15" width="74" height="72" rx="28" fill="#080f14" stroke="#455057" stroke-width="3"/>
  ${long?'<path fill="'+hair+'" d="M19 70Q11 0 49 2Q87 0 81 70Z"/>':''}
  <path d="M8 84Q9 54 38 51H62Q91 54 92 84Z" fill="${cloth}"/>
@@ -393,12 +400,14 @@ function phoneToggle(id,label){
  return `<button class=phoneToggle id=${id} aria-expanded="${open}" onclick="togglePhone(this)">${label}</button>`
 }
 function updateTable(root,html){
- if(!root.firstElementChild||!document.createElement){root.innerHTML=html;return}
+ if(!document.createElement){root.innerHTML=html;return}
  const template=document.createElement('template')
  template.innerHTML=html
  const key=n=>n.nodeType===1?n.tagName+':'+(n.id||n.getAttribute('data-seat')||n.classList[0]||''):n.nodeType
  function sync(target,source){
   if(target.isEqualNode(source))return
+  if(source.nodeName==='svg'&&source.hasAttribute('data-slot')&&
+    target.getAttribute('data-portrait')===source.getAttribute('data-portrait'))return
   if(target.nodeType===3){target.data=source.data;return}
   if(target.nodeType===1&&source.nodeType===1){
    for(const attr of [...target.attributes]){
@@ -421,6 +430,7 @@ function updateTable(root,html){
   while(at){const old=at;at=at.nextSibling;old.remove()}
  }
  sync(root,template.content)
+ for(const slot of root.querySelectorAll('svg[data-slot]'))slot.outerHTML=avatar(Number(slot.dataset.slot))
 }
 let lastScene=null
 function oddsSwitch(){
@@ -520,7 +530,7 @@ function scene(game,preview=false){
   const count=game.variant==='omaha'?4:game.discards?.includes(i)||game.discardSeats?.includes(i)||game.variant==='crazy'&&game.visible<4&&!game.discards?.length&&!game.discarding&&!game.done?3:2
   const stack=game.stacks[i]-(game.done&&!done?game.awards[i]:0)+sum(game.events.filter(m=>m.i===i&&m.a==='post'&&!ev.includes(m)).map(m=>m.x))
   const label=won?'Won '+won:game.shownSeats?.includes(i)?'Shown':reveal&&!fold?exposedHand(game,i):turn?i||game.watching?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
-  return `<div data-seat="seat-${i}" class="person ${turn?'turn':''} ${fold&&!game.shownSeats?.includes(i)?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
+  return `<div data-seat="seat-${i}" class="person ${turn?'turn':''} ${fold&&!game.shownSeats?.includes(i)?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i,!preview&&!!document.createElement)}
   <div class="pockets ${count>2?'many':''} ${flip&&i&&faced?'showdown':''}">${fold&&i&&!faced&&(!recent||!fresh)?'':faced?feltCards(game.hole[i],0,show):'<i></i>'.repeat(count)}</div>
   <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span>${show?.badge(i)||''}</div>
   ${recent&&fresh&&e.x?'<div class=chip></div>':''}${won&&fresh?'<div class="chip wonChip"></div>':''}</div>${chipBank(stack,i,x,y,game.bb,preview)}`
@@ -569,7 +579,7 @@ function paint(){
  updateClock()
  if(ended&&g.finished)scheduleSoloReview(g)
  const l=document.querySelector('.log');l.scrollTop=l.scrollHeight
- if(ended||g.stage==='action'&&g.out[focusSeat])renderBook()
+ if(ended||g.stage==='action'&&g.out[focusSeat]&&events.at(-1)?.i===focusSeat)renderBook()
  schedule()
 }
 function leaveGame(){
