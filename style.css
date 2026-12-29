@@ -794,3 +794,47 @@ button:not(:disabled):not(.rack):active,summary:active,a.hostLink:active{
 #endTable .row input{width:110px}
 #endgame select{max-width:100%}
 #endgame label{max-width:100%;min-width:0}
+
+/* Keep the winning hand in the existing announcement line. */
+.announce:has(.handRibbon){position:relative;height:1.25em}
+.handRibbon{
+ --edge:#afc5cf;--ink:#f4fbff;--velvet:#263943;
+ position:absolute;left:50%;top:0;transform:translateX(-50%);
+ display:inline-flex;align-items:center;justify-content:center;gap:.6em;
+ padding:.3em .9em;border:1px solid var(--edge);border-radius:2em;
+ color:var(--ink);background:linear-gradient(110deg,#07131b,var(--velvet),#07131b);
+ font:700 clamp(12px,2.25cqw,22px)/1.1 Georgia,serif;letter-spacing:.035em;
+ text-transform:capitalize;text-shadow:0 1px 3px #000;box-shadow:0 3px 7px #0006
+}
+.handRibbon:before,.handRibbon:after{content:"";width:.35em;height:.35em;background:var(--edge);transform:rotate(45deg)}
+.handRibbon.jade{--edge:#7ee7c2;--velvet:#075448}
+.handRibbon:is(.gold,.sapphire,.imperial,.royal){
+ --ink:#fff0bf;--edge:#f8cb70;--velvet:#75451c;
+ box-shadow:inset 0 0 0 2px #100c10,inset 0 0 0 3px #ffdb8677,0 0 .7em #faba474d
+}
+.handRibbon.sapphire{--velvet:#234f98}
+.handRibbon svg{width:1.2em;fill:var(--edge)}
+.handRibbon:is(.imperial,.royal){
+ --velvet:#732274;--edge:#ffe099;padding:.4em 1.1em;
+ box-shadow:inset 0 0 0 2px #391632,inset 0 0 0 3px var(--edge),0 0 1em #ffc76199
+}
+.handRibbon.royal{--velvet:#a21838;letter-spacing:.09em}
+.handRibbon:is(.imperial,.royal):before,.handRibbon:is(.imperial,.royal):after{
+ box-shadow:.32em .32em 0 -.07em var(--edge),-.32em -.32em 0 -.07em var(--edge),0 0 .6em #fff
+}
+.room .winBurst + .potLabel{color:#241405;background:linear-gradient(110deg,#efb553,#fff5ca,#eeb451);font-weight:800}
+@media(prefers-reduced-motion:no-preference){
+ .winBurst{position:absolute;inset:0;pointer-events:none;z-index:-1;opacity:0;animation:potGlow 2s ease-out}
+ .winBurst:before,.winBurst:after{
+  content:"";position:absolute;left:50%;top:50%;width:clamp(4px,1cqw,10px);aspect-ratio:1;
+  color:#ffda77;transform:rotate(45deg);
+  box-shadow:-18cqw 8cqw,-13cqw 14cqw,-7cqw 18cqw,0 20cqw,7cqw 18cqw,13cqw 14cqw,18cqw 8cqw,
+   18cqw -8cqw,13cqw -14cqw,7cqw -18cqw,0 -20cqw,-7cqw -18cqw,-13cqw -14cqw,-18cqw -8cqw
+ }
+ .winBurst:after{color:#fff8df;transform:rotate(58deg) scale(.76)}
+ @keyframes potGlow{
+  0%{opacity:0;transform:scale(.55)}
+  22%,54%{opacity:1}
+  100%{opacity:0;transform:scale(1.48)}
+ }
+}
