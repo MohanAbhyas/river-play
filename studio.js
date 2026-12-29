@@ -246,10 +246,10 @@ if(document.documentElement?.dataset){
 }
 function layoutPicker(){
  const selected=document.documentElement?.dataset?.layout||'sapphire'
- return `<fieldset class=layoutPicker><legend>FINAL TABLE</legend>
+ return `<fieldset class=layoutPicker><legend>FINAL TABLE · GEMSTONE</legend>
  ${Object.entries(finalLayouts).map(([id,name])=>`<label>
  <input type=radio name=finalLayout value="${id}" ${id===selected?'checked':''} onchange="setAppearance('layout',this.value)">
- <span><i data-finish="${id}" aria-hidden=true></i>${name}</span></label>`).join('')}</fieldset>`
+ <span><i data-finish="${id}" aria-hidden=true><em class=stone></em></i>${name}</span></label>`).join('')}</fieldset>`
 }
 // Static artwork shares the selected table's felt and metal finishes.
 function welcomeArt(){
@@ -374,7 +374,7 @@ function tournamentPanel(){
 }
 function finalTableBanner(players){
  return `<section class=finalTableBanner aria-label="Final table">
- <div class=finalTableMark aria-hidden=true>♠</div>
+ <div class=finalTableMark aria-hidden=true><i class=stone></i></div>
  <div><h2>Final table</h2><p>${players} ${players===1?'player':'players'} remaining</p></div></section>`
 }
 const celebratedTournaments=new Set()
@@ -386,7 +386,7 @@ function championPanel(key,name,description,actions=''){
   `<i style="--x:${7+(i*53)%87}%;--delay:${(i%6)*.08}s;--spin:${(i%2?-1:1)*(135+i*13)}deg"></i>`).join(''):''
  return `<section class=championPanel aria-label="Tournament champion">
  <div class=celebrationParticles aria-hidden=true>${flakes}</div>
- <div class=championTrophy aria-hidden=true>🏆</div><div class=championDetails>
+ <div class=championTrophy aria-hidden=true><svg viewBox="0 0 80 80"><path fill="currentColor" d="M12 25 5 7l21 11L40 2l14 16L75 7l-7 18zM13 28h54v4H13zM18 65h44l6 9H12z"/><path d="M23 33Q5 32 5 40t23 17M57 33q18-1 18 7T52 57" stroke="currentColor" stroke-width="3" fill="none"/></svg><i class=stone></i></div><div class=championDetails>
  <small>TOURNAMENT CHAMPION</small><h2>${escape(name)}</h2><p>${escape(description)}</p>
  ${actions?`<div class=row>${actions}</div>`:''}</div></section>`
 }

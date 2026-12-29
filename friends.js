@@ -588,6 +588,11 @@ function saveFriendResult(info){
  const amount=split?split.amount:s.prizes[rank-1]||0
  friendLocal[id]=JSON.stringify([s.entries,place,amount,Date.now(),!!split])
 }
+const verifiedReviews=new WeakMap()
+function verifiedHand(hand,id){
+ if(!verifiedReviews.has(hand))verifiedReviews.set(hand,importFriendsHand({...hand,matchId:id==='legacy'?undefined:id}))
+ return verifiedReviews.get(hand)
+}
 function rememberHands(info){
  if(info.game)saveFriendResult(info)
  if(!info.matchId&&!info.game)return
@@ -597,7 +602,10 @@ function rememberHands(info){
  }
  const batch=info.completed||(!info.matchId&&info.game?.done?[{game:info.game,names:info.names,seat:info.seat}]:[])
  for(const hand of batch){
-  if(hand.game.num>(archive.hands.at(-1)?.game.num||0))archive.hands.push(hand)
+  if(hand.game.num>(archive.hands.at(-1)?.game.num||0)){
+   archive.hands.push(hand)
+   verifiedHand(hand,id).then(h=>h&&prepareDecisions(h,true)).catch(()=>{})
+  }
  }
  if(batch.length){
   friendSession[historyStorage]=JSON.stringify(archive)
@@ -671,7 +679,7 @@ async function openFriendsReview(){
  dialog.showModal()
  const botReport=room?.botReport
  const finish=room?.finish||room?.places?.[room.seat]
- const reviews=await Promise.allSettled(archive.hands.map(hand=>importFriendsHand({...hand,matchId:archive.id==='legacy'?undefined:archive.id})))
+ const reviews=await Promise.allSettled(archive.hands.map(hand=>verifiedHand(hand,archive.id)))
  if(!dialog.isConnected)return
  const hands=reviews.filter(result=>result.status==='fulfilled'&&result.value).map(result=>result.value)
  const unavailable=reviews.filter(result=>result.status==='rejected').length

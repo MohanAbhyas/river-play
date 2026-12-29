@@ -198,6 +198,7 @@ function next(){
  else deal(g)
  syncNames()
  previousTick=performance.now()
+ g.beforeDiscard=g.variant==='crazy'?g.hole[0].slice():undefined
  g.stage='deal';g.visible=0;g.saved=false
  focusSeat=g.order.find(i=>i&&!g.out[i])
  save();table()
@@ -252,10 +253,12 @@ function settle(){
  const observation=publicHand(g)
  if(!g.variant||g.variant==='holdem')(g.observations??=[]).push(observation)
  const hand={id:crypto.randomUUID(),source:'Practice',variant:g.variant,num:g.num,tournament:g.field?.id,order:g.order.slice(),bb:g.bb,start:g.stacks.map((s,i)=>s+g.paid[i]-g.awards[i]),awards:g.awards.slice(),players:names.slice(0,g.stacks.length),hole:g.hole[0],board:g.board,events:g.events,net:g.awards[0]-g.paid[0],shown:{...observation.shown}}
+ if(g.beforeDiscard)hand.beforeDiscard=g.beforeDiscard
  if(g.payoutSpot)hand.payoutSpot=g.payoutSpot
  completeRivalHand(g,hand)
  eventSources.set(hand.events,hand.id)
  state.hands.unshift(hand)
+ prepareDecisions(hand,true)
  if(g.rival){
   refreshRivalEvidence(g.rival,state.hands)
   if(g.field?.result)saveRivalReport()
@@ -562,8 +565,8 @@ function handRibbon(tier){
  return `<span class="handRibbon ${finish}" data-tier="${tier}">${wing}${crown}${title}${wing}</span>`
 }
 function winEffect(kind){
- const chips=kind==='bigPot'?Array.from({length:12},(_,i)=>
-  `<i style="--x:${i%2?100-(i*13%21):i*13%21}%;--delay:${(i*7%12)*.065}s"></i>`).join(''):''
+ const chips=Array.from({length:kind==='bigPot'?12:8},(_,i)=>
+  `<i style="--x:${i%2?100-(i*13%21):i*13%21}%;--delay:${(i*7%12)*.065}s"></i>`).join('')
  return `<div class="winBurst ${kind}" aria-hidden="true">${chips}</div>`
 }
 function winMoment(game,remaining,events,pot){
@@ -601,7 +604,7 @@ function scene(game,preview=false){
  const final=game.finalTable||atSoloFinalTable(game)
  const chips=!preview&&!done&&pot?'<span class="potRack">'+towers(pot)+'</span>':''
  return `<div id=showdownFelt><div class="room ${final?'finalTableFelt':''} seats${n} ${motion}" data-multi="${game.variant==="omaha"||game.variant==="crazy"}" style="--tempo:${1/(game.speed||1)};--pass:${game.order.length*.054}s"><div class=rail${show?.tier>=6?' data-rank="'+show.tier+'"':''}></div>
- <div class=tableCrest aria-hidden=true><svg viewBox="0 0 54 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 17h12L9 7l11 6 7-11 7 11 11-6-5 10h12M16 21h22"/></svg>${final?'FINAL TABLE':'RIVER'}</div>
+ <div class=tableCrest aria-hidden=true><span class=crestSetting><i class=stone></i></span>${final?'FINAL TABLE':'RIVER'}</div>
  ${moment?winEffect(moment.kind):''}<div class=centerfelt><small class="potLabel">${chips}${preview?'RIVER  ·  FREEZEOUT':moment?moment.label:done?'AWARDED · '+num(pot):('POT · '+num(pot))}</small><div class=boardRow>${dealerCards(preview?0:game.visible)}<div class=community>${feltCards(preview?[]:game.board.slice(0,game.visible),5,show)}</div></div>
  <div class=announce>${preview?n+' seats':show?.result|| (done?'Hand complete':game.stage==='showdown'?'All in · Cards up':game.stage==='street'?street(game.board.slice(0,game.visible)):game.stage==='deal'?'Dealing…':game.stage==='discard'?'Card discarded':game.stage==='ante'?last.bba?'Big blind ante':'Posting antes':game.stage?names[last.i]+' · '+liveLabel(last):actor===0&&!game.watching?game.discarding||game.discards?.length?'Choose a discard':'Your move':names[actor]+' is thinking…')}</div></div>
  ${game.order.map(i=>{

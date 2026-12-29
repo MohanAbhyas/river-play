@@ -673,7 +673,7 @@ function rivalTrainingView(){
  <p>The rival bet after seeing ${spot.folds} folds in ${spot.n} comparable spots from earlier practice hands. You chose ${safeText(spot.action)}. The immediate call price was ${pct(spot.price)}.</p>
  <p>${advice}</p>${btn('Replay this decision','riverChallenge('+i+','+spot.index+','+spot.price+')',true)}</div>`
  }).join('')
- main.innerHTML=title('POKER BUDDY','Training')+`<section id=personalPlan></section><div class=grid>
+ main.innerHTML=title('POKER BUDDY','Training')+`<section id=colombo></section><section id=personalPlan></section><div class=grid>
  <section class=rivalDebrief><h2>Last rival debrief</h2>
  ${report?`<p>${report.retired?'Retired at':'Finished'} #${report.place} · ${report.attempts} coaching actions · ${reviews.length} responses recorded.</p>${signals.length?'<h3>What opponents saw</h3>'+signals.join(''):''}`:
  '<p>Enable Adaptive rival in tournament setup. Finish the tournament or retire to review the session here.</p>'}
@@ -686,6 +686,7 @@ function rivalTrainingView(){
  <div class=line>${btn('Tournament review','tournamentReview()')}</div>
  <div class=line>${btn('Open tournament setup','page(0)',true)}</div></section></div>`
  renderTrainingPlan()
+ showColombo()
 }
 
 const finishingBots=new Map()
@@ -733,7 +734,7 @@ function tournamentReview(selected){
  const choices=[...groups.values()]
  const current=choices[selected]||groups.get(state.lastTournamentReview?.id)||choices[0]
  if(!current){
-  main.innerHTML=title('POKER BUDDY','Tournament review')+'<p>Play a solo event or import a Friends or Gambit hand to start reviewing.</p>'
+  main.innerHTML=title('POKER BUDDY','Tournament review')+'<p>Play a solo event or import a Friends or Gambit hand to start reviewing.</p>'+btn('Back to training','page(11)')
   return
  }
  main.innerHTML=title('POKER BUDDY','Tournament review')+`<section class=tournamentReviewPanel>
@@ -1019,4 +1020,69 @@ function dataView(){
    else location.reload()
   }catch{$('resetMessage').textContent='This browser blocked the reset.'}
  }
+}
+
+// Colombo calendar dates are independent of the device time zone.
+const colomboStart=Date.UTC(2026,11,29)
+const colomboDays=[
+ ['Find your baseline',40,'Play 20 hands of Hold’em at a full table. Record position, effective stack and pot for three tough decisions.','You have 48 BB and the only opponent has 32 BB. How deep are you playing?',['48 BB','32 BB','80 BB'],1,'Only 32 BB from each player can go into this pot.'],
+ ['Open with a plan',35,'Play 20 hands. Before opening, name the players behind and decide how you will respond to a raise. Compare two early seats with two button spots.','Who acts last after the flop if all nine players stay in?',['Button','Big blind','Under the gun'],0,'Action starts to the left of the button. Acting last lets you see every other choice first.'],
+ ['Defend the big blind',30,'Study five blind decisions. Calculate the price before considering position, domination and how often you can reach showdown.','The pot holds 4 BB including your blind. Calling costs 1 BB. What is the immediate price?',['25%','33%','20%'],2,'Divide 1 by the final pot of 5. With streets left, you may need more equity to continue.'],
+ ['Read the flop',35,'Study five flops. Name three hands that call a bet and two that fold. Check back once when a bet mainly folds worse hands.','A♠ 8♠ on K♠ 7♠ 2♥. How many unseen spades complete your flush?',['9','8','11'],0,'Four spades are visible. Nine remain, though a flush can still lose by the river.'],
+ ['Plan the turn',35,'Review five turn decisions. Name clean outs and the price. Decide which rivers you will call before paying.','Nine clean outs and 46 unseen cards. You must call 10 into 30 with no more betting.',['Call','Fold'],1,'You have about 19.6% against a 25% price. Calling averages about −2.2 chips.'],
+ ['Get river value',40,'Open Missed value. For three river spots, name a worse hand that calls and compare two bet sizes. If you lack examples, play 20 hands and tag your river checks.','You always win. Opponents call 20 chips 80% of the time or 50 chips 25% of the time. Which earns more?',['Bet 50','Check','Bet 20'],2,'The small bet adds 16 chips on average. The large bet adds 12.5. The existing pot is yours either way.'],
+ ['Catch bluffs',35,'Review five river calls. Count plausible missed draws and value hands. Check whether your cards remove likely bluffs.','A pot-sized river bet leaves 200 in the middle. You call 100 and beat only bluffs. Break-even bluff frequency?',['33⅓%','50%','25%'],0,'Risk 100 to contest 300. You need to win one time in three.'],
+ ['Play 15 BB',30,'Deal ten heads-up hands. Count your stack in blinds every hand and decide whether a small raise leaves room to fold. Heads-up ranges are wider than full-ring ranges.','Blinds are 500 / 1,000. You have 15,000 before posting. Depth?',['30 BB','15 BB','10 BB'],1,'Divide by the big blind. Recalculate whenever the level changes.',0],
+ ['Survive the bubble',40,'Play ten middle-stack bubble hands. Mark each time the leader covers you. Compare a close call with folding while the short stack is still in.','Four remain and three get paid. Why can a profitable chip call lose prize value?',['Blinds stop','The pot shrinks','Busting forfeits payout chances'],2,'ICM estimates prize shares from stacks and payouts. A covered player may need extra equity to risk elimination.',2],
+ ['Apply pressure',35,'Play ten bubble hands as leader. Pick targets who risk elimination. Identify two hands where a short stack can call wider than a middle stack.','You have 42 BB. A player with 6 BB moves all in heads-up. What is the most you can lose from your starting stack this hand?',['6 BB','42 BB','48 BB'],0,'Unmatched chips come back. Count effective stacks before deciding how much pressure a bet creates.',3],
+ ['Navigate pay jumps',40,'Play ten six-handed final-table hands. Before each decision, name who covers you and the shortest stack. Review two close calls in payout terms.','You have 22 BB against 41, 8, 16, 33 and 5 BB. How many opponents can bust you this hand?',['One','Two','Three'],1,'Only 41 and 33 BB cover you. A shorter player can still damage your stack.',4],
+ ['Dress rehearsal',60,'Play 45 minutes without pausing or looking at advice. Use the 20 / 30 second clock. Spend 15 minutes retrying your three costliest decisions from a completed event.','Facing a bet, which detail should you clarify before counting the price?',['Your previous result','The average stack','The exact amount to call'],2,'Confirm the action and amount with the dealer. Count chips already in the pot separately from the additional call.'],
+ ['Travel day reset',20,'Retry three difficult decisions. Aim for two correct with a reason. Check your flight, registration, ID and venue. Set time and spending limits, then rest.','You lose a preflop all-in as an 80% favorite. What does the loss establish?',['A possible runout occurred','The call was wrong'],0,'Even an 80% favorite loses roughly one in five without ties. Judge the price, ranges and payout situation separately.'],
+ ['Festival warm-up',10,'Before play, count your stack in BB and confirm blinds, ante and clock rules. At breaks record one hand from memory. After play, review one tough spot and rest.','You sit down with 30,000 at 600 / 1,200. How deep are you?',['50 BB','25 BB','20 BB'],1,'30,000 divided by 1,200 is 25. Update your depth at every level.'],
+ ['Recount at breaks',10,'Count your stack by denomination before returning. Write down the next big blind and your depth if you win no pots.','With 48,000 chips, blinds rise from 800 / 1,600 to 1,000 / 2,000. Your new depth?',['30 BB','24 BB','48 BB'],1,'Divide 48,000 by 2,000. Blinds alone can change your decision.'],
+ ['Rebuild one hand',10,'After your session, record positions, starting stacks, every bet and board card for one close spot. Rebuild the river pot.','The turn starts with 12 BB. One player bets 6 BB and one calls. River pot?',['24 BB','18 BB','30 BB'],0,'Add both contributions to the 12 BB already in the middle.'],
+ ['Price under pressure',10,'Before play, rehearse three common river prices. For each, say how often you need to win and name bluffs that could reach the river.','The pot is 20 BB before a 10 BB bet. How often must you win a closing call?',['50%','33⅓%','25%'],2,'The 10 BB call makes a final pot of 40 BB. Divide 10 by 40.'],
+ ['Reset after a setback',10,'Review a loss without looking at the result. Write down the price, likely hands and what you knew before the last card.','You call 8 into 32 with 25% equity, no further betting and no payout pressure. Chip EV?',['−2','+2','+8'],1,'Your average share is 25% of 40, or 10 chips. Subtract the 8-chip call.'],
+ ['Review pressure spots',10,'Pick one bubble or final-table hand. List all remaining stacks and payouts before judging a close all-in.','Which input is missing if you know all the stacks but want an ICM estimate?',['Payouts','Last hand winner','Seat numbers'],0,'ICM uses chip stacks and the prize schedule to estimate each player’s share.'],
+ ['Festival debrief',15,'Record one good fold, one missed bet and one decision worth repeating. Pick one leak to work on next week.','Which feedback is most useful for the next session?',['Win more pots','Never fold a pair','Count the call price before every river call'],2,'A specific repeatable habit lets you measure improvement independently of short-term results.']
+]
+function colomboDay(now=Date.now()){
+ return Math.floor((now+330*60000-colomboStart)/86400000)
+}
+function showColombo(day,answer){
+ const today=colomboDay(),root=$('colombo')
+ const date=i=>new Date(colomboStart+i*86400000).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'})
+ const done=Array.isArray(state.colomboDone)?state.colomboDone:[]
+ if(day==null)day=Math.min(19,Math.max(0,today))
+ const [name,minutes,task,question,choices,key,reason,spot]=colomboDays[day]
+ const phase=today<0?'Starts 29 Dec':today===12?'1 day to go':today<13?(13-today)+' days to go':today<=19?'Festival week':'Completed calendar'
+ const total=Array.from({length:13},(_,i)=>done.includes(i)).filter(Boolean).length
+ root.innerHTML=`<div class=campHero data-finish=sapphire><i class=stone aria-hidden=true></i><small>COLOMBO · 11–17 JAN 2027</small>
+ <h2>Sri Lanka circuit prep</h2><div>${phase} · ${total} / 13 prep days done</div>
+ <progress aria-label="Preparation days completed" value=${total} max=13></progress></div>
+ <details class=campMap><summary>View the full schedule</summary>
+ ${colomboDays.map(([title,mins],i)=>'<button onclick="showColombo('+i+')"><b>'+date(i)+'</b><span>'+title+'</span><span>'+(done.includes(i)?'✓':mins+'m')+'</span></button>').join('')}</details>
+ <div class=campBody><div class="row spread"><label>Hold’em session<select id=campDay>${Array.from({length:20},(_,i)=>'<option value='+i+' '+(i===day?'selected':'')+'>'+(done.includes(i)?'✓ ':'')+date(i)+(today===i?' · Today':'')+' · '+colomboDays[i][0]+'</option>').join('')}</select></label>
+ <b>${minutes} min</b></div>
+ <h3>${name}</h3><p>${task}</p>
+ <div class=row>${spot!=null?btn('Deal this spot','campSpot('+spot+')',true):day===6?btn('River practice','page(1,17)',true):day===3?btn('Flop practice','page(1,16)',true):btn('Open table','page(0)',true)}
+ ${btn('Review tournament','tournamentReview()')}</div>
+ <div class=campQuestion><small>Quick check</small><p>${question}</p><div class=row>${choices.map((c,i)=>btn(c,'showColombo('+day+','+i+')',answer===i)).join('')}</div>
+ <p role=status>${answer==null?'':(answer===key?'Correct. ':'Try again. ')+reason}</p></div>
+ <div class=row><button id=campDone ${!done.includes(day)&&answer!==key?'disabled':''}>${done.includes(day)?'Undo completion':'Mark session complete'}</button>
+ ${day<19?btn('Next session →','showColombo('+(day+1)+')'):''}</div>
+ <p class=note>Answer correctly and finish the exercise before marking it complete. Dates follow Colombo time. Practice stacks are examples. Use this plan away from live play.</p></div>`
+ $('campDay').onchange=e=>showColombo(+e.target.value)
+ $('campDone').onclick=()=>{
+  state.colomboDone=done.includes(day)?done.filter(i=>i!==day):[...done,day]
+  if(!save()){state.colomboDone=done;return}
+  showColombo(day)
+ }
+}
+function campSpot(index){
+ if(!$('endSpot'))$('colombo').insertAdjacentHTML('beforeend',endgamePanel())
+ $('endgame').open=true
+ $('endSpot').value=index
+ startEndgame()
+ $('endgame').scrollIntoView({block:'start'})
 }
