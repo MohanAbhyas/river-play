@@ -1215,3 +1215,12 @@ html[data-theme=light] header{background:#fffdf7;border-color:#d7ded4}
  .campBody>.row:not(.spread),.campBody>.note{order:2}
  .campGuide .seat{font-size:12px}
 }
+#evTrends{overflow-wrap:anywhere}
+.trendGrid{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+.trendDay{padding:12px 0;border-top:1px solid var(--edge);font-size:14px;font-variant-numeric:tabular-nums}
+.trendTrack{height:8px;background:#8998a83d;border-radius:8px;margin:8px 0;overflow:hidden}
+.trendTrack>div{height:100%;background:linear-gradient(90deg,#bc764a,#ffba72);border-radius:8px}
+.trendLeak strong{color:var(--mint);font:700 15px/1.6 system-ui;letter-spacing:0}
+[data-theme=light] .trendLeak strong{color:#115b47}
+.trendGrid details{padding:12px}
+.trendLeak p,.trendGrid p{font-size:14px}

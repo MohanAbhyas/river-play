@@ -673,7 +673,7 @@ function rivalTrainingView(){
  <p>The rival bet after seeing ${spot.folds} folds in ${spot.n} comparable spots from earlier practice hands. You chose ${safeText(spot.action)}. The immediate call price was ${pct(spot.price)}.</p>
  <p>${advice}</p>${btn('Replay this decision','riverChallenge('+i+','+spot.index+','+spot.price+')',true)}</div>`
  }).join('')
- main.innerHTML=title('POKER BUDDY','Training')+`<section id=colombo></section><section id=personalPlan></section><div class=grid>
+ main.innerHTML=title('POKER BUDDY','Training')+`<section id=colombo></section><section id=evTrends></section><section id=personalPlan></section><div class=grid>
  <section class=rivalDebrief><h2>Last rival debrief</h2>
  ${report?`<p>${report.retired?'Retired at':'Finished'} #${report.place} · ${report.attempts} coaching actions · ${reviews.length} responses recorded.</p>${signals.length?'<h3>What opponents saw</h3>'+signals.join(''):''}`:
  '<p>Enable Adaptive rival in tournament setup. Finish the tournament or retire to review the session here.</p>'}
@@ -687,6 +687,7 @@ function rivalTrainingView(){
  <div class=line>${btn('Open tournament setup','page(0)',true)}</div></section></div>`
  renderTrainingPlan()
  showColombo()
+ loadTournamentTraining()
 }
 
 const finishingBots=new Map()
@@ -1009,13 +1010,14 @@ function dataView(){
  <p>Only import hands you have permission to use. Do not use River for assistance during outside games.</p>
  ${btn('Manage profile','page(9)')} ${btn('Manage voice clips','openVoices()')}</section></div>`
  $('resetSolo').onclick=()=>{
-  if(!confirm('Erase solo progress, including the current game? This cannot be undone.'))return
+  if(!confirm('Erase solo progress, the current game and local tournament EV summaries? This cannot be undone.'))return
   try{
    if(storageChanged()){staleSession();return}
    const pages=state.historyPages||historyPages
    localStorage.removeItem('river')
    localStorage.removeItem('riverTurn')
    writeBlocked=true
+   if(typeof indexedDB!=='undefined')indexedDB.deleteDatabase('river_ev_training')
    if(pages.length)historyTransaction('readwrite',store=>pages.forEach(p=>store.delete(p.key))).then(()=>location.reload(),()=>location.reload())
    else location.reload()
   }catch{$('resetMessage').textContent='This browser blocked the reset.'}
@@ -1071,15 +1073,24 @@ function showColombo(day){
  <button class=primary id=campStart>${session?.finished?'View results':session?'Resume training':'Start training for the day'}</button>
  <p>${task}</p>
  <div class=row>${btn('Open table','page(0)')}${btn('Review tournament','tournamentReview()')}</div>
- <div class=campQuestion><small>Guided session · ${progress} / ${steps} steps</small>
+ <div class=campQuestion id=campPreview><small>Guided session · ${progress} / ${steps} steps</small>
  <h3>${session?.finished?'Session complete':reviews.length?'Start with your mistakes':'Warm up and apply'}</h3>
- <p>${reviews.length?reviews.length+' retries from the previous day · ':''}Warm-up question · ${count?count+' hands with instant feedback · ':''}Final scenario</p>
+ <p>${reviews.length?reviews.length+' mistake retries · ':''}Warm-up question · ${count?count+' hands with instant feedback · ':''}Final scenario</p>
  <progress value=${progress} max=${steps} aria-label="Daily progress"></progress>
+ <p>${reviews.some(q=>q[5])?'Tournament practice · '+reviews.filter(q=>q[5]).map(q=>safeText(q[0].split(' · ')[0])).join(' · '):''}</p>
  <p>${session?campSummary(session):'Your answers and completed hands save automatically. Missed questions and your biggest clear chip EV mistake shape the next session.'}</p>
  ${session?.finished?campNext(day):''}</div>
  <p class=note>Times include independent practice. The guided session tracks in-app exercises only. Dates follow Colombo time. Practice away from live play.</p></div>`
  $('campDay').onchange=e=>showColombo(+e.target.value)
- $('campStart').onclick=()=>startCamp(day)
+ $('campStart').onclick=async()=>{
+  const start=$('campStart')
+  if(!session&&trainingLoad){
+   start.disabled=true;start.textContent='Checking tournament decisions…'
+   await trainingLoad
+   if($('campStart')!==start)return
+  }
+  startCamp(day)
+ }
 }
 // A second, applied decision follows the daily concept and table exercise.
 const campCases=[
@@ -1127,8 +1138,8 @@ function campSetup(day,played,game){
 }
 function campReviews(day){
  const previous=state.campSessions?.[day-1]
- if(!previous)return []
- return [previous.loss,...(previous.missed||[]).slice(-2)].filter(Boolean)
+ const carry=previous?[previous.loss,...(previous.missed||[]).slice(-2)].filter(Boolean):[]
+ return [...carry,...tournamentRetries(trainingRecords,state.campSessions,day,carry)]
 }
 function saveCamp(day,session){
  const sessions=state.campSessions,done=state.colomboDone
@@ -1158,7 +1169,7 @@ function startCamp(day){
  const progress=session.answers.length+session.played
  const i=session.answers.length-(session.feedback?1:0)
  const playing=!session.feedback&&i===questions.length-1&&session.played<count
- const stage=playing?'Table practice':i<session.review.length?'Review a previous mistake':i===session.review.length?'Warm-up':'Apply what you learned'
+ const stage=playing?'Table practice':i<session.review.length?session.review[i][5]?'Tournament retry':'Review a previous mistake':i===session.review.length?'Warm-up':'Apply what you learned'
  root.innerHTML=`<div class=campHero data-finish=sapphire><small>${session.finished?'SESSION COMPLETE':stage}</small>
  <h2>${name}</h2><div id=campCount>${progress} / ${total} steps complete</div>
  <progress id=campMeter value=${progress} max=${total} aria-label="Session progress"></progress></div>
@@ -1222,4 +1233,91 @@ function campNext(day){
  if(day===19)return '<p>Festival complete. Use Tournament review to keep working on your toughest spots.</p>'
  const next=state.campSessions?.[day+1],reviews=next?.review||campReviews(day+1)
  return '<p>Next session · '+colomboDays[day+1][0]+'. '+(reviews.length?'Starts with '+reviews.length+' mistake'+(reviews.length===1?'':'s')+' to retry.':'No extra retries scheduled.')+'</p>'+btn('View next session','showColombo('+(day+1)+')')
+}
+
+// Reuse the EV worker and index once per hand. Imported Friends exports
+// and same-browser summaries share the same immutable hand ID.
+let trainingRecords=[],trainingLoad
+function loadTournamentTraining(){
+ const panel=$('evTrends')
+ panel.innerHTML='<h2>Tournament progress</h2><p id=trainingStatus role=status>Checking saved decisions…</p>'
+ const status=$('trainingStatus')
+ const job=(async()=>{
+  let stored=[],warning=''
+  try{stored=await trendStore('readonly',s=>s.getAll())}
+  catch{warning='Browser storage is unavailable. Only hands in History are included.'}
+  const cache=new Map(stored.map(h=>[h.id,h]))
+  const records=new Map(stored.filter(h=>h.source==='Friends').map(h=>[h.id,h]))
+  const hands=state.hands.filter(h=>h.id&&h.bb>0&&(h.source==='Friends'||h.source==='Practice'&&h.tournament))
+  const updates=[]
+  for(const [i,h] of hands.entries()){
+   if(!panel.isConnected)return
+   let record=cache.get(h.id)
+   if(!record){
+    status.textContent='Analyzing tournament hands · '+(i+1)+' / '+hands.length
+    await prepareDecisions(h)
+    record=trainingHandSummary(h)
+    updates.push(record)
+   }
+   records.set(h.id,record)
+  }
+  if(updates.length&&!writeBlocked)try{
+   await trendStore('readwrite',s=>{for(const row of updates)s.put(row)})
+  }catch{warning='New results could not be cached. Keep your history to recalculate them.'}
+  if(!panel.isConnected)return
+  trainingRecords=[...records.values()]
+  drawTournamentTraining(panel,'All',warning)
+  const select=$('campDay')
+  if(select&&!$('campStart').disabled)showColombo(+select.value)
+ })().catch(()=>{panel.innerHTML='<p>Could not load tournament trends. Reopen Training to retry.</p>'})
+ trainingLoad=job
+ job.finally(()=>{if(trainingLoad===job)trainingLoad=null})
+}
+function drawTournamentTraining(panel,filter,warning){
+ const {total,sources,daily,undated,patterns}=tournamentTrends(trainingRecords,filter)
+ const bb=x=>evNumber(x)+' BB'
+ const repeated=patterns.filter(p=>p.count>1)
+ const [latest,prior]=daily
+ const change=prior?latest[1].rate-prior[1].rate:null
+ const date=d=>new Date(d+'T00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})
+ const maxRate=Math.max(1,...daily.map(([,d])=>d.rate))
+ function dayRow([iso,d]){
+  return `<div class=trendDay><div class="row spread"><b>${date(iso)}</b><b>${bb(d.rate)} / 100</b></div>
+   <div class=trendTrack><div style="width:${100*d.rate/maxRate}%"></div></div>
+   <span>${d.count} misses in ${d.n} decisions · ${bb(d.loss)} lost</span></div>`
+ }
+ function patternRow(p){
+  const example=p.examples[0]
+  const totals=new Map()
+  for(const r of p.examples)totals.set(r.day,(totals.get(r.day)||0)+r.loss)
+  const recent=daily.slice(0,7).map(([iso])=>date(iso)+' · '+bb(totals.get(iso)||0)).join('<br>')
+  return `<details class=trendLeak><summary>${safeText(p.label)}<br><strong>${bb(p.loss)} lost</strong> · ${p.count} ${p.count===1?'time':'times'}</summary>
+   <p>${['Solo','Friends'].map(source=>{const list=p.examples.filter(e=>e.source===source);return list.length?source+' · '+list.length+' for '+bb(list.reduce((a,r)=>a+r.loss,0)):''}).filter(Boolean).join(' / ')}</p>
+   ${p.count>1&&recent?'<p><b>Loss by day</b><br>'+recent+'</p>':''}
+   <small>Costliest example · ${safeText(example.quiz[0].split(' · ')[0])}</small>
+   <h3>${safeText(example.chosen)} → ${safeText(example.best)}</h3>
+   <p>${safeText(example.context)}</p><p>${safeText(example.quiz[3])}</p></details>`
+ }
+ const single=patterns.filter(p=>p.count===1)
+ panel.innerHTML=`<div class="row spread"><h2>Tournament progress</h2><button id=trendReload>Refresh</button></div>
+ <div class="row evTabs">${['All','Solo','Friends'].map(s=>'<button data-source="'+s+'" aria-pressed="'+(filter===s)+'">'+s+'</button>').join('')}</div>
+ ${warning?'<p>'+warning+'</p>':''}
+ ${total.n?`<div class=evLead><small>ESTIMATED EV LOST</small><h3>${bb(total.loss)}</h3>
+ <b>${total.count} clear mistakes in ${total.n} analyzed decisions</b></div>
+ <p>${[...sources].map(([s,d])=>s+' · '+bb(d.loss)+' lost over '+d.n+' decisions').join(' / ')}</p>
+ <div class=trendGrid><div><h3>Recurring mistakes</h3>
+ ${repeated.map(patternRow).join('')||'<p>No category has appeared twice yet.</p>'}
+ ${single.length?'<details><summary>One-time mistakes ('+single.length+')</summary>'+single.map(patternRow).join('')+'</details>':''}
+ </div><div><h3>Daily EV loss</h3>
+ <p>Big blinds lost per 100 analyzed decisions. Lower is better.</p>
+ ${prior?'<p><b>'+ (Math.abs(change)<.05?'Unchanged':bb(Math.abs(change))+(change<0?' less':' more'))+' per 100</b> on '+date(latest[0])+' versus '+date(prior[0])+'.</p>':'<p>Play on two dated days to see your change.</p>'}
+ ${daily.slice(0,7).map(dayRow).join('')}
+ ${daily.length>7?'<details><summary>Earlier days</summary>'+daily.slice(7).map(dayRow).join('')+'</details>':''}
+ ${undated?.n?'<p>Undated · '+undated.n+' decisions, '+bb(undated.loss)+' lost. Included in patterns and totals, excluded from daily comparisons.</p>':''}
+ </div></div>`:'<p>No scored tournament decisions yet. Play solo or Friends, or import a completed hand archive under History.</p>'}
+ <p class=note>${total.skipped?total.skipped+' decisions could not be scored. ':''}Chip EV compares your action with the best tested option. Close estimates count toward volume but add no loss. Payout pressure and later bets are excluded. Small samples can swing widely. Days follow Colombo time.</p>
+ <details><summary>How this changes training</summary><p>Each new session adds up to one mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
+ <p>Friends saves local EV summaries without names or private cards. Refresh after playing in another tab. On another device, export Friends hands and import them under History.</p></details>`
+ panel.querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>drawTournamentTraining(panel,b.dataset.source,warning))
+ $('trendReload').onclick=loadTournamentTraining
 }

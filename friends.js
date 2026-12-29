@@ -603,8 +603,12 @@ function rememberHands(info){
  const batch=info.completed||(!info.matchId&&info.game?.done?[{game:info.game,names:info.names,seat:info.seat}]:[])
  for(const hand of batch){
   if(hand.game.num>(archive.hands.at(-1)?.game.num||0)){
-   archive.hands.push(hand)
-   verifiedHand(hand,id).then(h=>h&&prepareDecisions(h,true)).catch(()=>{})
+   const saved={...hand,playedAt:Date.now()}
+   archive.hands.push(saved)
+   verifiedHand(saved,id).then(cacheFriendTraining).catch(()=>{
+    const status=$('storageStatus')
+    if(status)status.textContent='Training sync unavailable. Export hand history to import in Training.'
+   })
   }
  }
  if(batch.length){
@@ -618,7 +622,7 @@ function openHistory(){
  dialog.innerHTML=`<div class="row spread"><small>FRIENDS · COMPLETED HANDS</small><button id=closePast>Close</button></div>
  <h2>Hand history</h2><p class=note>The live clock keeps running. This closes when your turn starts. Export before a rematch or closing this tab.</p>
  <div class=row><label>HAND # <input type=number min=1 id=handNumber></label><button id=earlier>Earlier</button><button id=later>Later</button><button id=exportHands>Export JSON</button></div>
- <p class=note>To review these hands in solo River, export JSON and choose the file under <strong>History → Import</strong>.</p>
+ <p class=note>Training uses local EV summaries automatically in this browser. For full hands or another device, export JSON and choose the file under <strong>History → Import</strong>.</p>
  <div id=handReview></div>`
  document.body.append(dialog)
  const hands=archive.hands,input=$('handNumber')

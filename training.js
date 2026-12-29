@@ -1,7 +1,7 @@
 // Friends snapshots use physical seats. Training records use seat zero for the viewer.
 // Re-run the public betting sequence before accepting a completed hand. Hidden cards
 // cannot affect an uncontested pot. A contested settlement must have every live hand.
-async function importFriendsHand({game:a,names,seat,matchId}){
+async function importFriendsHand({game:a,names,seat,matchId,playedAt}){
  const requireHand=ok=>{if(!ok)throw Error('Invalid Friends hand. Use an unmodified completed-hand export.')}
  const chips=v=>Number.isSafeInteger(v)&&v>=0&&v<=180000
  const n=names?.length,validSeat=i=>Number.isInteger(i)&&i>=0&&i<n
@@ -66,6 +66,7 @@ async function importFriendsHand({game:a,names,seat,matchId}){
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(row)))
   row.id='friends-legacy-'+Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')
  }
+ if(Number.isSafeInteger(playedAt)&&playedAt>0&&playedAt<=Date.now()+60000)row.playedAt=playedAt
  return row
 }
 
@@ -1432,3 +1433,96 @@ function validHistoryMetadata(h){
 }
 
 if(typeof module!=='undefined'&&module.exports)module.exports.prizeEquity=typeof prizeEquity==='function'?prizeEquity:require('./poker.js').prizeEquity
+
+// Anonymous summaries can cross from the Friends tab to Training without
+// transferring a history archive, seat credentials, names or private cards.
+function trendStore(mode,work){
+ return new Promise((resolve,reject)=>{
+  const request=indexedDB.open('river_ev_training',1)
+  request.onupgradeneeded=()=>request.result.createObjectStore('hands',{keyPath:'id'})
+  request.onerror=()=>reject(request.error)
+  request.onsuccess=()=>{
+   const db=request.result
+   try{
+    const tx=db.transaction('hands',mode),result=work(tx.objectStore('hands'))
+    tx.oncomplete=()=>resolve(result?.result)
+    tx.onabort=()=>reject(tx.error)
+   }catch(e){reject(e)}
+   finally{db.close()}
+  }
+ })
+}
+function trainingHandSummary(hand){
+ const {all,mistakes}=rankedDecisions([hand])
+ const source=hand.source==='Practice'?'Solo':'Friends'
+ const played=Number.isSafeInteger(hand.playedAt)&&hand.playedAt>0&&hand.playedAt<=Date.now()+60000?hand.playedAt:0
+ const rows=mistakes.map(({index,model,loss})=>{
+  const e=hand.events[index],{chosen,best}=model
+  const streetName=['Preflop','','','Flop','Turn','River'][e.b.length]
+  const leak=chosen.fold?best.aggressive?'Folding instead of raising':'Folding instead of calling':best.fold?chosen.aggressive?'Raising instead of folding':'Calling instead of folding':
+   chosen.aggressive&&best.aggressive?chosen.x>best.x?'Betting too large':'Betting too small':
+   chosen.aggressive?'Betting instead of '+(best.x?'calling':'checking'):
+   chosen.x?'Calling instead of raising':'Checking instead of betting'
+  const label=streetName+' · '+leak
+  const moves=model.moves.slice().sort((a,b)=>a.x-b.x)
+  const context=decisionHolding(hand,e)+' against '+model.opponents+' opponent'+(model.opponents===1?'':'s')+
+   '. Estimated showdown equity '+evPercent(model.equity)+'. Pot '+e.pot+' chips · '+(e.cost?'Call '+e.cost:'Free to check')+
+   (Number.isFinite(e.stack)?' · Stack '+e.stack:'')+'.'
+  const prompt=source+' hand '+(hand.num??'—')+' · '+streetName+'. '+context+' Which option has the highest estimated chip EV?'
+  const detail='You chose '+chosen.label+' ('+evSigned(chosen.ev)+' chips). '+best.label+' ('+evSigned(best.ev)+' chips) gains an estimated '+evNumber(loss/hand.bb)+' BB. '+decisionReason(hand,index,model)+' This comparison excludes payout pressure and future bets.'
+  return {label,loss:loss/hand.bb,chosen:chosen.label,best:best.label,context,
+   quiz:[prompt,moves.map(m=>m.label),moves.indexOf(best),detail,null,hand.id+'/'+index]}
+ })
+ return {id:hand.id,source,played,rows,n:all.filter(r=>r.model).length,skipped:all.filter(r=>!r.model).length}
+}
+async function cacheFriendTraining(hand){
+ if(!hand)return
+ await prepareDecisions(hand)
+ const record=trainingHandSummary(hand)
+ if(record.n||record.skipped)await trendStore('readwrite',s=>s.put(record))
+}
+function tournamentTrends(records,filter='All'){
+ const days=new Map(),groups=new Map(),sources=new Map(),spots=[]
+ const empty=()=>({n:0,count:0,loss:0,skipped:0})
+ const total=empty()
+ for(const hand of records){
+  if(filter!=='All'&&filter!==hand.source)continue
+  const day=hand.played?new Date(hand.played+330*60000).toISOString().slice(0,10):''
+  if(!days.has(day))days.set(day,empty())
+  if(!sources.has(hand.source))sources.set(hand.source,empty())
+  const loss=hand.rows.reduce((sum,r)=>sum+r.loss,0)
+  for(const stats of [total,days.get(day),sources.get(hand.source)]){
+   stats.n+=hand.n;stats.skipped+=hand.skipped;stats.loss+=loss;stats.count+=hand.rows.length
+  }
+  for(const row of hand.rows){
+   const spot={...row,source:hand.source,played:hand.played,day}
+   spots.push(spot)
+   if(!groups.has(row.label))groups.set(row.label,{label:row.label,loss:0,count:0,examples:[]})
+   const group=groups.get(row.label)
+   group.loss+=row.loss;group.count++;group.examples.push(spot)
+  }
+ }
+ const daily=[...days].filter(([date,d])=>date&&d.n).sort(([a],[b])=>b.localeCompare(a))
+ for(const [,d] of daily)d.rate=100*d.loss/d.n
+ const patterns=[...groups.values()].sort((a,b)=>b.loss-a.loss)
+ for(const p of patterns)p.examples.sort((a,b)=>b.loss-a.loss)
+ return {total,sources,daily,undated:days.get(''),patterns,spots}
+}
+function tournamentRetries(records,sessions,day,existing=[]){
+ const used=new Set(existing.map(q=>q[5]).filter(Boolean))
+ for(const [k,session] of Object.entries(sessions||{})){
+  if(+k>=day)continue
+  session.review.forEach((q,i)=>{if(q[5]&&session.answers[i]===q[2])used.add(q[5])})
+ }
+ const picks=[]
+ for(const source of ['Solo','Friends']){
+  const recent=records.filter(h=>h.source===source&&h.n).sort((a,b)=>b.played-a.played).slice(0,200)
+  const {patterns}=tournamentTrends(recent)
+  const ranked=patterns.filter(p=>p.count>1).concat(patterns.filter(p=>p.count===1))
+  for(const pattern of ranked){
+   const spot=pattern.examples.find(r=>!used.has(r.quiz[5]))
+   if(spot){picks.push(spot.quiz);break}
+  }
+ }
+ return picks
+}
