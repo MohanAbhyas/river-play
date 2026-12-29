@@ -210,7 +210,7 @@ function afterAction(discard=false){
  g.stage=discard?'discard':'action'
  const e=g.events.at(-1)
  if(!discard&&state.voices)sayAtTable(liveLabel(e),g.ids?.[e.i]??e.i)
- save(true);paint()
+ save(true);paint(true)
 }
 function settle(){
  if(g.saved)return
@@ -270,7 +270,7 @@ function step(){
  }
  else return
  if(!g.saved)save(true)
- paint()
+ paint(true)
 }
 function waitTime(){
  // Keep exposed hands and the runout readable even at fast play speeds.
@@ -284,6 +284,7 @@ function waitTime(){
 }
 function schedule(){
  stopClock()
+ syncRoomTimer()
  if(!tableOpen||paused||document.hidden)return
  if(canAutoDeal()){
   const hand=g.num,game=g
@@ -299,7 +300,7 @@ function schedule(){
 }
 if(typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{
  previousTick=performance.now()
- if(document.hidden){silenceTable();stopClock();if(g?.field&&tableOpen)save()}
+ if(document.hidden){syncRoomTimer();silenceTable();stopClock();if(g?.field&&tableOpen)save()}
  else if(tableOpen&&g)schedule()
 })
 function playToggle(){
@@ -399,12 +400,26 @@ function phoneToggle(id,label){
  const open=$(id)?.getAttribute?.('aria-expanded')==='true'
  return `<button class=phoneToggle id=${id} aria-expanded="${open}" onclick="togglePhone(this)">${label}</button>`
 }
+// Keep only the latest seat and stack markup. An identical block can
+// retain its mounted nodes without building another detached subtree.
+const tableBlocks=new Map()
+function tableBlock(key,html,preview){
+ if(preview||!document.createElement||!html)return html
+ const previous=tableBlocks.get(key)
+ if(previous===html){
+  return key.startsWith('seat-')?`<div data-seat="${key}" data-keep="${key}"></div>`:
+   `<button data-rack="${key}" data-keep="${key}"></button>`
+ }
+ tableBlocks.set(key,html)
+ return html
+}
 function updateTable(root,html){
  if(!document.createElement){root.innerHTML=html;return}
  const template=document.createElement('template')
  template.innerHTML=html
- const key=n=>n.nodeType===1?n.tagName+':'+(n.id||n.getAttribute('data-seat')||n.classList[0]||''):n.nodeType
+ const key=n=>n.nodeType===1?n.tagName+':'+(n.id||n.getAttribute('data-seat')||n.getAttribute('data-rack')||n.classList[0]||''):n.nodeType
  function sync(target,source){
+  if(source.nodeType===1&&source.hasAttribute('data-keep'))return
   if(target.isEqualNode(source))return
   if(source.nodeName==='svg'&&source.hasAttribute('data-slot')&&
     target.getAttribute('data-portrait')===source.getAttribute('data-portrait'))return
@@ -430,6 +445,9 @@ function updateTable(root,html){
   while(at){const old=at;at=at.nextSibling;old.remove()}
  }
  sync(root,template.content)
+ // A new parent (navigation, table change or fresh deal) can insert a
+ // placeholder without a matching mounted block. Materialize it once.
+ for(const slot of root.querySelectorAll('[data-keep]'))slot.outerHTML=tableBlocks.get(slot.dataset.keep)
  for(const slot of root.querySelectorAll('svg[data-slot]'))slot.outerHTML=avatar(Number(slot.dataset.slot))
 }
 let lastScene=null
@@ -530,10 +548,12 @@ function scene(game,preview=false){
   const count=game.variant==='omaha'?4:game.discards?.includes(i)||game.discardSeats?.includes(i)||game.variant==='crazy'&&game.visible<4&&!game.discards?.length&&!game.discarding&&!game.done?3:2
   const stack=game.stacks[i]-(game.done&&!done?game.awards[i]:0)+sum(game.events.filter(m=>m.i===i&&m.a==='post'&&!ev.includes(m)).map(m=>m.x))
   const label=won?'Won '+won:game.shownSeats?.includes(i)?'Shown':reveal&&!fold?exposedHand(game,i):turn?i||game.watching?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
-  return `<div data-seat="seat-${i}" class="person ${turn?'turn':''} ${fold&&!game.shownSeats?.includes(i)?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i,!preview&&!!document.createElement)}
+  const person=`<div data-seat="seat-${i}" class="person ${turn?'turn':''} ${fold&&!game.shownSeats?.includes(i)?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i,!preview&&!!document.createElement)}
   <div class="pockets ${count>2?'many':''} ${flip&&i&&faced?'showdown':''}">${fold&&i&&!faced&&(!recent||!fresh)?'':faced?feltCards(game.hole[i],0,show):'<i></i>'.repeat(count)}</div>
   <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span>${show?.badge(i)||''}</div>
-  ${recent&&fresh&&e.x?'<div class=chip></div>':''}${won&&fresh?'<div class="chip wonChip"></div>':''}</div>${chipBank(stack,i,x,y,game.bb,preview)}`
+  ${recent&&fresh&&e.x?'<div class=chip></div>':''}${won&&fresh?'<div class="chip wonChip"></div>':''}</div>`
+  const rack=chipBank(stack,i,x,y,game.bb,preview).replace('<button ',`<button data-rack="rack-${i}" `)
+  return tableBlock('seat-'+i,person,preview)+tableBlock('rack-'+i,rack,preview)
  }).join('')}</div>${show?.strip||''}</div>`
 }
 function previewScene(){
@@ -544,14 +564,14 @@ function table(){
  stopClock()
  if(g?.field?.result)recordSeriesResult()
  if(g?.buddy&&g.stage!=='quiz')return renderBuddy()
- if(!g)return lobby()
+ if(!g){syncRoomTimer();tableBlocks.clear();return lobby()}
  syncNames()
  previousTick=performance.now()
  if(g.visible===undefined){g.visible=g.board.length;g.saved=g.done}
  if(!main.querySelector?.('#arena')||!main.querySelector('#book'))main.innerHTML='<div id=arena></div><section id=book></section>'
  renderBook();paint()
 }
-function paint(){
+function paint(actionOnly=false){
  const openPanels=Array.from(document.querySelectorAll?.('.fieldDesk details')||[],el=>el.open)
  const ready=!g.stage&&!g.done&&!g.actor&&!paused
  const bet=$('size')
@@ -565,6 +585,15 @@ function paint(){
  if(canAutoDeal()&&!paused)controls='<div class="autoNext" style="--dealTime:'+dealDelay()+'ms">Next hand in '+(dealDelay()/1000)+'s</div>'+controls
  if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
  const events=displayedEvents(g)
+ const actionLog=`<small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}`
+ // At a single active table the toolbar, chip guide and field summary
+ // stay mounted while the board, actions and legal choices change.
+ if(actionOnly&&!paused&&!ended&&g.field&&!g.field.others.length&&$('actionLog')?.firstElementChild){
+  updateTable($('felt'),scene(g))
+  updateTable($('tableControls'),controls)
+  updateTable($('actionLog'),actionLog)
+  setClockText('countReadout','Select a stack for its value and chip count.')
+ }else{
  updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' coaching actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar soloBar"><small>${tableGame(g)} · Hand ${g.num}</small>
  ${phoneToggle('soloTools','Settings')}
  <button aria-pressed="${state.autoDeal!==false}" onclick="toggleDeal()">Auto-deal ${state.autoDeal===false?'off':'on'}</button>
@@ -573,9 +602,10 @@ function paint(){
  <select aria-label="Play speed" onchange="changeSpeed(this.value)">${speeds(g.speed)}</select>
  ${ended&&g.finished?'':btn(paused?'Resume':'Pause','playToggle()')+(!ended&&paused&&(g.actor||g.stage)?btn('Step','step()'):'')}${g.finished&&ended?'':btn('Leave table','leaveGame()')}</div>
  <div id=voiceIssue role=status>${voiceIssue}</div>
- <div class="grid match"><div><div id=felt>${scene(g)}</div><section class=controls>${controls}</section>${legended()}</div>
- <div class=side>${phoneToggle('handTools','Hand log & tournament')}<section><small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}</section>${tournamentPanel()}</div></div>`)
+ <div class="grid match"><div><div id=felt>${scene(g)}</div><section class=controls id=tableControls>${controls}</section>${legended()}</div>
+ <div class=side>${phoneToggle('handTools','Hand log & tournament')}<section id=actionLog>${actionLog}</section>${tournamentPanel()}</div></div>`)
  document.querySelectorAll?.('.fieldDesk details').forEach((el,i)=>el.open=!!openPanels[i])
+ }
  updateClock()
  if(ended&&g.finished)scheduleSoloReview(g)
  const l=document.querySelector('.log');l.scrollTop=l.scrollHeight

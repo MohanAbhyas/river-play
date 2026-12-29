@@ -77,7 +77,7 @@ class Room{
  }
  reset(){
   roomSounds.delete(this)
-  this.chat=[];this.chatAt=new Map();this.invite=roomKey();this.players=[];this.game=null;this.phase='lobby';this.deadline=0;this.revision++
+  this.chatRev=0;this.chat=[];this.chatAt=new Map();this.invite=roomKey();this.players=[];this.game=null;this.phase='lobby';this.deadline=0;this.revision++
  }
  registration(now){
   if(!this.lateLevels||!this.fieldGames)return null
@@ -878,6 +878,7 @@ function roomRequest(room,msg,now){
   if(!reaction)checkTableLanguage(text)
   roomCheck(now-(room.chatAt.get(token)??-Infinity)>=1000,'Wait a moment before sending again.')
   room.chatAt.set(token,now)
+  room.chatRev=roomKey().slice(0,16)
   room.chat.push({name:player.name,text,...(reaction?{reaction:true}:{})})
   if(room.chat.length>30)room.chat.shift()
  }
@@ -907,7 +908,14 @@ function roomRequest(room,msg,now){
   if(localFrom<history.length)result.completed=history.slice(localFrom,localFrom+50)
  }
  if(msg.op==='join')result.token=token
- result.chat=room.chat
+ // Clients acknowledge the chat snapshot separately from table actions.
+ // A missed response or an older client still receives the complete list.
+ if(msg.chatRev===undefined||msg.chatRev!==room.chatRev){
+  result.chat=room.chat
+  result.chatRev=room.chatRev
+ }
+ if(msg.op==='poll'&&msg.chatRev!==undefined&&!result.phase&&!result.completed&&
+    msg.matchId===result.matchId)delete result.matchId
  result.sounds=soundUpdates(room,token,msg.soundRev)
  return result
 }

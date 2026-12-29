@@ -414,23 +414,40 @@ function tickRoom(now=performance.now()){
  }
  if(level!==f.level||now-previousSave>=5000){save(!g.saved);previousSave=now}
  updateClock()
- if($('fieldRows'))$('fieldRows').innerHTML=fieldRows()
+ const rows=$('fieldRows')
+ if(rows&&f.others.length){
+  const html=fieldRows()
+  if(rows.innerHTML!==html)rows.innerHTML=html
+ }
+}
+function setClockText(id,value){
+ const element=$(id)
+ if(element&&element.textContent!==value)element.textContent=value
 }
 function updateClock(){
  if(!g?.field||!$('countdown'))return
  const f=g.field
- $('countdown').textContent=clockLabel(f)
- $('levelTitle').textContent=blindLabel(f)
+ setClockText('countdown',clockLabel(f))
+ setClockText('levelTitle',blindLabel(f))
  if($('levelProgress')?.style)$('levelProgress').style.width=(f.intermission?f.intermission/30:f.level===BLINDS.length?1:1-f.elapsed/f.seconds)*100+'%'
- $('clockNote').textContent=f.result?'':f.breakDue?'Scheduled break after this hand':f.intermission?'Scheduled break · next deal at '+blindLabel(f):
-  paused?'Tournament paused':g.saved?'Clock held between hands':f.level!==g.handLevel?'New blinds start on the next deal · current hand stays at '+g.bb/2+' / '+g.bb:''
+ setClockText('clockNote',f.result?'':f.breakDue?'Scheduled break after this hand':f.intermission?'Scheduled break · next deal at '+blindLabel(f):
+  paused?'Tournament paused':g.saved?'Clock held between hands':f.level!==g.handLevel?'New blinds start on the next deal · current hand stays at '+g.bb/2+' / '+g.bb:'')
 }
 function skipBreak(){
  if(!g?.field?.intermission)return
  g.field.intermission=0;save();paint()
 }
+let roomTimer=null
+function syncRoomTimer(){
+ if(typeof document.addEventListener!=='function')return
+ if(clockEnabled()){
+  if(roomTimer===null)roomTimer=setInterval(()=>tickRoom(),400)
+ }else if(roomTimer!==null){
+  clearInterval(roomTimer)
+  roomTimer=null
+ }
+}
 if(typeof document.addEventListener==='function'){
- setInterval(()=>tickRoom(),400)
  window.addEventListener('pagehide',()=>{if(g?.field&&tableOpen)save()})
 }
 

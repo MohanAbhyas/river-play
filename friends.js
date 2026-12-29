@@ -188,7 +188,7 @@ async function request(op,data={}){
  else requesting=true
  try{
   const sent=performance.now()
-  const message={op,reading:playingAction&&speaking?playingAction:null,soundRev:sharedSounds.rev,rev:awaitingSync?undefined:room?.rev,turn:room?.turn,token,matchId:archive.id,after:archive.hands.length,...data}
+  const message={op,reading:playingAction&&speaking?playingAction:undefined,chatRev,soundRev:sharedSounds.rev,rev:awaitingSync?undefined:room?.rev,turn:poll?undefined:room?.turn,token,matchId:archive.id,after:archive.hands.length,...data}
   const info=directMode?await directFriends.call(message):await (await fetch('/table',{
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(message),signal:AbortSignal.timeout(5000)
   })).json()
@@ -216,7 +216,10 @@ async function request(op,data={}){
   }
   if(room&&info.rev<room.rev)return
   if(awaitingSync&&poll&&epoch===syncEpoch&&navigator.onLine)confirmGuest()
-  renderFriendsChat(info.chat)
+  if(info.chat){
+   chatRev=info.chatRev
+   renderFriendsChat(info.chat)
+  }
   rememberHands(info)
   const now=performance.now()
   const transit=Math.min(2000,(now-sent)/2)
@@ -231,6 +234,7 @@ async function request(op,data={}){
    else renderLobby()
   }
   receiveSounds(info.sounds)
+  syncDisplayClock()
   updateTime(info.level)
   if(room?.phase==='finished'&&(info.completed?.length||0)<50)scheduleFriendsReview()
   return true
@@ -243,11 +247,11 @@ function updateTime(level){
  if(!room?.game||!$('clock'))return
  if(awaitingSync){$('clock').textContent='Syncing…';return}
  const phase=room.phase,sec=x=>Math.max(0,Math.ceil((x-performance.now())/1000))
- $('clock').textContent=room.vote?'ICM vote · '+Math.max(0,Math.ceil((room.vote.until-Date.now())/1000))+'s':room.fast&&phase!=='finished'?'Finishing bots…':phase==='finished'?'Complete':phase==='award'?room.field?.waiting?'Waiting for other hands':'Next deal · '+sec(deadline)+'s':phase==='turn'?(room.choices?'Your move':room.names[room.game.actor])+' · '+sec(deadline)+'s':phase==='action'?'Action':phase==='deal'?'Dealing':phase==='showdown'?'Cards up':phase==='street'?'Board':' '
+ setClockText('clock',room.vote?'ICM vote · '+Math.max(0,Math.ceil((room.vote.until-Date.now())/1000))+'s':room.fast&&phase!=='finished'?'Finishing bots…':phase==='finished'?'Complete':phase==='award'?room.field?.waiting?'Waiting for other hands':'Next deal · '+sec(deadline)+'s':phase==='turn'?(room.choices?'Your move':room.names[room.game.actor])+' · '+sec(deadline)+'s':phase==='action'?'Action':phase==='deal'?'Dealing':phase==='showdown'?'Cards up':phase==='street'?'Board':' ')
  if(level)room.level=level
- $('level').textContent='L'+room.level+' · '+clockFace(sec(blindEnd))
+ setClockText('level','L'+room.level+' · '+clockFace(sec(blindEnd)))
 }
-let chatMessages=[],chatSeen='[]'
+let chatMessages=[],chatSeen='[]',chatRev
 const reactionIcons={'Nice hand':'👏','Good luck':'🍀','Good game':'🤝',Congratulations:'🎉'}
 function visibleFriendsChat(){
  return state.chatMuted?[]:chatMessages.filter(message=>!(state.mutedPlayers||[]).includes(message.name))
@@ -682,4 +686,14 @@ if(directMode)directFriends.setup()
 else if(token)request('poll')
 else entry()
 setInterval(()=>{if(token&&(!directMode||directFriends.ready()))request('poll')},500)
-setInterval(()=>updateTime(),250)
+// Keep sync and recovery running when hidden, but suspend visual clock work.
+let clockTimer=null
+function syncDisplayClock(){
+ if(room?.game&&!document.hidden&&room.phase!=='finished'){
+  if(clockTimer===null)clockTimer=setInterval(()=>updateTime(),250)
+ }else if(clockTimer!==null){
+  clearInterval(clockTimer)
+  clockTimer=null
+ }
+}
+document.addEventListener('visibilitychange',()=>{syncDisplayClock();if(!document.hidden)updateTime()})

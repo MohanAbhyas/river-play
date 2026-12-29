@@ -162,6 +162,7 @@ function staleSession(){
  writeBlocked=true
  stopClock()
  paused=true
+ syncRoomTimer()
  storageNotice('Another tab changed your progress. This tab cannot overwrite it. Export any unsaved hands, then reload.')
 }
 // During betting and the runout, completed hands and notebook observations
@@ -235,6 +236,7 @@ function page(i,...args){
  if(webEdition&&i===6)i=3
  if(i!==0)selectedSeriesEvent=null
  silenceTable();stopClock();if(tableOpen&&g?.field)save();tableOpen=i===0
+ if(!tableOpen){syncRoomTimer();tableBlocks.clear()}
  const nav=document.querySelector('nav')
  const compact=[0,11,8]
  if(!compact.includes(i))compact[1]=i
