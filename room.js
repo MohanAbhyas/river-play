@@ -140,7 +140,7 @@ class Room{
  start({seats,depth,seconds,bots,adaptive=false,tables=1,split=false,paid=0,lateLevels=0,format='holdem',anteMode='bba'},now){
   roomCheck(this.phase==='lobby'&&this.players.length,'Already started.')
   roomCheck(Number.isInteger(paid)&&paid>=0&&paid<=90,'Invalid places.')
-  roomCheck([1,2,3,5,10].includes(tables)||this.publicEvent&&[4,6,7].includes(tables),'Choose a supported number of tables.')
+  roomCheck([1,2,3,5,10].includes(tables),'Choose a supported number of tables.')
   roomCheck(typeof format==='string'&&Object.hasOwn(roomEngine.formats,format)&&['bba','on','off'].includes(anteMode),'Choose a valid game and ante.')
   roomCheck([0,1,2,3,5].includes(lateLevels)&&(!lateLevels||this.direct),'Invalid late registration.')
   this.lateLevels=lateLevels;this.regClosed=false;this.pendingSeats=[]
@@ -150,7 +150,7 @@ class Room{
   this.adaptive=adaptive
   this.format=format;this.anteMode=anteMode
   this.initialChips=depth*20
-  this.entries=this.players.length+bots+(tables===2&&!this.publicEvent&&!split&&!(this.direct&&this.players.length>2)?seats:0)
+  this.entries=this.players.length+bots+(tables===2&&!split&&!(this.direct&&this.players.length>2)?seats:0)
   this.prizes=friendsPrizes(this.entries,paid,tables)
   if(lateLevels){
    roomCheck(!split,'Use balanced tables for late registration.')
@@ -158,7 +158,7 @@ class Room{
    roomCheck(this.entries<this.maxEntries&&this.players.length<18,'Leave a seat open for late registration.')
    this.prizes=friendsPrizes(this.entries,paid,tables)
   }
-  if(this.publicEvent||lateLevels||tables>2||this.direct&&this.players.length>2)return this.startField({seats,depth,seconds,bots,tables,paid},now)
+  if(lateLevels||tables>2||this.direct&&this.players.length>2)return this.startField({seats,depth,seconds,bots,tables,paid},now)
   roomCheck(!split||(tables===2&&this.players.length===2&&bots>=2),'Separate tables require two humans and at least two bots.')
   const featuredBots=split?Math.ceil(bots/2):bots
   const count=(split?1:this.players.length)+featuredBots
@@ -208,7 +208,7 @@ class Room{
  }
  setBot(seat,index,game){
   const bot=roomEngine.botIdentity(index)
-  game.types[seat]=this.publicEvent?1:bot.type;this.names[seat]=bot.name
+  game.types[seat]=bot.type;this.names[seat]=bot.name
  }
  // A field owns the roster and standings. Each table runs a normal Room hand
  // engine, with its own clock for actions and a shared blind schedule.
@@ -223,11 +223,9 @@ class Room{
   this.fieldGames=Array.from({length:tables},(_,index)=>{
    const t=new Room()
    t.adaptive=this.adaptive
-   t.publicEvent=this.publicEvent
    t.format=this.format;t.anteMode=this.anteMode;t.fieldChild=true;t.splitChild=true;t.holdAtAward=true;t.number=index+1
    t.started=now;t.seconds=seconds;t.places={};t.generation=1
    const game=t.game=roomEngine.tournament(depth,0,seats)
-   if(this.publicEvent)game.expert=true
    game.types=Array.from({length:seats},()=>roomRandomInt(5))
    t.names=Array(seats).fill('')
    for(let i=index;i<count;i+=tables){
@@ -432,7 +430,7 @@ class Room{
    return
   }
   roomEngine.bot(side)
-  side.deadline=now+(side.done?2400:520+Math.min(750,roomEngine.botDelay(side)))
+  side.deadline=now+(side.done?4400:500+roomEngine.botDelay(side))
   if(side.done){
    roomEngine.collectBotPots(this.botBook,side)
    roomEngine.observeRivals(side)
@@ -465,9 +463,8 @@ class Room{
  set(phase,now,delay){
   if(phase==='action'){
    this.actionId=roomKey()
-   // Speech belongs to each device. A slow or suspended voice must
-   // never extend the shared clock, even for clients on an older build.
-   if(this.publicEvent)delay=Math.max(delay,1150)
+   this.audioLimit=now+8000
+   delay=Math.max(delay,1150)
   }
   this.phase=phase;this.deadline=now+delay;this.revision++
  }
@@ -477,7 +474,7 @@ class Room{
   g.shown={}
   this.initial=g.stacks.slice()
   this.dealTable(g,level,bb,now)
-  this.visible=0;this.set('deal',now,this.publicEvent?1600:1100)
+  this.visible=0;this.set('deal',now,1600)
  }
  isHuman(seat){return this.seats.indexOf(seat)<this.players.length&&this.seats.includes(seat)}
  proceed(now,book=this.botBook){
@@ -486,13 +483,9 @@ class Room{
    return this.set('showdown',now,1700)
   if(this.visible<g.board.length){
    this.visible=this.visible?this.visible+1:3
-   return this.set('street',now,g.done||this.publicEvent?roomEngine.streetDelay(this.visible,g.done):550)
+   return this.set('street',now,roomEngine.streetDelay(this.visible,g.done))
   }
-  if(!g.done){
-   if(this.isHuman(g.actor))return this.set('turn',now,30000)
-   const think=roomEngine.botDelay(g)
-   return this.set('turn',now,this.publicEvent?think:Math.min(750,think))
-  }
+  if(!g.done)return this.set('turn',now,this.isHuman(g.actor)?30000:roomEngine.botDelay(g))
   if(book)roomEngine.collectBotPots(book,g)
   roomEngine.observeRivals(g)
   const alive=g.order.filter(i=>g.stacks[i])
@@ -500,11 +493,7 @@ class Room{
   const sideRemaining=this.split?.liveCount()??this.externalLive??(this.side?(this.side.done?this.side.stacks.filter(Boolean).length:this.side.order.length):0)
   for(const i of out)this.places[i]=alive.length+sideRemaining+1+out.filter(j=>this.initial[j]>this.initial[i]).length
   if(alive.length===1&&!this.side&&!this.split&&!this.splitChild){this.ended=now;this.places[alive[0]]=1;this.set('finished',now,0)}
-  else{
-   // Preserve the reveal window before separate host/guest tables merge.
-   const separate=this.split||this.splitChild&&!this.fieldChild
-   this.set('award',now,this.publicEvent||separate?4400:this.visible===5?2800:2200)
-  }
+  else this.set('award',now,4400)
   // Archive the same filtered cards each seat actually saw.
   this.players.forEach((player,i)=>{
    if(this.split&&i===1)return
@@ -864,6 +853,12 @@ function tickTournament(r,msg,now){
   }
   return
  }
+ if(msg.reading&&r.players.some(p=>p.token===msg.token)){
+  const viewer=r.index(msg.token)
+  const table=r.fieldGames?r.fieldLocation(viewer)||r.fieldGames[0]:r.split&&viewer===1?r.split:r
+  if(table.phase==='action'&&msg.reading===table.actionId)
+   table.deadline=Math.max(table.deadline,Math.min(now+850,table.audioLimit))
+ }
  r.tick(now)
  if(r.requestDeal)offerSplit(r,now)
 }
@@ -916,5 +911,5 @@ function roomRequest(room,msg,now){
 }
 
 if(typeof module!=='undefined'&&module.exports){
- module.exports={nickname,Room,roomRequest,roomCheck,handoffRoom,recoveryRoom,restoreRecoveryRoom}
+ module.exports={Room,roomRequest,roomCheck,handoffRoom,recoveryRoom,restoreRecoveryRoom}
 }

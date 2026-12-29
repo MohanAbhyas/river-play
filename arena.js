@@ -86,12 +86,7 @@ function toggleVoices(){
  $('voiceToggle').outerHTML=speechButton()
  if(state.voices){enableRoomAudio();sayAtTable('Ready',0)}
 }
-// Chrome's voice catalogue can change after startup. Cache only while
-// the browser can notify us of changes, and never cache an empty list.
-let voiceCatalogue
-window.speechSynthesis?.addEventListener?.('voiceschanged',()=>{voiceCatalogue=undefined})
 function tableVoices(synth){
- if(voiceCatalogue?.synth===synth)return voiceCatalogue.voices
  const preferred=['Daniel','Samantha','Aman','Karen','Rishi','Moira','Fred','Tessa','Flo']
  const priority=v=>{
   const i=preferred.findIndex(n=>v.name===n||v.name.startsWith(n+' ('))
@@ -100,9 +95,7 @@ function tableVoices(synth){
  const local=synth.getVoices().filter(v=>v.localService&&/^en([-_]|$)/i.test(v.lang))
  const ordered=local.sort((a,b)=>priority(a)-priority(b)||a.name.localeCompare(b.name))
  const natural=ordered.filter(v=>!/^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Junior|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox)$/.test(v.name))
- const voices=natural.length?natural:ordered
- if(voices.length&&synth.addEventListener&&synth===window.speechSynthesis)voiceCatalogue={synth,voices}
- return voices
+ return natural.length?natural:ordered
 }
 // Keep action labels canonical for history, recordings and custom voices.
 // Cycle through short declarations independently of the poker RNG.
@@ -142,14 +135,8 @@ function sayAtTable(text,id,preview){
   const pitch=bot ? (bot.gender==='male' ? .94 : 1.02) : 1
   line.pitch=settings.pitch||pitch+(seed%3)*.02+delivery.pitch
   line.rate=settings.rate||Math.min(1.55,delivery.pace+(seed%4)*.035+((g?.speed||1)-1)*.18)
-  function release(){
-   line.onend=line.onerror=null
-   if(speaking!==line)return false
-   speaking=null
-   return true
-  }
-  line.onend=release
-  line.onerror=()=>{if(release())fallback()}
+  line.onend=()=>{if(speaking===line)speaking=null}
+  line.onerror=()=>{if(speaking===line){speaking=null;fallback()}}
   speaking=line
   voiceStatus('')
   synth.speak(line)
@@ -172,7 +159,7 @@ function waitForAction(line,until){
   }
   silenceTable()
  }
- step(true)
+ step()
 }
 
 function start(){
@@ -197,7 +184,7 @@ function start(){
  }
  if(state.rivalEnabled){
   g.rival={brief:[],flop:[],attempts:0,pending:[]}
-  refreshRivalEvidence(g.rival,state.hands.slice(0,liveHandLimit))
+  refreshRivalEvidence(g.rival,state.hands)
  }
  g.breakEvery=+$('interval').value
  g.speed=+$('speed').value||1
@@ -223,21 +210,21 @@ function afterAction(discard=false){
  g.stage=discard?'discard':'action'
  const e=g.events.at(-1)
  if(!discard&&state.voices)sayAtTable(liveLabel(e),g.ids?.[e.i]??e.i)
- save();paint(true)
+ save();paint()
 }
 function settle(){
  if(g.saved)return
  g.saved=true;g.stage=''
  if(g.field)finishRound(g,bank())
  recordSeriesResult()
- const observation=publicHand(g)
- if(!g.variant||g.variant==='holdem')(g.observations??=[]).push(notebookHand(observation))
+ const observation=structuredClone(publicHand(g))
+ if(!g.variant||g.variant==='holdem')(g.observations??=[]).push(observation)
  const hand={id:crypto.randomUUID(),source:'Practice',variant:g.variant,num:g.num,tournament:g.field?.id,order:g.order.slice(),bb:g.bb,start:g.stacks.map((s,i)=>s+g.paid[i]-g.awards[i]),awards:g.awards.slice(),players:names.slice(0,g.stacks.length),hole:g.hole[0],board:g.board,events:g.events,net:g.awards[0]-g.paid[0],shown:observation.shown}
  if(g.payoutSpot)hand.payoutSpot=g.payoutSpot
  completeRivalHand(g,hand)
  state.hands.unshift(hand)
  if(g.rival){
-  refreshRivalEvidence(g.rival,state.hands.slice(0,liveHandLimit))
+  refreshRivalEvidence(g.rival,state.hands)
   if(g.field?.result)saveRivalReport()
  }
  if(g.field?.result){state.lastTournamentReview=g.field.result;prepareSoloReport(g)}
@@ -245,20 +232,7 @@ function settle(){
  if(!g.variant||g.variant==='holdem')scheduleBuddy()
  save()
 }
-// Yield between solver iterations. Reuse the action timer so pausing,
-// navigating away or starting another hand also cancels pending work.
-function runBotSlice(work){
- const deadline=performance.now()+4
- do{
-  if(work.next().done){
-   turnClock=null
-   afterAction()
-   return
-  }
- }while(performance.now()<deadline)
- turnClock=setTimeout(()=>runBotSlice(work),0)
-}
-function step(cooperative=false){
+function step(){
  stopClock()
  if(!tableOpen||!g||g.buddy&&g.stage!=='quiz')return
  if(g.stage==='deal')g.stage=g.events.some(e=>e.ante)?'ante':'sb'
@@ -289,12 +263,11 @@ function step(cooperative=false){
    g.rival.attempts++
    g.rival.last={hand:g.num,boardSize,n:(adaptation||skill).n,folds:(adaptation||skill).folds,kind:skill?.kind}
    if(adaptation)(g.rival.pending??=[]).push({index:g.events.length,boardSize,n:adaptation.n,folds:adaptation.folds})
-  }else if(cooperative&&g.board.length===4)return runBotSlice(botDecision(g))
-  else bot(g)
+  }else bot(g)
   afterAction();return
  }
  else return
- save();paint(true)
+ save();paint()
 }
 function waitTime(){
  // Keep exposed hands and the runout readable even at fast play speeds.
@@ -336,11 +309,6 @@ function playToggle(){
 function changeSpeed(v){g.speed=Number(v);save();if(canAutoDeal())paint();else schedule()}
 function speeds(v=1){
  return [1,2,4].map(n=>'<option value="'+n+'" '+(n===v?'selected':'')+'>'+['','Natural','Brisk','','Fast'][n]+' · '+n+'×</option>').join('')
-}
-// Only parse the detailed SVG when a seat gets a different player.
-function portraitSlot(seat){
- const id=botPresentation.get(names[seat])?.index??('seat'+seat)
- return `<svg data-portrait="${id}" data-slot="${seat}"></svg>`
 }
 function avatar(seat){
  const bot=botPresentation.get(names[seat])
@@ -430,8 +398,6 @@ function updateTable(root,html){
  const key=n=>n.nodeType===1?n.tagName+':'+(n.id||n.getAttribute('data-seat')||n.classList[0]||''):n.nodeType
  function sync(target,source){
   if(target.isEqualNode(source))return
-  if(source.nodeName==='svg'&&source.hasAttribute('data-portrait')&&
-     target.getAttribute('data-portrait')===source.getAttribute('data-portrait'))return
   if(target.nodeType===3){target.data=source.data;return}
   if(target.nodeType===1&&source.nodeType===1){
    for(const attr of [...target.attributes]){
@@ -454,10 +420,6 @@ function updateTable(root,html){
   while(at){const old=at;at=at.nextSibling;old.remove()}
  }
  sync(root,template.content)
- for(const slot of root.querySelectorAll('svg[data-portrait]:empty')){
-  const id=slot.dataset.portrait
-  slot.outerHTML=avatar(Number(slot.dataset.slot)).replace('<svg ','<svg data-portrait="'+id+'" ')
- }
 }
 let lastScene=null
 function oddsSwitch(){
@@ -474,8 +436,9 @@ function refreshShowdown(){
  updateTable($('felt'),scene(g))
 }
 let oddsCache
-function chooseShowdown(pool){
+function chooseShowdown(pool,seat){
  oddsCache.pool=pool
+ oddsCache.seat=seat
  refreshShowdown()
 }
 function showdownView(game,seats){
@@ -491,10 +454,13 @@ function showdownView(game,seats){
  }
  const {pool,pools,rows}=oddsCache
  const row=rows[pool],winners=board.length===5?pools[pool].filter(i=>row[i]>0):[]
- const highlights=[...new Set(winners.flatMap(i=>winningFive(holes[i],board)))]
+ const focus=winners.includes(oddsCache.seat)?oddsCache.seat:winners[0]
+ const highlights=focus===undefined?[]:winningFive(holes[focus],board)
  const controls=pools.length===1?'':pools.map((_,k)=>
   `<button aria-pressed="${k===pool}" onclick="chooseShowdown(${k})">${k?'Side '+k:'Main pot'}</button>`).join('')
- const winnerText=winners.map(i=>`<b>${names[seats[i]]} · ${exposedHand(game,seats[i])}</b>`).join('')
+ const winnerText=winners.map(i=>winners.length===1?
+  `<b>${names[seats[i]]} · ${exposedHand(game,seats[i])}</b>`:
+  `<button aria-pressed="${i===focus}" onclick="chooseShowdown(${pool},${i})">${names[seats[i]]}</button>`).join('')
  const note=state.showOdds===false?'':`<span>${board.length?'Equity':'Estimated equity'} · Ties split</span>`
  const strip=controls||winnerText||note?`<div class="row showdownInfo">${controls}${winnerText?'<small>'+(winners.length>1?'SPLIT POT':'BEST FIVE')+'</small>'+winnerText:note}</div>`:''
  function badge(seat){
@@ -521,7 +487,7 @@ function dealerCards(visible){
  return `<span class=dealerCards role=img aria-label="Deck and ${count} burn cards">
   <i class=drawPile title="Deck"></i><span class=burnPile title="Burn cards">${'<i></i>'.repeat(count)}</span></span>`
 }
-function scene(game,preview=false,reusePortraits=false){
+function scene(game,preview=false){
  const n=game.stacks.length,done=game.done&&game.saved
  const ev=preview?[]:displayedEvents(game)
  const last=ev.at(-1),remaining=game.order.filter(i=>!game.out[i])
@@ -549,7 +515,7 @@ function scene(game,preview=false,reusePortraits=false){
   const count=game.variant==='omaha'?4:game.discards?.includes(i)||game.discardSeats?.includes(i)||game.variant==='crazy'&&game.visible<4&&!game.discards?.length&&!game.discarding&&!game.done?3:2
   const stack=game.stacks[i]-(game.done&&!done?game.awards[i]:0)+sum(game.events.filter(m=>m.i===i&&m.a==='post'&&!ev.includes(m)).map(m=>m.x))
   const label=won?'Won '+won:game.shownSeats?.includes(i)?'Shown':reveal&&!fold?exposedHand(game,i):turn?i||game.watching?'Thinking…':'Your turn':fold?'Fold':e&&e.b.length===game.visible?liveLabel(e):position(game.order,i)
-  return `<div data-seat="seat-${i}" class="person ${turn?'turn':''} ${fold&&!game.shownSeats?.includes(i)?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${reusePortraits?portraitSlot(i):avatar(i)}
+  return `<div data-seat="seat-${i}" class="person ${turn?'turn':''} ${fold&&!game.shownSeats?.includes(i)?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i)}
   <div class="pockets ${count>2?'many':''} ${flip&&i&&faced?'showdown':''}">${fold&&i&&!faced&&(!recent||!fresh)?'':faced?feltCards(game.hole[i],0,show):'<i></i>'.repeat(count)}</div>
   <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span>${show?.badge(i)||''}</div>
   ${recent&&fresh&&e.x?'<div class=chip></div>':''}${won&&fresh?'<div class="chip wonChip"></div>':''}</div>${chipBank(stack,i,x,y,game.bb,preview)}`
@@ -568,9 +534,10 @@ function table(){
  previousTick=performance.now()
  if(g.visible===undefined){g.visible=g.board.length;g.saved=g.done}
  if(!main.querySelector?.('#arena')||!main.querySelector('#book'))main.innerHTML='<div id=arena></div><section id=book></section>'
- refreshBook();paint()
+ renderBook();paint()
 }
-function paint(actionOnly=false){
+function paint(){
+ const openPanels=Array.from(document.querySelectorAll?.('.fieldDesk details')||[],el=>el.open)
  const ready=!g.stage&&!g.done&&!g.actor&&!paused
  const bet=$('size')
  const draft=ready&&bet&&bet.dataset?.hand===String(g.num)&&bet.dataset?.action===String(g.events.length)?bet.value:null
@@ -583,21 +550,7 @@ function paint(actionOnly=false){
  if(canAutoDeal()&&!paused)controls='<div class="autoNext" style="--dealTime:'+dealDelay()+'ms">Next hand in '+(dealDelay()/1000)+'s</div>'+controls
  if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
  const events=displayedEvents(g)
- const arena=$('arena')
- const actionLog=()=>`<small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}`
- // Within a single-table hand, only the felt, controls and action log
- // change. Keep settings, tournament details and the chip guide mounted.
- const liveLog=actionOnly&&!ended&&!paused&&!g.rival&&!g.field?.others.length&&
-  arena.querySelector?.('#felt .room')&&arena.querySelector('.side .log')
- if(liveLog){
-  updateTable($('felt'),scene(g,false,true))
-  const panel=arena.querySelector('.controls')
-  if(panel.firstElementChild||panel.textContent!==controls)updateTable(panel,controls)
-  if(liveLog.childElementCount!==events.length||!!$('answer')!==(ready&&!o.discard))
-   updateTable(liveLog.parentElement,actionLog())
- }else{
-  const openPanels=Array.from(document.querySelectorAll?.('.fieldDesk details')||[],el=>el.open)
-  updateTable(arena,`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' coaching actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar soloBar"><small>${tableGame(g)} · Hand ${g.num}</small>
+ updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' coaching actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar soloBar"><small>${tableGame(g)} · Hand ${g.num}</small>
  ${phoneToggle('soloTools','Settings')}
  <button aria-pressed="${state.autoDeal!==false}" onclick="toggleDeal()">Auto-deal ${state.autoDeal===false?'off':'on'}</button>
  ${oddsSwitch()} ${speechButton()} <button onclick="openVoices()">Customize voices</button>
@@ -605,14 +558,13 @@ function paint(actionOnly=false){
  <select aria-label="Play speed" onchange="changeSpeed(this.value)">${speeds(g.speed)}</select>
  ${ended&&g.finished?'':btn(paused?'Resume':'Pause','playToggle()')+(!ended&&paused&&(g.actor||g.stage)?btn('Step','step()'):'')}${g.finished&&ended?'':btn('Leave table','leaveGame()')}</div>
  <div id=voiceIssue role=status>${voiceIssue}</div>
- <div class="grid match"><div><div id=felt>${scene(g,false,!!arena.firstElementChild&&!!document.createElement)}</div><section class=controls>${controls}</section>${legended()}</div>
- <div class=side>${phoneToggle('handTools','Hand log & tournament')}<section>${actionLog()}</section>${tournamentPanel()}</div></div>`)
-  document.querySelectorAll?.('.fieldDesk details').forEach((el,i)=>el.open=!!openPanels[i])
- }
+ <div class="grid match"><div><div id=felt>${scene(g)}</div><section class=controls>${controls}</section>${legended()}</div>
+ <div class=side>${phoneToggle('handTools','Hand log & tournament')}<section><small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}</section>${tournamentPanel()}</div></div>`)
+ document.querySelectorAll?.('.fieldDesk details').forEach((el,i)=>el.open=!!openPanels[i])
  updateClock()
  if(ended&&g.finished)scheduleSoloReview(g)
  const l=document.querySelector('.log');l.scrollTop=l.scrollHeight
- if(ended||g.stage==='action'&&g.out[focusSeat]&&g.events.at(-1)?.i===focusSeat)refreshBook()
+ if(ended||g.stage==='action'&&g.out[focusSeat])renderBook()
  schedule()
 }
 function leaveGame(){
@@ -632,34 +584,3 @@ function leaveGame(){
   g=null;paused=false;save();table()
  }else schedule()
 }
-
-// Keep the reference outside the changing table so it stays open between hands.
-function pokerHandGuide(){
- const examples=[
-  ['Royal flush','As Ks Qs Js Ts','Ace through ten, all in one suit.'],
-  ['Straight flush','9h 8h 7h 6h 5h','Five consecutive cards of one suit.'],
-  ['Four of a kind','Qc Qd Qh Qs 4c','Four cards of the same rank.'],
-  ['Full house','8s 8d 8c Kh Kd','Three of a kind plus a pair.'],
-  ['Flush','Ad Jd 8d 5d 2d','Five cards of one suit.'],
-  ['Straight','Tc 9h 8s 7d 6c','Five consecutive ranks.'],
-  ['Three of a kind','7h 7s 7d Ac 4d','Three cards of the same rank.'],
-  ['Two pair','Js Jd 5h 5c 2s','Two different pairs.'],
-  ['One pair','Kh Kc 9d 6s 3c','Two cards of the same rank.'],
-  ['High card','As Qh 9c 6d 3s','No pair or better. Compare the highest cards first.']
- ]
- const suits={s:['♠','spades'],c:['♣','clubs'],h:['♥','hearts'],d:['♦','diamonds']}
- const ranks={A:'ace',K:'king',Q:'queen',J:'jack',T:'10'}
- const rows=examples.map(([name,hand,tip],i)=>{
-  const faces=hand.split(' ').map(([r,s])=>{
-   const [symbol,suit]=suits[s]
-   return `<span class="guideFace ${suit}" role=img aria-label="${ranks[r]||r} of ${suit}">${r==='T'?'10':r}${symbol}</span>`
-  }).join('')
-  return `<li><span class=guideRank>${i+1}</span><div><b>${name}</b><div class=guideCards>${faces}</div><p>${tip}</p></div></li>`
- }).join('')
- return `<details id=handGuide open><summary>Poker hand rankings <small>Strongest to weakest</small></summary>
- <p>In Texas Hold’em, make your best five cards using the board and zero, one or both of your cards. In Omaha, use exactly two of your cards and three from the board.</p>
- <ol>${rows}</ol>
- <p><b>Aces</b> can be high (10–J–Q–K–A) or low (A–2–3–4–5). Suits are equal.</p>
- <p><b>Ties</b> go to the higher ranks in the combination, then to the highest remaining cards in the best five. Identical best hands split the pot.</p></details>`
-}
-document.querySelector?.('footer')?.insertAdjacentHTML?.('beforebegin',pokerHandGuide())

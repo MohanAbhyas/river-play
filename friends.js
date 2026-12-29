@@ -131,9 +131,7 @@ const street=b=>['Preflop','','','Flop','Turn','River'][b.length]
 const directMode=typeof directFriends!=='undefined'
 const seatStorage=directMode?'directSeat':'seat',historyStorage=directMode?'directHistory':'friendsHistory'
 let g=null,room=null,token=friendSession[seatStorage]||(directMode?friendSession.directHostSeat:undefined),loading=false,requesting=false,deadline=0,blindEnd=0
-const publicStart=document.body?.dataset?.event
-if(publicStart)token=publicStart
-const params=new URLSearchParams(publicStart?'':location.hash.slice(1))
+const params=new URLSearchParams(location.hash.slice(1))
 const invitation=directMode?null:params.get('host')||params.get('join')
 if(invitation){
  if(friendSession.invite!==invitation)friendSession.removeItem(seatStorage)
@@ -143,7 +141,7 @@ if(invitation){
 function notice(msg){$('network').textContent=msg}
 // Require a host response sent after the last interruption. An old queued
 // reply can arrive immediately on wake, before the current turn is known.
-let friendsPoll,syncEpoch=0,awaitingSync=false
+let syncEpoch=0,awaitingSync=false
 function lockGuest(){
  if(!directMode||!token||!room||!directFriends.sharedGuest())return
  syncEpoch++
@@ -190,7 +188,7 @@ async function request(op,data={}){
  else requesting=true
  try{
   const sent=performance.now()
-  const message={op,soundRev:sharedSounds.rev,rev:awaitingSync?undefined:room?.rev,turn:room?.turn,token,matchId:archive.id,after:archive.hands.length,...data}
+  const message={op,reading:playingAction&&speaking?playingAction:null,soundRev:sharedSounds.rev,rev:awaitingSync?undefined:room?.rev,turn:room?.turn,token,matchId:archive.id,after:archive.hands.length,...data}
   const info=directMode?await directFriends.call(message):await (await fetch('/table',{
    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(message),signal:AbortSignal.timeout(5000)
   })).json()
@@ -198,7 +196,6 @@ async function request(op,data={}){
   const isSocial=op==='chat'||op==='react'
   if(isSocial)$('chatStatus').textContent=info.error||''
   if(info.error){
-   if(publicStart&&poll){token=null;location.replace('/');return false}
    if(directMode&&/^(Request timed out|Direct connection lost|Disconnected)/.test(info.error)&&directFriends.sharedGuest()){
     lockGuest()
     return false
@@ -235,7 +232,6 @@ async function request(op,data={}){
   }
   receiveSounds(info.sounds)
   updateTime(info.level)
-  scheduleFriendsPoll()
   if(room?.phase==='finished'&&(info.completed?.length||0)<50)scheduleFriendsReview()
   return true
  }catch(e){
@@ -444,7 +440,7 @@ function relative(info){
  const ids=rotate(a.stacks.map((_,i)=>i))
  names.fill('')
  rotate(info.names).forEach((name,i)=>names[i]=name)
- return {...a,speed:publicStart?1:1.5,shownSeats:(info.shown||[]).map(index),watching:info.watching,online:true,finalTable:!!info.field?.final,ids,voiceKeys:info.names.map(x=>'friend:'+x),
+ return {...a,shownSeats:(info.shown||[]).map(index),watching:info.watching,online:true,finalTable:!!info.field?.final,ids,voiceKeys:info.names.map(x=>'friend:'+x),
   discardSeats:a.discardSeats?.map(index),stacks:rotate(a.stacks),hole:rotate(a.hole),out:rotate(a.out),awards:a.awards&&rotate(a.awards),
   button:index(a.button),actor:index(a.actor),order:a.order.map(index),events:a.events.map(e=>({...e,i:index(e.i)}))}
 }
@@ -494,7 +490,7 @@ function tournamentInfo(info,rank){
   ${deal.map(x=>'<div class="row spread"><span>'+x.name+' · '+num(x.chips)+'</span><b>'+dollars(x.amount)+'</b></div>').join('')}
   ${vote&&playing?`<div class=row>${vote.yes.includes(me)?'Accepted':'<button class=primary id=acceptDeal>Accept split</button>'}<button id=declineDeal>Keep playing</button></div>`:''}`
  }else if(info.phase==='finished'||info.fast)action=info.fast&&info.phase!=='finished'?'Finishing remaining bot hands…':''
- else if(!publicStart&&!s.humans.length)action='<button id=finishBots>Fast-forward bot finish</button>'
+ else if(!s.humans.length)action='<button id=finishBots>Fast-forward bot finish</button>'
  else if(info.requestDeal)action='ICM offer after this hand'
  else if(info.canOffer&&playing)optional='<button id=offerDeal>Propose ICM split</button>'
  return `<section class=fieldSummary>
@@ -572,7 +568,7 @@ function renderHand(){
  const log=document.querySelector('.match .log');if(log)log.scrollTop=log.scrollHeight
 
 }
-let archive=publicStart?{hands:[]}:readFriendData(friendSession[historyStorage],{hands:[]})
+let archive=readFriendData(friendSession[historyStorage],{hands:[]})
 if(!Array.isArray(archive.hands)||archive.seatToken!==token)archive={hands:[]}
 // One compact settlement per completed Friends entry, shared by same-origin
 // River tabs. No cards, opponents, voices or seat credentials in this record.
@@ -588,7 +584,7 @@ function saveFriendResult(info){
  friendLocal[id]=JSON.stringify([s.entries,place,amount,Date.now(),!!split])
 }
 function rememberHands(info){
- if(info.game&&!publicStart)saveFriendResult(info)
+ if(info.game)saveFriendResult(info)
  if(!info.matchId&&!info.game)return
  const id=info.matchId||'legacy'
  if(archive.id!==id||archive.seatToken!==token||(id==='legacy'&&info.game?.num<archive.hands.at(-1)?.game.num)){
@@ -598,7 +594,7 @@ function rememberHands(info){
  for(const hand of batch){
   if(hand.game.num>(archive.hands.at(-1)?.game.num||0))archive.hands.push(hand)
  }
- if(batch.length&&!publicStart){
+ if(batch.length){
   friendSession[historyStorage]=JSON.stringify(archive)
  }
  $('archiveButton').textContent='Hand history · '+archive.hands.length
@@ -685,21 +681,5 @@ setupFriendsChat()
 if(directMode)directFriends.setup()
 else if(token)request('poll')
 else entry()
-// The host advances the table on requests. Aim one poll at each phase
-// boundary instead of rounding every transition up to another 500 ms.
-function scheduleFriendsPoll(){
- clearTimeout(friendsPoll)
- let delay=500
- if(!publicStart&&room?.game&&room.phase!=='finished'&&!room.vote){
-  const left=deadline-performance.now()
-  if(left>0&&left<=600)delay=Math.max(50,left+8)
-  else if(room.phase==='turn'&&!room.choices)delay=250
- }
- friendsPoll=setTimeout(()=>{
-  // Keep a retry scheduled even on disconnection or a rejected action.
-  scheduleFriendsPoll()
-  if(token&&(!directMode||directFriends.ready()))request('poll')
- },delay)
-}
-scheduleFriendsPoll()
+setInterval(()=>{if(token&&(!directMode||directFriends.ready()))request('poll')},500)
 setInterval(()=>updateTime(),250)
