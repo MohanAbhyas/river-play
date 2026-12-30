@@ -254,6 +254,7 @@ function settle(){
  if(!g.variant||g.variant==='holdem')(g.observations??=[]).push(observation)
  const hand={id:crypto.randomUUID(),playedAt:Date.now(),source:'Practice',variant:g.variant,num:g.num,tournament:g.field?.id,order:g.order.slice(),bb:g.bb,start:g.stacks.map((s,i)=>s+g.paid[i]-g.awards[i]),awards:g.awards.slice(),players:names.slice(0,g.stacks.length),hole:g.hole[0],board:g.board,events:g.events,net:g.awards[0]-g.paid[0],shown:{...observation.shown}}
  if(g.beforeDiscard)hand.beforeDiscard=g.beforeDiscard
+ if(g.fieldAtDeal)hand.fieldAtDeal=g.fieldAtDeal
  if(g.payoutSpot)hand.payoutSpot=g.payoutSpot
  completeRivalHand(g,hand)
  eventSources.set(hand.events,hand.id)

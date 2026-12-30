@@ -197,6 +197,7 @@ function openRound(home){
  if(home.rival)for(const t of tablesOf(home))t.rivalStats??=[]
  if(home.num&&f.others.every(t=>t.done))balance(home)
  const stage=f.remaining===f.prizes.length+1?'bubble':!f.others.length&&f.remaining>=3?'final':null
+ home.fieldAtDeal={entries:f.entries,left:f.remaining,paid:f.pool>0?f.prizes.length:0,final:!f.others.length}
  home.payoutSpot=null
  if(stage&&f.pool>0){
   // At a hand-for-hand boundary the other tables are settled.

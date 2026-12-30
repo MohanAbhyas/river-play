@@ -1,7 +1,7 @@
 // Friends snapshots use physical seats. Training records use seat zero for the viewer.
 // Re-run the public betting sequence before accepting a completed hand. Hidden cards
 // cannot affect an uncontested pot. A contested settlement must have every live hand.
-async function importFriendsHand({game:a,names,seat,matchId,playedAt}){
+async function importFriendsHand({game:a,names,seat,matchId,playedAt,fieldAtDeal}){
  const requireHand=ok=>{if(!ok)throw Error('Invalid Friends hand. Use an unmodified completed-hand export.')}
  const chips=v=>Number.isSafeInteger(v)&&v>=0&&v<=180000
  const n=names?.length,validSeat=i=>Number.isInteger(i)&&i>=0&&i<n
@@ -65,6 +65,11 @@ async function importFriendsHand({game:a,names,seat,matchId,playedAt}){
  }else{
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(row)))
   row.id='friends-legacy-'+Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')
+ }
+ if(fieldAtDeal){
+  const {entries,left,paid,final}=fieldAtDeal
+  if([entries,left,paid].every(Number.isSafeInteger)&&left>=row.order.length&&left<=entries&&paid>=0&&paid<entries&&typeof final==='boolean')
+   row.fieldAtDeal={entries,left,paid,final}
  }
  if(Number.isSafeInteger(playedAt)&&playedAt>0&&playedAt<=Date.now()+60000)row.playedAt=playedAt
  return row
@@ -1488,7 +1493,8 @@ function trainingHandSummary(hand){
   }
   for(const label of labels)opportunities[label]=(opportunities[label]||0)+1
  }
- return {id:hand.id,source,played,rows,opportunities,n:all.filter(r=>r.model).length,skipped:all.filter(r=>!r.model).length}
+ const {stage,stack}=readinessContext(hand)
+ return {id:hand.id,source,played,rows,opportunities,stage,stack,n:all.filter(r=>r.model).length,skipped:all.filter(r=>!r.model).length}
 }
 async function cacheFriendTraining(hand){
  if(!hand)return
@@ -1674,4 +1680,49 @@ function dailyPatterns(records,scores={},today,day=today){
  }
  const work=active.slice(0,festival?1:2).flatMap(p=>festival?[drill(p,false)]:[drill(p,false),drill(p,false)])
  return [...checks.slice(0,1).map(p=>drill(p,true)),...work]
+}
+
+function readinessContext(hand){
+ const depth=hand.start?.[0]/hand.bb
+ const stack=depth>0?depth<=15?'≤15 BB':depth<=30?'>15–30 BB':depth<=60?'>30–60 BB':'>60 BB':'Unknown'
+ const f=hand.fieldAtDeal
+ const stage=f?f.left===2?'Heads-up':f.paid>0&&f.left===f.paid+1?'Bubble':f.final?'Final table':
+  f.left<=f.paid?'In the money':f.left>f.entries/2?'Early':'Later':
+  hand.payoutSpot?.stage==='bubble'?'Bubble':hand.payoutSpot?.stage==='final'?'Final table':'Unknown'
+ return {stage,stack}
+}
+// Anchor daily snapshots to Colombo midnight, including days before day zero.
+function seriesReadiness(records,practice,day){
+ const bucket=()=>({n:0,hits:0,lost:0,leaks:new Map()})
+ const sources={Training:bucket(),Solo:bucket(),Friends:bucket()}
+ const groups=labels=>Object.fromEntries(labels.map(label=>[label,bucket()]))
+ const stages=groups(['Early','Later','Bubble','In the money','Final table','Heads-up','Unknown'])
+ const stacks=groups(['≤15 BB','>15–30 BB','>30–60 BB','>60 BB','Unknown'])
+ const start=Date.UTC(2026,11,29)+(day-13)*86400000-330*60000
+ for(let i=day-13;i<=day;i++){
+  const log=practice?.[i]
+  if(log){sources.Training.n+=log.n;sources.Training.hits+=log.hits}
+ }
+ const overall=bucket()
+ for(const h of records){
+  if(!h.n||!h.played||h.played<start||h.played>=start+14*86400000)continue
+  for(const b of [overall,sources[h.source],stages[h.stage]||stages.Unknown,stacks[h.stack]||stacks.Unknown]){
+   b.n+=h.n;b.hits+=h.n-h.rows.length
+   for(const r of h.rows){
+    b.lost+=r.loss
+    b.leaks.set(r.label,(b.leaks.get(r.label)||0)+r.loss)
+   }
+  }
+ }
+ for(const b of [overall,...Object.values(sources),...Object.values(stages),...Object.values(stacks)]){
+  b.score=b.n?Math.round(100*b.hits/b.n):null
+  b.top=[...b.leaks].sort((a,b)=>b[1]-a[1])[0]
+ }
+ let points=0,weight=0,provisional=false
+ for(const [name,b] of Object.entries(sources)){
+  const w=name==='Training'?30:35
+  if(b.n){points+=w*b.hits/b.n;weight+=w}
+  if(b.n<(name==='Training'?10:30))provisional=true
+ }
+ return {score:weight?Math.round(100*points/weight):null,provisional,sources,stages,stacks,overall}
 }

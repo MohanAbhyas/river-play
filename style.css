@@ -1246,3 +1246,15 @@ html[data-theme=light] header{background:#fffdf7;border-color:#d7ded4}
 .impactGrid small{text-transform:uppercase;letter-spacing:.08em}
 .impact .lower,.impact .higher{display:inline-block;padding:4px 7px;border-radius:6px;color:#10261f;background:#a0e1c2}
 .impact .higher{background:#ffbf9e}
+#dailyReadiness{padding:18px;background:linear-gradient(135deg,#102f37,#0e1a2d);color:#f5f9ef;border-bottom:2px solid #b89b5c;overflow-wrap:anywhere}
+#dailyReadiness :is(p,small,h3,summary){color:#dfebe7}
+#dailyReadiness p{font-size:14px;margin:12px 0 5px}
+#dailyReadiness summary{margin-top:14px;cursor:pointer}
+#dailyReadiness button{white-space:normal;text-align:left;color:#ffdf98;background:#ffffff0c;border:1px solid #ceae693d;margin-top:6px;font-size:14px}
+.readyTotal strong{font:600 40px Georgia,serif;color:#ffdf98}
+.readySources,.readyWeek{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;margin:10px 0;font-size:14px}
+.readyWeek{grid-template-columns:repeat(7,1fr);font-size:11px;gap:3px}
+.readySources div,.readyWeek span{background:#ffffff0c;border-radius:9px;padding:8px 2px}
+.readySources b,.readyWeek b{display:block;font-size:18px;margin-top:4px;color:#95ead3}
+.readyLine{border-top:1px solid #ffffff25;padding:12px 0}
+.readyLine progress,.readyLine small{display:block;width:100%;accent-color:#60cebb}

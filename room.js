@@ -194,6 +194,7 @@ class Room{
    child.join(child.host,guest.name)
    child.start({layout,adaptive,format,anteMode,seats,depth,seconds,bots:bots-featuredBots},now)
    child.splitChild=true
+   child.fieldAtDeal={entries,left:entries,paid,final:false}
    child.seats.slice(1).forEach((seat,i)=>child.setBot(seat,featuredBots+i,child.game))
    this.split=child
   }else if(tables===2){
@@ -238,7 +239,7 @@ class Room{
    game.stacks=game.stacks.map((x,i)=>t.names[i]?x:0)
    game.button=roomRandomInt(t.names.filter(Boolean).length)
    this.seatTable(t)
-   t.newHand(now)
+   t.newHand(now,{entries:count,left:count,paid,final:tables===1})
    return t
   })
   this.revision++
@@ -327,7 +328,8 @@ class Room{
   }
   for(const t of games)if(ready(t)){
    this.seatPending(t)
-   t.newHand(now);this.revision++
+   const left=games.reduce((n,a)=>n+(ready(a)?a.game.stacks.filter(Boolean).length:a.liveCount()),0)
+   t.newHand(now,{entries:this.entries,left,paid:this.paidPlaces,final:games.length===1});this.revision++
   }
  }
  liveCount(){
@@ -361,6 +363,7 @@ class Room{
   const child=this.split
   if(!child)return
   child.externalLive=this.liveCount()
+  child.parentEntries=this.entries;child.parentPaid=this.paidPlaces
   const hostSeat=this.seats[0],guestSeat=child.seats[0]
   const reserved=Number(!this.game.stacks[hostSeat]&&this.phase==='award')+Number(!child.game.stacks[guestSeat]&&child.phase==='award')
   const combined=this.liveCount()+child.liveCount()+reserved
@@ -470,11 +473,14 @@ class Room{
   }
   this.phase=phase;this.deadline=now+delay;this.revision++
  }
- newHand(now){
+ newHand(now,fieldAtDeal){
   const g=this.game,level=this.level(now),bb=roomBlinds[level]
   this.revealId=roomKey()
   g.shown={}
   this.initial=g.stacks.slice()
+  const away=this.splitChild?this.externalLive:this.otherLive()
+  this.fieldAtDeal=fieldAtDeal||{entries:this.parentEntries??this.entries,left:this.initial.filter(Boolean).length+(away||0),
+   paid:this.parentPaid??this.paidPlaces,final:!away}
   this.dealTable(g,level,bb,now)
   this.visible=0;this.set('deal',now,1600)
  }
@@ -502,7 +508,7 @@ class Room{
   const views=this.players.map((player,i)=>{
    if(this.split&&i===1)return null
    const {game,seat,names}=this.view(player.token,now)
-   return {game,seat,names}
+   return {game,seat,names,fieldAtDeal:this.fieldAtDeal}
   })
   structuredClone(views).forEach((view,i)=>{if(view)this.history[i].push(view)})
  }
