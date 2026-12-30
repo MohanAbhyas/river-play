@@ -1287,11 +1287,13 @@ function drawTournamentTraining(panel,filter,warning){
    <span>${d.count} misses in ${d.n} decisions · ${bb(d.loss)} lost</span></div>`
  }
  function patternRow(p){
-  const example=p.examples[0]
+  const example=p.examples[0],score=state.patternScores?.[p.label]
   const totals=new Map()
   for(const r of p.examples)totals.set(r.day,(totals.get(r.day)||0)+r.loss)
   const recent=daily.slice(0,7).map(([iso])=>date(iso)+' · '+bb(totals.get(iso)||0)).join('<br>')
-  return `<details class=trendLeak><summary>${safeText(p.label)}<br><strong>${bb(p.loss)} lost</strong> · ${p.count} ${p.count===1?'time':'times'}</summary>
+  return `<details class=trendLeak><summary>${safeText(p.label)}<br><strong>${bb(p.loss)} lost</strong> · ${p.count} ${p.count===1?'time':'times'}${score?.n?'<br>Practice · '+score.hits+' / '+score.n+' correct · '+evSigned(score.saved)+' BB saved':''}</summary>
+   <div class=patternStart><button class=primary data-pattern=${patterns.indexOf(p)}>Practice similar hands</button>
+   ${patternProgress(state.patternScores?.[p.label])}</div>
    <p>${['Solo','Friends'].map(source=>{const list=p.examples.filter(e=>e.source===source);return list.length?source+' · '+list.length+' for '+bb(list.reduce((a,r)=>a+r.loss,0)):''}).filter(Boolean).join(' / ')}</p>
    ${p.count>1&&recent?'<p><b>Loss by day</b><br>'+recent+'</p>':''}
    <small>Costliest example · ${safeText(example.quiz[0].split(' · ')[0])}</small>
@@ -1319,5 +1321,113 @@ function drawTournamentTraining(panel,filter,warning){
  <details><summary>How this changes training</summary><p>Each new session adds up to one mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
  <p>Friends saves local EV summaries without names or private cards. Refresh after playing in another tab. On another device, export Friends hands and import them under History.</p></details>`
  panel.querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>drawTournamentTraining(panel,b.dataset.source,warning))
+ panel.querySelectorAll('[data-pattern]').forEach(button=>button.onclick=()=>{
+  const pattern=patterns[+button.dataset.pattern]
+  practicePattern(panel,pattern,()=>{
+   drawTournamentTraining(panel,filter,warning)
+   const back=panel.querySelector('[data-pattern="'+button.dataset.pattern+'"]')
+   back.closest('details').open=true
+   back.focus()
+   back.scrollIntoView({block:'center'})
+  })
+ })
  $('trendReload').onclick=loadTournamentTraining
+}
+
+function patternProgress(score){
+ if(!score?.n)return '<p>Build consistency · Get 8 of the last 10 decisions right.</p>'
+ const last=score.recent.slice(-10),right=sum(last),consistent=last.length===10&&right>=8
+ const prior=score.recent.length===20?' · Previous 10 · '+sum(score.recent.slice(0,10))+' / 10':''
+ return `<div class=patternProgress><b>${consistent?'Consistent':'Target 8 / 10'} · Latest ${right} / ${last.length}</b>${prior}
+ <div class=patternDots aria-hidden=true>${Array.from({length:10},(_,i)=>i>=last.length?'<i>·</i>':last[i]?'<i class=hit>✓</i>':'<i class=miss>×</i>').join('')}</div>
+ <p>${score.hits} / ${score.n} correct overall · Streak ${score.streak}</p>
+ <b>Practice EV saved · ${evSigned(score.saved)} BB</b><br>
+ <span>EV missed vs best · ${evNumber(score.lost)} BB</span></div>`
+}
+async function nextPatternSpot(pattern,score,active){
+ // Mix in counterexamples, including hands where repeating the habit is right.
+ const counter=Math.random()<.32
+ let fallback
+ const number=score?.n||0
+ const example=pattern.examples[number%pattern.examples.length]
+ for(let attempt=0;attempt<16&&active();attempt++){
+  const spot=patternDeal(pattern,number)
+  const {hand,index,leak}=spot
+  if(hand.hole.slice().sort().join('')===score?.lastHole)continue
+  await prepareDecisions(hand,false,index)
+  const model=decisionEV(hand,index)
+  if(!model?.clearBest)continue
+  const base=patternBaseline(model,leak)
+  if(!base)continue
+  spot.base=base;spot.model=model
+  const correction=model.best.label.split(' ')[0]===example.best.split(' ')[0]&&base!==model.best
+  if(counter?base===model.best:correction)return spot
+  if(!fallback||(!counter&&fallback.base===fallback.model.best))fallback=spot
+  if(attempt>=7&&fallback)break
+ }
+ return fallback
+}
+function practicePattern(panel,pattern,leave){
+ const label=pattern.label
+ panel.innerHTML=`<div class="row spread"><h2>Practice a mistake</h2><button id=exitPattern>Back to progress</button></div>
+ <div class=evLead><small>6-MAX HOLD’EM · CHIP EV</small><h3>${safeText(label)}</h3></div>
+ <div id=patternRound></div><div id=patternStats></div>
+ <details><summary>How scoring works</summary><p>Get 8 of the latest 10 decisions right to reach consistency. Only the first answer counts. You can keep going after reaching the target. Progress combines Solo and Friends for this mistake.</p>
+ <p>Practice EV saved compares each answer with repeating the old action on the same simulated hand. Small and large sizing use the smallest and largest tested amounts. Other bets and raises use the smaller size. A worse choice subtracts EV. EV missed compares your answer with the best tested move.</p>
+ <p>These are simulated big blinds, separate from tournament results. Estimates assume no further bets, reraises or payout pressure. Close estimates are skipped. Any preflop free check is from the big blind.</p></details>`
+ const round=$('patternRound'),stats=$('patternStats')
+ $('exitPattern').onclick=leave
+ async function next(){
+  const score=state.patternScores?.[label]
+  stats.innerHTML=patternProgress(score)
+  round.innerHTML='<p role=status>Dealing and comparing legal actions…</p>'
+  panel.scrollIntoView({block:'start'})
+  const spot=await nextPatternSpot(pattern,score,()=>round.isConnected)
+  if(!round.isConnected)return
+  if(!spot){
+   round.innerHTML='<p>No clear comparison in this batch.</p><button>Deal again</button>'
+   round.querySelector('button').onclick=next
+   return
+  }
+  const {hand,index,model,base,depth,hero,streetName}=spot,e=hand.events[index]
+  const seat=i=>practiceSeats[hand.order.indexOf(i)]
+  const log=hand.events.slice(0,index).filter(a=>a.a!=='post'&&a.a!=='fold').map(a=>
+   street(a.b)+' · '+(a.i===0?'You':seat(a.i))+' · '+liveLabel(a)).join('<br>')
+  const moves=model.moves.slice().sort((a,b)=>a.x-b.x)
+  round.innerHTML=`<div class=patternFelt><small>HAND ${(score?.n||0)+1} · ${streetName.toUpperCase()}</small>
+   <h3>${practiceSeats[hero]} · ${depth} BB starting stacks</h3>
+   <div class=evCards><div><small>Your cards</small><div>${display(hand.hole)}</div></div>
+   ${e.b.length?'<div><small>Board</small><div>'+display(e.b)+'</div></div>':''}</div>
+   <p>Pot ${e.pot} · ${e.cost?'Call '+e.cost:'Free to check'} · Behind ${e.stack}</p></div>
+   <p class=note>Blinds 10 / 20 · All amounts in chips · Folds omitted</p>
+   <div class=patternHistory>${log}</div>
+   <h3>What would you do?</h3><div class=row>${moves.map((m,i)=>'<button data-answer='+i+'>'+m.label+'</button>').join('')}</div>
+   <div id=patternAnswer role=status></div>`
+  const answers=round.querySelectorAll('[data-answer]')
+  let graded=false
+  answers.forEach((button,i)=>button.onclick=()=>{
+   if(graded)return
+   graded=true
+   const choice=moves[i],right=choice===model.best,updated=patternResult(score,spot,choice)
+   const previous=state.patternScores
+   state.patternScores={...previous,[label]:updated}
+   const saved=save()
+   if(!saved)state.patternScores=previous
+   answers.forEach((b,k)=>{b.disabled=true;b.classList.toggle('primary',k===i)})
+   stats.innerHTML=patternProgress(saved?updated:score)
+   const answer=$('patternAnswer')
+   const delta=(choice.ev-base.ev)/hand.bb
+   answer.innerHTML=`<div class=decisionEV><h3>${right?'Correct · '+choice.label:'Best tested · '+model.best.label}</h3>
+    <p>You chose ${choice.label} · ${evSigned(choice.ev)} chips EV. ${right?'':'Best move · '+evSigned(model.best.ev)+' chips EV.'}</p>
+    <p><b>${evNumber(Math.abs(delta))} BB ${delta<0?"lost":"saved"} vs ${base.label}</b> · ${evNumber((model.best.ev-choice.ev)/hand.bb)} BB missed</p>
+    <p>${safeText(decisionReason(hand,index,{...model,chosen:choice,close:false}))}</p>
+    <details><summary>Compare all actions</summary>${moves.map(m=>'<p>'+m.label+' · '+evSigned(m.ev)+' chips EV</p>').join('')}</details></div>
+    ${saved?'':'<p>Progress could not be saved.</p>'}
+    <div class=row><button id=dealAnother class=primary>Next hand →</button><button id=finishPattern>Finish practice</button></div>`
+   $('dealAnother').onclick=next
+   $('finishPattern').onclick=leave
+   answer.scrollIntoView({block:'nearest'})
+  })
+ }
+ next()
 }

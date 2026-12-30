@@ -745,11 +745,13 @@ function decisionEV(hand,index){
  moves.sort((a,b)=>b.ev-a.ev)
  const best=moves[0],other=chosen===best?moves[1]:best
  const gap=Math.abs(chosen.ev-other.ev)
- const noise=Math.sqrt(sum(chosen.returns.map((v,i)=>(v-other.returns[i])**2))/trials/trials)
- const close=gap<=Math.max(2*noise,pot*.02)
+ // A quiz must distinguish the top two even if the original choice ranked last.
+ const margin=(a,b)=>Math.max(2*Math.sqrt(sum(a.returns.map((v,i)=>(v-b.returns[i])**2))/trials/trials),pot*.02)
+ const close=gap<=margin(chosen,other)
+ const clearBest=best.ev-moves[1].ev>margin(best,moves[1])
  for(const move of moves)delete move.returns
  const price=cost&&seats.length===1?cost/(botCallPot(game,0,cost)+cost):null
- const result={moves,best,chosen,close,gap,price,trials,opponents:seats.length,equity:field.equity,assumption:game.practiceAssumption}
+ const result={moves,best,chosen,close,clearBest,gap,price,trials,opponents:seats.length,equity:field.equity,assumption:game.practiceAssumption}
  if(!cached)decisionCache.set(hand,new Map())
  decisionCache.get(hand).set(index,result)
  return result
@@ -757,8 +759,8 @@ function decisionEV(hand,index){
 function playerDecisions(hand){
  return hand.events.flatMap((e,i)=>e.i===0&&e.a!=='post'&&!e.timeout?[i]:[])
 }
-function estimateHand(hand){
- return playerDecisions(hand).map(i=>{
+function estimateHand(hand,only){
+ return (only==null?playerDecisions(hand):[only]).map(i=>{
   try{return [i,decisionEV(hand,i)]}catch{return [i,null]}
  })
 }
@@ -769,9 +771,9 @@ const reviewJobs=new WeakMap(),pendingReviews=new Map()
 let reviewWorker,reviewSequence=0,workerUnavailable=false
 if(typeof DedicatedWorkerGlobalScope!=='undefined'&&self instanceof DedicatedWorkerGlobalScope){
  importScripts('poker.js'+location.search,'reads.js'+location.search)
- self.onmessage=({data:{id,hand}})=>self.postMessage({id,results:estimateHand(hand)})
+ self.onmessage=({data:{id,hand,only}})=>self.postMessage({id,results:estimateHand(hand,only)})
 }
-function prepareDecisions(hand,background=false){
+function prepareDecisions(hand,background=false,only){
  if(reviewJobs.has(hand))return reviewJobs.get(hand)
  if(!playerDecisions(hand).length)return Promise.resolve()
  if(!reviewWorker&&!workerUnavailable&&reviewScript&&typeof Worker!=='undefined'){
@@ -792,12 +794,12 @@ function prepareDecisions(hand,background=false){
  if(background&&!reviewWorker)return
  const promise=new Promise(resolve=>{
   const finish=results=>{decisionCache.set(hand,new Map(results));resolve()}
-  const fallback=()=>setTimeout(()=>finish(estimateHand(hand)),0)
+  const fallback=()=>setTimeout(()=>finish(estimateHand(hand,only)),0)
   if(!reviewWorker)return fallback()
   const id=++reviewSequence
   pendingReviews.set(id,{finish,fallback})
   const {events,start,order,hole,beforeDiscard,variant,source,bb,players}=hand
-  reviewWorker.postMessage({id,hand:{events,start,order,hole,beforeDiscard,variant,source,bb,players}})
+  reviewWorker.postMessage({id,only,hand:{events,start,order,hole,beforeDiscard,variant,source,bb,players}})
  })
  reviewJobs.set(hand,promise)
  return promise
@@ -1525,4 +1527,70 @@ function tournamentRetries(records,sessions,day,existing=[]){
   }
  }
  return picks
+}
+
+// Six-max Hold'em cases. Play the setup through the regular engine so every
+// position, minimum raise, pot and effective stack is legal at decision time.
+const practiceSeats=['Button','Small blind','Big blind','UTG','Hijack','Cutoff']
+function patternDeal(pattern,number){
+ const [streetName,leak]=pattern.label.split(' · ')
+ const size={Preflop:0,Flop:3,Turn:4,River:5}[streetName]
+ const example=pattern.examples[number%pattern.examples.length]
+ const free=example.chosen==='Check'||example.best==='Check'||example.chosen.startsWith('Bet ')
+ const sizing=leak.startsWith('Betting too')
+ const pick=a=>a[Math.floor(Math.random()*a.length)]
+ const depth=[24,55,16,80,35,45,20][number%7]
+ const hero=!size&&free?2:[0,2,5,1][number%4]
+ const game=tournament(depth,0,6),start=game.stacks.slice()
+ game.button=(11-hero)%6
+ deal(game,20)
+ const villainPos=hero===5?pick([3,4]):hero===0?pick([3,4,5]):pick([3,4,5,0])
+ const villain=game.order[villainPos]
+ const open=pick([40,45,50,60])
+ const targetCall=leak.endsWith('of calling')
+ const shove=!free&&!sizing&&(targetCall||leak==='Calling instead of folding')&&Math.random()<.4
+ // The opener acts before us. When defending the big blind the action closes.
+ while(game.actor!==0){
+  if(game.actor!==villain)act(game,'fold')
+  else if(!size&&free)act(game,'call')
+  else act(game,'raise',!size&&shove?options(game).max:open)
+ }
+ if(size){
+  act(game,'call')
+  while(!game.board.length)act(game,'fold')
+  while(game.board.length<size)act(game,'call')
+  if(free){
+   if(game.actor!==0)act(game,'call')
+  }else{
+   if(game.actor===0)act(game,'call')
+   const bet=shove?options(game).max:Math.round(sum(game.paid)*pick([.33,.5,.75,1,1.25]))
+   act(game,'raise',bet)
+  }
+ }
+ const {cost,min,max,raise}=options(game)
+ const pot=sum(game.paid),index=game.events.length
+ const large=leak==='Betting too large'
+ const extra=large?1.5:leak==='Betting too small'?0.22:null
+ const target=extra&&raise?Math.min(max,Math.max(min,game.high+Math.round((pot+cost)*extra))):0
+ const e={i:0,b:game.board.slice(),cost,pot,stack:game.stacks[0],a:target?'raise':cost?'call':'check',x:target?target-game.bet[0]:cost}
+ if(target)e.to=target
+ const hand={bb:game.bb,hole:game.hole[0],board:e.b,start,order:game.order,events:[...game.events,e]}
+ return {hand,index,depth,hero,villainPos,leak,streetName}
+}
+function patternBaseline(model,leak){
+ const raises=model.moves.filter(m=>m.aggressive).sort((a,b)=>a.x-b.x)
+ if(leak.startsWith('Folding'))return model.moves.find(m=>m.fold)
+ if(leak.startsWith('Calling')||leak.startsWith('Checking'))return model.moves.find(m=>!m.aggressive&&!m.fold)
+ if(leak==='Betting too large')return raises.at(-1)
+ return raises[0]
+}
+function patternResult(previous,spot,choice){
+ const {model,base,hand}=spot
+ const hit=choice===model.best
+ const saved=(choice.ev-base.ev)/hand.bb
+ const lost=(model.best.ev-choice.ev)/hand.bb
+ const recent=[...(previous?.recent||[]),Number(hit)].slice(-20)
+ return {n:(previous?.n||0)+1,hits:(previous?.hits||0)+Number(hit),recent,
+  saved:(previous?.saved||0)+saved,lost:(previous?.lost||0)+lost,
+  lastHole:hand.hole.slice().sort().join(''),streak:hit?(previous?.streak||0)+1:0}
 }

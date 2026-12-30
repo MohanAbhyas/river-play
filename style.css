@@ -1224,3 +1224,18 @@ html[data-theme=light] header{background:#fffdf7;border-color:#d7ded4}
 [data-theme=light] .trendLeak strong{color:#115b47}
 .trendGrid details{padding:12px}
 .trendLeak p,.trendGrid p{font-size:14px}
+.patternStart,.patternProgress{margin:14px 0}
+.patternProgress{padding:14px;border-radius:14px;border:1px solid var(--edge);font-size:14px}
+.patternProgress p{margin:6px 0}
+.patternDots{display:grid;grid-template-columns:repeat(10,1fr);max-width:380px;gap:4px;margin:12px 0}
+.patternDots i{border-radius:6px;text-align:center;font-style:normal;font-weight:bold;background:#8899a833}
+.patternDots .hit{background:#a0e1c2;color:#093528}
+.patternDots .miss{background:#ffbf9e;color:#622100}
+.patternFelt{border:2px solid #97794d;border-radius:18px;background:radial-gradient(ellipse at 30% 30%,#16584d,#0a2227);padding:16px;color:#fff}
+.patternFelt p{margin-bottom:0}
+#patternRound .patternFelt :is(h3,p,small){color:#fff}
+.patternFelt h3{margin:4px 0 12px}
+.patternHistory{font-size:14px;border-left:2px solid var(--edge);padding-left:10px}
+#patternRound .evCards{flex-wrap:wrap}
+#patternRound .row{flex-wrap:wrap}
+#patternAnswer{margin-top:14px}
