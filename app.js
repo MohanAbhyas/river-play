@@ -1174,6 +1174,7 @@ function campReviews(day){
 }
 function saveCamp(day,session,n=0,hits=0){
  const sessions=state.campSessions,done=state.colomboDone
+ if(n)session={...session,graded:(session.graded||0)+n,earned:(session.earned||0)+hits}
  state.campSessions={...sessions,[day]:session}
  if(session.finished)state.colomboDone=[...new Set([...(done||[]),day])]
  if(saveReadiness(n,hits))return true
@@ -1186,7 +1187,7 @@ function campSteps(day,session){
  return session.review.length+2+count+campDrills(session).length
 }
 function campSummary(session){
- return (session.drillDone?'Personal practice · '+session.drillHits+' / '+session.drillDone+' correct · '+evSigned(session.drillSaved)+' BB saved · ':'')+session.correct+' / '+session.answers.length+' correct · '+session.played+' hands · '+session.errors+' clear chip EV misses'
+ return (session.graded?Math.round(100*session.earned/session.graded)+' / 100 points · ':'')+(session.drillDone?'Personal practice · '+session.drillHits+' / '+session.drillDone+' correct · '+evSigned(session.drillSaved)+' BB saved · ':'')+session.correct+' / '+session.answers.length+' correct · '+session.played+' hands · '+session.errors+' clear EV misses'
 }
 function startCamp(day){
  let session=state.campSessions?.[day]
@@ -1211,9 +1212,9 @@ function startCamp(day){
  $('campPause').onclick=()=>showColombo(day)
  const work=$('campWork')
  if(drill){
-  practicePattern(work,drill,()=>startCamp(day),(right,delta)=>{
+  practicePattern(work,drill,()=>startCamp(day),(right,delta,credit)=>{
    const updated={...session,drillDone:session.drillDone+1,drillHits:session.drillHits+Number(right),drillSaved:session.drillSaved+delta}
-   if(!saveCamp(day,updated,1,Number(right)))return false
+   if(!saveCamp(day,updated,1,credit))return false
    $('campCount').textContent=(progress+1)+' / '+total+' steps complete'
    $('campMeter').value=progress+1
    return true
@@ -1229,7 +1230,7 @@ function startCamp(day){
   startEndgame({spot,played:session.played,button:day===2?7:day===6?0:undefined,
    setup(game){first=campSetup(day,session.played,game)},finish(game,start,players){
    const hand={start,players,bb:game.bb,order:game.order,hole:game.hole[0],board:game.board,events:game.events}
-   if(spot[2].length>1)hand.equityField={prizes:spot[2],away:[]}
+   hand.equityField={prizes:spot[2],away:[]}
    const ranking=rankedDecisions([hand])
    const mistakes=ranking.mistakes.filter(r=>r.index>=first),all=ranking.all.filter(r=>r.index>=first)
    const updated={...session,played:session.played+1,errors:session.errors+mistakes.length}
@@ -1241,11 +1242,11 @@ function startCamp(day){
     const faces=cards=>cards.map(c=>c[0]+'♣♦♥♠'[suits.indexOf(c[1])]).join(' ')
     const prompt=[street(e.b),faces(hand.hole),faces(e.b),'Pot '+e.pot,'Call '+e.cost,'Stack '+e.stack,history,model.icm?'Which action maximizes payout EV? Prizes '+spot[2].join('/')+'%. Starting stacks '+start.join('/')+'.':'Which action maximizes chip EV?'].filter(Boolean).join(' · ')
     updated.loss=[prompt,moves.map(m=>m.label),moves.indexOf(model.best),
-     'You originally chose '+model.chosen.label+'. '+model.best.label+' improves estimated EV by '+evNumber(row.loss/game.bb)+(model.icm?' BB in payout equivalents. ':' BB. ')+decisionReason(hand,index,model),row.loss,null,moves.flatMap((m,i)=>m.near?[i]:[])]
+     'You originally chose '+model.chosen.label+'. '+model.best.label+' improves estimated EV by '+evNumber(row.loss/game.bb)+(model.icm?' BB in payout equivalents. ':' BB. ')+decisionReason(hand,index,model),row.loss,null,moves.flatMap((m,i)=>m.near?[i]:[]),moves.map(m=>decisionCredit(model,m))]
    }
    const next=$('endNext')
    const graded=all.filter(r=>r.model).length
-   if(!saveCamp(day,updated,graded,graded-mistakes.length)){next.disabled=true;return}
+   if(!saveCamp(day,updated,graded,sum(all.filter(r=>r.model).map(r=>decisionCredit(r.model))))){next.disabled=true;return}
    $('campCount').textContent=(progress+1)+' / '+total+' steps complete'
    $('campMeter').value=progress+1
    next.textContent=updated.played===count?'Final exercise →':'Next hand →'
@@ -1257,14 +1258,15 @@ function startCamp(day){
  const [prompt,options,answer,reason]=questions[i]
  const picked=session.answers[i]
  const accepted=j=>j===answer||alsoAccepted(questions[i],j)
+ const credit=j=>questions[i][7]?.[j]??Number(accepted(j))
  work.innerHTML=`<div class=campQuestion><small>${stage}</small><h3>${safeText(prompt)}</h3>
  <div class=row>${options.map((c,j)=>'<button data-choice='+j+' '+(session.feedback?'disabled':'')+'>'+safeText(c)+'</button>').join('')}</div>
- ${session.feedback?'<p role=status><b>'+(accepted(picked)?'Correct.':'You chose '+safeText(options[picked])+'. Correct answer · '+safeText(options[answer])+'.')+'</b> '+safeText(reason)+'</p>':''}</div>`
+ ${session.feedback?'<p role=status><b>'+Math.round(100*credit(picked))+' / 100 points · '+(accepted(picked)?'Correct.':'You chose '+safeText(options[picked])+'. Correct answer · '+safeText(options[answer])+'.')+'</b> '+safeText(reason)+'</p>':''}</div>`
  work.querySelectorAll('[data-choice]').forEach((button,j)=>button.onclick=()=>{
   const correct=accepted(j)
   const updated={...session,feedback:true,finished:i===questions.length-1,answers:[...session.answers,j],
    correct:session.correct+Number(correct),missed:correct?session.missed:[...session.missed,questions[i]]}
-  if(saveCamp(day,updated,1,Number(correct)))startCamp(day)
+  if(saveCamp(day,updated,1,credit(j)))startCamp(day)
  })
  if(session.finished){
   work.insertAdjacentHTML('beforeend','<h3>Session results</h3><p>'+campSummary(session)+'</p>'+campNext(day))
@@ -1338,15 +1340,15 @@ function loadTournamentTraining(){
   if(rescoreOnly){
    const {total,patterns}=tournamentTrends(trainingRecords,'All')
    const ready=seriesReadiness(trainingRecords,state.readinessLog,colomboDay())
-   const rows=patterns.slice(0,5).map(p=>'<li>'+safeText(p.label)+' · '+evNumber(p.loss)+' BB lost</li>').join('')
+   const rows=patterns.slice(0,5).map(p=>'<li>'+safeText(p.label)+' · '+dollars(p.prizeLoss)+' virtual · '+evNumber(p.loss)+' BB lost</li>').join('')
    panel.innerHTML='<h3>Review complete · '+trainingRecords.length+' hands · '+rebuilt+' recalculated</h3>'+
-    '<p>'+total.n+' decisions · '+total.count+' clear mistakes · '+evNumber(total.loss)+' BB lost · '+total.skipped+' skipped</p>'+
+    '<p>'+sum(trainingRecords.map(h=>h.priced||0))+' ICM decisions · '+sum(trainingRecords.map(h=>h.assumed||0))+' with assumed payouts · '+total.n+' decisions · '+total.count+' clear mistakes · '+evNumber(total.loss)+' BB lost · '+total.skipped+' skipped</p>'+
     '<p>'+['Solo','Friends'].map(source=>{
      const group=trainingRecords.filter(h=>h.source===source)
      return source+' · '+group.filter(h=>h.played).length+' of '+group.length+' dated ('+group.filter(h=>h.tournamentDate).length+' by tournament)'
     }).join(' · ')+'</p>'+
     '<p>Sri Lanka readiness · '+(ready.score==null?'Awaiting dated hands':ready.score+' / 100'+(ready.provisional?' · provisional':''))+'</p>'+
-    drillPreview(dailyPatterns(trainingRecords,state.patternScores,colomboDay()))+'<ol>'+rows+'</ol><p>'+safeText(warning)+'</p><p>Snapshot of saved hands. You can close this tab.</p>'
+    prizeProgress(trainingRecords,colomboDay())+drillPreview(dailyPatterns(trainingRecords,state.patternScores,colomboDay()))+'<ol>'+rows+'</ol><p>'+safeText(warning)+'</p><p>Snapshot of saved hands. You can close this tab.</p>'
    return
   }
   drawTournamentTraining(panel,'All',warning)
@@ -1448,6 +1450,7 @@ function patternProgress(score){
  <div class=patternDots aria-hidden=true>${Array.from({length:10},(_,i)=>i>=last.length?'<i>·</i>':last[i]?'<i class=hit>✓</i>':'<i class=miss>×</i>').join('')}</div>
  <p>${score.hits} / ${score.n} correct overall · Streak ${score.streak}</p>
  <b>Practice EV saved · ${evSigned(score.saved)} BB</b><br>
+ ${score.points!=null?'<p>'+Math.round(100*score.points/score.n)+' / 100 average · '+evSigned(score.entrySaved)+' entries in practice EV vs repeating the original play</p>':''}
  <span>EV missed vs best · ${evNumber(score.lost)} BB</span></div>`
 }
 async function nextPatternSpot(pattern,score,active){
@@ -1521,7 +1524,8 @@ function practicePattern(panel,pattern,leave,record){
    const previous=state.patternScores
    state.patternScores={...previous,[label]:updated}
    const delta=(choice.ev-base.ev)/hand.bb
-   const saved=record?record(right,delta):saveReadiness(1,Number(right))
+   const credit=decisionCredit(model,choice)
+   const saved=record?record(right,delta,credit):saveReadiness(1,credit)
    if(saved&&!record)drawReadiness()
    if(!saved)state.patternScores=previous
    answers.forEach((b,k)=>{b.disabled=true;b.classList.toggle('primary',k===i)})
@@ -1530,7 +1534,7 @@ function practicePattern(panel,pattern,leave,record){
    answer.innerHTML=`<div class=decisionEV><h3>${right?'Correct · '+choice.label:'Prefer · '+model.best.label}</h3>
     <p>You chose ${choice.label} · ${evSigned(choice.ev)} ${model.icm?'ICM chip equivalents':'chips EV'}. ${right?'':'Preferred · '+evSigned(model.best.ev)+(model.icm?' ICM chip equivalents.':' chips EV.')}</p>
     <p><b>${evNumber(Math.abs(delta))} BB ${delta<0?"lost":"saved"} vs ${base.label}</b> · ${evNumber(right?0:(model.best.ev-choice.ev)/hand.bb)} BB missed</p>
-    <p>${safeText(decisionReason(hand,index,{...model,chosen:choice,close:false}))}</p>
+    <p>${safeText(decisionReason(hand,index,{...model,chosen:choice,close:right&&choice!==model.best}))}</p>
     <details><summary>Compare all actions</summary>${moves.map(m=>'<p>'+m.label+' · '+evSigned(m.ev)+(model.icm?' chip equivalents · '+payoutShare(m.prizeEV,model.pool)+' of pool':' chips EV')+' · '+riskStats(m)+'</p>').join('')}</details></div>
     ${saved?'':'<p>Progress could not be saved.</p>'}
     ${record?'<button id=drillContinue class=primary>'+(saved?'Continue →':'Retry hand')+'</button>':'<div class=row><button id=dealAnother class=primary>Next hand →</button><button id=finishPattern>Finish practice</button></div>'}`
@@ -1557,6 +1561,26 @@ function saveReadiness(n,hits){
  state.readinessLog=previous
  return false
 }
+function prizeProgress(records,today){
+ const events=new Map()
+ const recent=[{n:0,cost:0},{n:0,cost:0}]
+ for(const h of records){
+  if(!h.played||!h.priced)continue
+  const age=today-colomboDay(h.played)
+  if(age<0||age>=14)continue
+  const cost=sum(h.rows.map(r=>r.entryLoss||0)),week=recent[Number(age>=7)]
+  week.n+=h.priced;week.cost+=cost
+  if(h.event){
+   const id=h.source+'/'+h.event
+   events.set(id,(events.get(id)||0)+cost)
+  }
+ }
+ if(!recent.some(w=>w.n))return ''
+ const rate=w=>w.n?evNumber(100*w.cost/w.n)+' entries ('+w.n+' decisions sampled)':'Awaiting hands'
+ return '<h3>Prize EV to recover</h3><p>Cost per 100 ICM decisions<br>Last 7 days · '+rate(recent[0])+'<br>Previous 7 days · '+rate(recent[1])+'</p>'+
+  (events.size?'<p>Across 100 similar tournaments, repeating these clear misses would cost about <b>'+evNumber(100*sum([...events.values()])/events.size)+' entries</b> in prize EV. Based on saved hands from '+events.size+' events, possibly incomplete. This adds up decision gaps and does not forecast net winnings.</p>':'')+
+  '<p>Cash confidence · Compare your ITM chances in hand review. River favors a higher chance of cashing on equal payout EV and shows close alternatives.</p>'
+}
 function drawReadiness(){
  const panel=$('dailyReadiness')
  if(!panel)return
@@ -1578,7 +1602,7 @@ function drawReadiness(){
    ${b.n?'<progress max=100 value='+b.score+' aria-label="'+name+'"></progress><small>'+b.n+' decisions · '+evNumber(b.lost)+' BB lost'+(b.priced?' · '+dollars(b.prizeLoss)+' virtual payout EV missed ('+b.priced+' priced)':'')+(b.n<10?' · Small sample':'')+'</small>'+action(b):''}</div>`).join('')
  }
  const gaps=Object.entries(now.sources).filter(([,b])=>b.needed).map(([s,b])=>b.needed+' more '+s+' '+(s==='Training'?'answers':'decisions'))
- const evidence=Object.entries(now.sources).map(([s,b])=>'<div>'+s+'<b>'+score(b)+'</b><small>'+(b.n?b.hits+' / '+b.n+' passed<br>'+evNumber(100*b.share)+'% weight':'No sample')+'</small></div>').join('')
+ const evidence=Object.entries(now.sources).map(([s,b])=>'<div>'+s+'<b>'+score(b)+'</b><small>'+(b.n?evNumber(b.credit)+' / '+b.n+' credit<br>'+evNumber(100*b.share)+'% weight':'No sample')+'</small></div>').join('')
  const ledger=bank().ledger.filter(r=>{
   const day=colomboDay(Date.parse(r.date))
   return r.kind==='result'&&day>=today-13&&day<=today
@@ -1587,17 +1611,18 @@ function drawReadiness(){
  const results=ledger.length?'<p><b>Settled results · '+ledger.length+' events</b><br>'+dollars(actual.gross)+' prizes − '+dollars(actual.entries)+' entries including fees = <b>'+signed(actual.net)+' net</b> in virtual cash. Results include luck.</p>':''
  const sample=now.overall
  const cost=sample.n?'<p>'+sample.hits+' of '+sample.n+' tournament decisions had no clear miss. The other '+(sample.n-sample.hits)+' cost an estimated <b>'+evNumber(sample.lost)+' BB</b> ('+evNumber(100*sample.lost/sample.n)+' BB per 100 decisions).</p>':''
- const prizeReport=sample.priced?'<p><b>'+dollars(sample.prizeLoss)+' virtual payout EV missed</b> across '+sample.priced+' of '+sample.n+' decisions with ICM estimates ('+dollars(100*sample.prizeLoss/sample.priced)+' per 100 priced decisions). These estimates use each event’s stakes. They measure missed opportunities, not actual winnings.</p>':
+ const prizeReport=sample.priced?'<p><b>'+dollars(sample.prizeLoss)+' virtual payout EV missed</b> across '+sample.priced+' of '+sample.n+' decisions with ICM estimates ('+dollars(100*sample.prizeLoss/sample.priced)+' per 100 priced decisions). '+sample.assumed+' use assumed payouts at $100 per entry. Recorded events use their own stakes. These are estimated missed opportunities.</p>':
   sample.n?'<p>Chip EV only. No decisions with complete payout estimates in this window.</p>':''
  const focus=sample.prizeTop?'<p>Largest estimated payout loss over 14 days</p><button data-focus="'+(targets.push(sample.prizeTop[0])-1)+'">Practice · '+safeText(sample.prizeTop[0])+' · '+dollars(sample.prizeTop[1])+' virtual →</button>':now.overall.top?'<p>Largest tournament loss over 14 days</p>'+action(now.overall):
   now.overall.n?'<p>No clear misses recorded. Rehearse a bubble decision and identify who covers you.</p>':'<p>Play a Solo or Friends tournament to identify your biggest leak.</p>'
  panel.innerHTML=`<div class="row spread"><b>Sri Lanka readiness · ${date(today)}</b><small>14 DAYS</small></div>
  <div class=readyTotal><strong>${score(now)}</strong> / 100 · ${now.score==null?'Awaiting data':now.provisional?'Provisional':'Practice indicator'}
  ${delta==null?'':'<small> · '+(delta>0?'+':'')+delta+' vs yesterday</small>'}</div>
- <p>Weighted accuracy over 14 days. Correct answers and plays without a clear EV mistake count toward your score. Close estimates are not marked as mistakes. The size of a mistake is shown separately below.</p>
+ <p>14-day payout score · Best and uncertain choices earn 100. Each clear loss of 1% of an entry costs 10 points, down to zero. An entry means the amount added to the prize pool before fees. Knowledge checks and chip-only hands use full or zero credit.</p>
  <div class=readySources>${evidence}</div>
  ${gaps.length?'<p>To move beyond provisional, record '+gaps.join(' and ')+' in this window.</p>':''}
  ${results}
+ ${prizeProgress(trainingRecords,today)}
  ${prizeReport}
  ${cost}
  ${focus}
@@ -1608,7 +1633,7 @@ function drawReadiness(){
  <h3>Starting stack in big blinds</h3>${rows(now.stacks)}
  <p>Early means over half the field remains. Later runs to the bubble. Heads-up and the bubble take precedence over final table. Unknown includes older hands missing context.</p>
  <h3>How to read this score</h3>
- <p>Training (30%) counts correct drill and quiz answers plus guided table decisions without a clear EV miss. Solo and Friends (35% each) measure the share of scored decisions without a clear EV miss. Stage and stack scores pool tournament decisions only. Losses show estimated cost separately.</p>
+ <p>Training (30%) combines drills, quizzes and guided play. Solo and Friends (35% each) use the same partial credit. Missing sources redistribute their weight. Stage and stack scores pool tournament decisions only. Old practice attempts retain their original grades.</p>
  <p>Missing weights are redistributed. Provisional until 10 training and 30 decisions per tournament source. Only dated records count. Older undated exercises are excluded. Close estimates count as no clear miss. Saved Hold’em hands are rescored with future betting and available ICM data. Past exercise scores are preserved. This score cannot predict winnings.</p></details>`
  panel.querySelectorAll('[data-focus]').forEach(button=>button.onclick=()=>{
   const pattern=tournamentTrends(trainingRecords).patterns.find(p=>p.label===targets[+button.dataset.focus])

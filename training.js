@@ -688,9 +688,23 @@ function responseStrength(cards,board){
 function cleanReads(rows){
  return rows.map(r=>Object.fromEntries(['width','post','fold'].map(k=>[k,Number.isFinite(r?.[k])&&Math.abs(r[k])<=1?r[k]:0])))
 }
+// Fill missing tournament context locally. Keep recorded snapshots untouched.
+function tournamentModel(hand){
+ if(hand.payoutSpot||hand.equityField||!(hand.tournament||hand.fieldAtDeal||hand.source==='Friends')||
+    !hand.order?.length||!hand.start||hand.variant&&hand.variant!=='holdem')return hand
+ const n=hand.order.length,f=hand.fieldAtDeal||{},left=f.left??n,entries=f.entries??left
+ if(!Number.isInteger(left)||left<n||!Number.isInteger(entries)||entries<left||entries>90)return hand
+ const paid=f.paid|| (entries>9?Math.max(4,Math.ceil(.15*entries)):Math.min(3,entries-1))
+ if(!Number.isInteger(paid)||paid<1||paid>15||paid>entries)return hand
+ const weights=paid===3?[50,30,20]:paid===2?[70,30]:Array.from({length:paid},(_,i)=>1/(i+1)**.88)
+ const prizes=weights.map(w=>Math.floor(10000*entries*w/sum(weights)))
+ prizes[0]+=10000*entries-sum(prizes)
+ const away=Array(left-n).fill(Math.max(1,Math.round(sum(hand.start)/n)))
+ return {...hand,equityField:{prizes,away},standard:true}
+}
 function reviewUtility(game,hand){
  const p=hand.payoutSpot||hand.equityField
- if(!p||!Array.isArray(p.prizes)||p.prizes.length<2||p.prizes.length>15||
+ if(!p||!Array.isArray(p.prizes)||p.prizes.length<1||p.prizes.length>15||
   !Array.isArray(p.away)||!p.away.every(x=>Number.isSafeInteger(x)&&x>0)||
   !p.prizes.every((x,i)=>Number.isSafeInteger(x)&&x>0&&(!i||x<=p.prizes[i-1]))||
   hand.order.length+p.away.length>90||hand.fieldAtDeal&&hand.fieldAtDeal.left!==hand.order.length+p.away.length)return null
@@ -698,7 +712,7 @@ function reviewUtility(game,hand){
   !hand.order.includes(0)||hand.order.some(i=>!hand.start[i]))return null
  const pool=sum(p.prizes),chips=sum(hand.start)+sum(p.away)
  if(!Number.isSafeInteger(pool)||!Number.isSafeInteger(chips)||chips<=0)return null
- const memo=new Map(),scale=chips/pool
+ const memo=new Map(),cash=new Map(),tickets=p.prizes.map(()=>1),scale=chips/pool
  const atDeal={actor:0,order:hand.order,stacks:hand.start,paid:hand.start.map(()=>0),contest:p}
  function at(stacks){
   const field=stacks.concat(p.away)
@@ -707,10 +721,15 @@ function reviewUtility(game,hand){
   // Exact ICM for small fields. For larger fields integrate the hero's
   // finish distribution via independent exponential arrival times.
   const [hero,...others]=field
-  let value=0
+  let value=0,itm=0
   // Multiple busts on one deal pay in starting-stack order, splitting ties.
-  if(!hero)value=finishValue(atDeal,stacks)
-  else if(hand.order.length+p.away.length<=8)value=prizeEquity(field,p.prizes)
+  if(!hero){
+   value=finishValue(atDeal,stacks)
+   itm=Number(value>0)
+  }else if(hand.order.length+p.away.length<=8){
+   value=prizeEquity(field,p.prizes)
+   itm=prizeEquity(field,tickets)
+  }
   else{
    const dist=new Float64Array(p.prizes.length)
    for(let k=0;k<32;k++){
@@ -723,13 +742,17 @@ function reviewUtility(game,hand){
      for(let j=dist.length-1;j>0;j--)dist[j]=dist[j]*behind+dist[j-1]*(1-behind)
      dist[0]*=behind
     }
-    for(let j=0;j<dist.length;j++)value+=dist[j]*p.prizes[j]*3*u*u/32
+    for(let j=0;j<dist.length;j++){
+     const mass=dist[j]*3*u*u/32
+     value+=mass*p.prizes[j];itm+=mass
+    }
    }
   }
+  cash.set(key,Math.min(1,itm))
   memo.set(key,value)
   return value
  }
- return {at,scale,pool,remaining:hand.order.length+p.away.length}
+ return {at,cash:stacks=>cash.get(stacks.concat(p.away).join()),scale,pool,remaining:hand.order.length+p.away.length}
 }
 
 // Bounded Hold'em policy rollout. Each player sees only their sampled
@@ -747,7 +770,7 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
  const behind=seats.filter(i=>game.acted[i]===null&&game.stacks[i]).length
  const effective=Math.min(game.stacks[0]+game.bet[0],Math.max(...seats.map(i=>game.stacks[i]+game.bet[i])))
  const previous=game.events.filter(e=>e.a==='raise'&&e.b.length===start).length
- const actions=moves.map(m=>({...m,returns:new Float64Array(trials),folds:0,reraises:0,later:0,chips:0,continued:0}))
+ const actions=moves.map(m=>({...m,returns:new Float64Array(trials),folds:0,reraises:0,later:0,chips:0,itm:0,continued:0}))
  const holes=game.hole.slice(),scores=game.stacks.map(()=>0)
  const rolls=new Float64Array(game.stacks.length*8),signals=[]
  const g={...game,hole:holes,[rolloutScores]:scores}
@@ -843,6 +866,7 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
    const chips=g.stacks[0]-game.stacks[0]
    if(icm&&move===actions[0])reference=icm.at(g.stacks)
    const value=icm?(icm.at(g.stacks)-reference)*icm.scale:chips
+   if(icm)move.itm+=icm.cash(g.stacks)
    move.returns[trial]=value
    move.chips+=chips
    if(!opposed&&move.aggressive)move.folds++
@@ -855,7 +879,7 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
  })
  for(let i=0;i<moves.length;i++){
   const a=actions[i]
-  Object.assign(moves[i],{ev:sum(a.returns)/trials,chipEV:a.chips/trials,returns:a.returns,
+  Object.assign(moves[i],{itm:icm?a.itm/trials:null,ev:sum(a.returns)/trials,chipEV:a.chips/trials,returns:a.returns,
    foldRate:a.folds/trials,raiseRate:a.reraises/trials,futureRate:a.later/trials,
    calledEV:a.folds===trials?null:a.continued/(trials-a.folds)})
  }
@@ -934,7 +958,7 @@ function rankReturns(moves){
  }
  // Maximize expected payouts when modeled, otherwise chip EV. The spread
  // is descriptive unless expected returns are equal.
- moves.sort((a,b)=>b.ev-a.ev||a.spread-b.spread||a.x-b.x)
+ moves.sort((a,b)=>b.ev-a.ev||(b.itm||0)-(a.itm||0)||a.spread-b.spread||a.x-b.x)
 }
 function acceptsMove(model,move){
  return move===model.best||!!move?.near
@@ -956,6 +980,25 @@ function stackPreference(moves,stack,bb,icm,budget=stackTieBudget){
   top.ev-m.ev<=pairedError(top,m))
   .sort((a,b)=>a.spread-b.spread||b.ev-a.ev)[0]||top
 }
+// Points use the loss as a share of one average prize contribution.
+// A 5% loss earns 50 points. Unresolved differences get full credit.
+function payoutLoss(model,move){
+ return model.icm&&move&&!model.conflict?Math.max(0,model.best.ev-move.ev)*model.entries/(model.scale*model.pool):0
+}
+function decisionCredit(model,move=model.chosen){
+ if(model.conflict||acceptsMove(model,move))return 1
+ if(!model.icm)return 0
+ return Math.max(0,1-10*payoutLoss(model,move))
+}
+function payoutFeedback(model,move){
+ if(!model.icm||!move||model.conflict)return ''
+ const gap=payoutLoss(model,move)
+ const safer=model.moves.filter(m=>acceptsMove(model,m)).sort((a,b)=>b.itm-a.itm)[0]
+ return Math.round(100*decisionCredit(model,move))+' / 100 points · ITM chance '+evPercent(move.itm)+(move===model.best?'':' vs '+evPercent(model.best.itm)+' for '+model.best.label)+'. '+
+  (gap?'Estimated gap over 100 similar decisions · '+evNumber(100*gap)+' entries before fees. '+(move.near?'Within uncertainty, full credit. ':''):'')+
+  (safer.itm>model.best.itm+.001?'If cashing matters more, '+safer.label+' reaches the money '+evPercent(safer.itm)+' of the time for an estimated '+evNumber(100*payoutLoss(model,safer))+'% of one entry in EV forgone. ':'')+
+  (model.standard?'Assumed payouts · '+model.ladder.prizes.map(x=>evNumber(100*x/model.pool)).join('/')+'%'+(model.ladder.away.length?' with average stacks elsewhere':'')+'.':'')
+}
 function decisionEV(hand,index){
  const event=hand.events[index]
  if(!event||event.i!==0||event.timeout||event.a==='post')return null
@@ -964,6 +1007,8 @@ function decisionEV(hand,index){
  if(hole?.length!==count||hand.variant&&!['holdem','omaha','crazy','pineapple'].includes(hand.variant))return null
  const cached=decisionCache.get(hand)
  if(cached?.has(index))return cached.get(index)
+ const original=hand
+ hand=tournamentModel(hand)
  let game
  try{game=buildRivalPractice(hand,index)}catch{return null}
  const {cost,raise,min,max}=options(game),pot=sum(game.paid)
@@ -1046,9 +1091,9 @@ function decisionEV(hand,index){
  const preferred=conflict?best:stackPreference(moves,game.stacks[0],game.bb,field.icm)
  for(const move of moves)delete move.returns
  const price=cost&&seats.length===1?cost/(botCallPot(game,0,cost)+cost):null
- const result={preferred,stack:game.stacks[0],calibrated:field.calibrated,response:field.response,benchmark,conflict,moves,best,chosen,close,clearBest,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,pool:field.pool,rollout:!multi,assumption:game.practiceAssumption}
- if(!cached)decisionCache.set(hand,new Map())
- decisionCache.get(hand).set(index,result)
+ const result={standard:!!hand.standard,ladder:field.icm?(hand.payoutSpot||hand.equityField):null,entries:Math.max(field.icm||0,hand.fieldAtDeal?.entries||0,hand.payoutSpot?.prizes.length||hand.equityField?.prizes.length||0),preferred,stack:game.stacks[0],calibrated:field.calibrated,response:field.response,benchmark,conflict,moves,best,chosen,close,clearBest,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,pool:field.pool,rollout:!multi,assumption:game.practiceAssumption}
+ if(!cached)decisionCache.set(original,new Map())
+ decisionCache.get(original).set(index,result)
  return result
 }
 function playerDecisions(hand){
@@ -1093,8 +1138,8 @@ function prepareDecisions(hand,background=false,only){
   if(!reviewWorker)return fallback()
   const id=++reviewSequence
   pendingReviews.set(id,{finish,fallback})
-  const {events,start,order,hole,beforeDiscard,variant,source,bb,players,payoutSpot,equityField,fieldAtDeal,dealReads}=hand
-  reviewWorker.postMessage({id,only,hand:{events,start,order,hole,beforeDiscard,variant,source,bb,players,payoutSpot,equityField,fieldAtDeal,dealReads}})
+  const {events,start,order,hole,beforeDiscard,variant,source,tournament,bb,players,payoutSpot,equityField,fieldAtDeal,dealReads}=hand
+  reviewWorker.postMessage({id,only,hand:{events,start,order,hole,beforeDiscard,variant,source,tournament,bb,players,payoutSpot,equityField,fieldAtDeal,dealReads}})
  })
  reviewJobs.set(hand,promise)
  return promise
@@ -1231,7 +1276,7 @@ function decisionReason(hand,index,model){
  if(model.conflict)why='River and the offline reference disagree on raising. This decision is excluded from mistakes.'
  const study=model.response?' GTOpen offline · Against a '+model.response.amount+'% pot bet, similar hands in this position folded '+model.response.fold+'% of the time. This is a group average, not a target for this hand.':''
  const policy=model.calibrated?' River used GTOpen fold rates for similar '+(model.opponents===2?'three-way':'heads-up')+' boards in the simulation.':''
- return setup+info+priceText+(model.icm&&!model.conflict?payoutExplanation(model)+' ':'')+why+pressure+study+policy+(model.benchmark?' '+benchmarkReason(model.benchmark):'')
+ return setup+info+priceText+payoutFeedback(model,chosen)+' '+(model.icm&&!model.conflict?payoutExplanation(model)+' ':'')+why+pressure+study+policy+(model.benchmark?' '+benchmarkReason(model.benchmark):'')
 }
 function decisionContext(hand,e){
  const stack=Number.isFinite(e.stack)&&hand.bb>0?' · Stack '+evNumber(e.stack/hand.bb)+' BB':''
@@ -1257,8 +1302,8 @@ function decisionPanel(hand,index){
   (model.price?'<div class=evPrice><small>Showdown equity '+evPercent(model.equity)+' · All-in chip price '+evPercent(model.price)+'</small><div style="--share:'+model.equity*100+'%;--price:'+model.price*100+'%"></div></div>':'')+
   (model.icm?'<p class=note>ICM · '+model.icm+' players left. EV in chip equivalents relative to '+(event.cost?'folding':'checking')+', using the field’s average payout per chip.</p>':'<p class=note>Chip EV · No payout adjustment.</p>')+
   '<p>'+reviewText(decisionReason(hand,index,model))+'</p>'+(edge?'<p><b>'+edge+'</b></p>':'')+outcome+
-  '<details><summary>All tested actions and assumptions</summary>'+moves.map(m=>'<div class="row spread"><span>'+m.label+' · '+riskStats(m)+'</span><b>'+evSigned(m.ev)+(model.icm?' chip equivalents · '+payoutShare(m.prizeEV,model.pool)+' of pool':' chips')+(model.icm||model.benchmark?.weight?' · raw chip EV '+evSigned(m.chipEV):'')+'</b></div>').join('')+
-  '<p>Raw chip EV measures average chip change from here. Earlier bets are in the pot. A smaller standard deviation means smaller typical swings. ICM already accounts for elimination risk. River picks the highest estimated payout EV and breaks exact ties using lower volatility. Close alternatives still earn credit. Without ICM, within one standard error, a lower-risk action can be preferred if it keeps at least 80% of the EV. The gap is capped at 0.1 BB and 1–5% of the extra chips committed, rising with the share of your stack at risk. EV per new chip is descriptive only. Equity is your share if everyone reaches showdown.</p>'+
+  '<details><summary>All tested actions and assumptions</summary>'+moves.map(m=>'<div class="row spread"><span>'+m.label+(model.icm?' · ITM '+evPercent(m.itm):'')+' · '+riskStats(m)+'</span><b>'+evSigned(m.ev)+(model.icm?' chip equivalents · '+payoutShare(m.prizeEV,model.pool)+' of pool':' chips')+(model.icm||model.benchmark?.weight?' · raw chip EV '+evSigned(m.chipEV):'')+'</b></div>').join('')+
+  '<p>Raw chip EV measures average chip change from here. Earlier bets are in the pot. A smaller standard deviation means smaller typical swings. ICM already accounts for elimination risk. River picks the highest estimated payout EV and breaks exact ties by cashing chance, then lower volatility. Close alternatives still earn credit. Without ICM, within one standard error, a lower-risk action can be preferred if it keeps at least 80% of the EV. The gap is capped at 0.1 BB and 1–5% of the extra chips committed, rising with the share of your stack at risk. EV per new chip is descriptive only. Equity is your share if everyone reaches showdown.</p>'+
   '<p>'+trials.toLocaleString('en-US')+' simulated deals. '+method+' Only the listed sizes were tested. Shown cards only explain the result. '+reviewText(assumption||'')+'</p></details></section>'
 }
 
@@ -1790,7 +1835,7 @@ function mistakeLabel(e,chosen,best){
    chosen.x?'Calling instead of raising':'Checking instead of betting'
   return streetName+' · '+leak
 }
-const reviewVersion=9
+const reviewVersion=10
 function tournamentDates(ledger,now=Date.now()){
  const dates=new Map()
  const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=now+60000
@@ -1818,12 +1863,12 @@ function trainingHandSummary(hand){
    '. Estimated showdown equity '+evPercent(model.equity)+'. Pot '+e.pot+' chips · '+(e.cost?'Call '+e.cost:'Free to check')+
    (Number.isFinite(e.stack)?' · Stack '+e.stack:'')+'.'
   const setup=model.benchmark?model.benchmark.to+' vs '+model.benchmark.from+' · '+hand.bb+' chips per BB · '+(model.benchmark.bba?'BB ante':'no ante')+'. ':''
-  const ladder=model.icm?(hand.payoutSpot||hand.equityField):null
-  const payout=ladder?' Payouts '+ladder.prizes.join('/')+' units. Starting stacks '+hand.start.join('/')+(ladder.away.length?' · Other tables '+ladder.away.join('/'):'')+'.':''
+  const ladder=model.ladder
+  const payout=ladder?(model.standard?' Assumed payouts ':' Payouts ')+ladder.prizes.join('/')+' units. Starting stacks '+hand.start.join('/')+(ladder.away.length?' · Other tables '+ladder.away.join('/'):'')+'.':''
   const prompt=source+' hand '+(hand.num??'—')+' · '+streetName+'. '+setup+context+payout+' Which action would you take using '+(model.icm?'ICM EV ('+model.icm+' remaining)':'chip EV')+'?'
-  const detail='You chose '+chosen.label+' ('+evSigned(chosen.ev)+' chips). '+best.label+' ('+evSigned(best.ev)+' chips) gains an estimated '+evNumber(loss/hand.bb)+' BB. '+decisionReason(hand,index,model)+(model.icm?' Values are chip equivalents of expected payouts.':' No payout adjustment.')
-  return {label,loss:loss/hand.bb,prizeLoss:model.icm?loss/model.scale:null,chosen:chosen.label,best:best.label,context,
-   quiz:[prompt,moves.map(m=>m.label),moves.indexOf(best),detail,null,hand.id+'/'+index,moves.flatMap((m,i)=>m.near?[i]:[])]}
+  const detail='Originally you chose '+chosen.label+' ('+evSigned(chosen.ev)+' chips). '+best.label+' ('+evSigned(best.ev)+' chips) gains an estimated '+evNumber(loss/hand.bb)+' BB. '+decisionReason(hand,index,model)+(model.icm?' Values are chip equivalents of expected payouts.':' No payout adjustment.')
+  return {label,entryLoss:payoutLoss(model,chosen),loss:loss/hand.bb,prizeLoss:model.icm?loss/model.scale:null,chosen:chosen.label,best:best.label,context,
+   quiz:[prompt,moves.map(m=>m.label),moves.indexOf(best),detail,null,hand.id+'/'+index,moves.flatMap((m,i)=>m.near?[i]:[]),moves.map(m=>decisionCredit(model,m))]}
  })
  // Count each decision once per possible mistake, even if hero played it well.
  const opportunities={}
@@ -1836,7 +1881,8 @@ function trainingHandSummary(hand){
   for(const label of labels)opportunities[label]=(opportunities[label]||0)+1
  }
  const {stage,stack}=readinessContext(hand)
- return {evVersion:reviewVersion,id:hand.id,source,played,rows,opportunities,stage,stack,priced:all.filter(r=>r.model?.icm).length,n:all.filter(r=>r.model).length,skipped:all.filter(r=>!r.model).length}
+ return {evVersion:reviewVersion,id:hand.id,source,played,rows,
+  event:hand.tournament,credit:sum(all.filter(r=>r.model).map(r=>decisionCredit(r.model))),assumed:all.filter(r=>r.model?.standard&&r.model.icm).length,opportunities,stage,stack,priced:all.filter(r=>r.model?.icm).length,n:all.filter(r=>r.model).length,skipped:all.filter(r=>!r.model).length}
 }
 async function cacheFriendTraining(hand){
  if(!hand)return
@@ -1867,8 +1913,8 @@ function tournamentTrends(records,filter='All'){
  }
  const daily=[...days].filter(([date,d])=>date&&d.n).sort(([a],[b])=>b.localeCompare(a))
  for(const [,d] of daily)d.rate=100*d.loss/d.n
- const patterns=[...groups.values()].sort((a,b)=>b.loss-a.loss)
- for(const p of patterns)p.examples.sort((a,b)=>b.loss-a.loss)
+ const patterns=[...groups.values()].sort((a,b)=>b.prizeLoss-a.prizeLoss||b.loss-a.loss)
+ for(const p of patterns)p.examples.sort((a,b)=>(b.prizeLoss||0)-(a.prizeLoss||0)||b.loss-a.loss)
  return {total,sources,daily,undated:days.get(''),patterns,spots}
 }
 // Older saved quizzes used a single alternate answer index.
@@ -1944,8 +1990,7 @@ function patternDeal(pattern,number){
  const e={i:0,b:game.board.slice(),cost,pot,stack:game.stacks[0],a:target?'raise':cost?'call':'check',x:target?target-game.bet[0]:cost}
  if(target)e.to=target
  const hand={bb:game.bb,hole:game.hole[0],board:e.b,start,order:game.order,events:[...game.events,e]}
- // Alternate ordinary practice with a six-player payout exercise.
- if(number%2===1)hand.equityField={prizes:[50,30,20],away:[]}
+ hand.equityField={prizes:[50,30,20],away:[]}
  return {hand,index,depth,hero,villainPos,leak,streetName}
 }
 function patternBaseline(model,leak){
@@ -1961,7 +2006,7 @@ function patternResult(previous,spot,choice,now=Date.now()){
  const saved=(choice.ev-base.ev)/hand.bb
  const lost=hit?0:(model.best.ev-choice.ev)/hand.bb
  const recent=[...(previous?.recent||[]),Number(hit)].slice(-20)
- return {firstPractice:previous?.firstPractice||now,n:(previous?.n||0)+1,hits:(previous?.hits||0)+Number(hit),recent,
+ return {points:(previous?.points??previous?.hits??0)+decisionCredit(model,choice),entrySaved:(previous?.entrySaved||0)+payoutLoss(model,base)-payoutLoss(model,choice),firstPractice:previous?.firstPractice||now,n:(previous?.n||0)+1,hits:(previous?.hits||0)+Number(hit),recent,
   saved:(previous?.saved||0)+saved,lost:(previous?.lost||0)+lost,
   lastHole:hand.hole.slice().sort().join(''),streak:hit?(previous?.streak||0)+1:0}
 }
@@ -2050,7 +2095,7 @@ function readinessContext(hand){
 }
 // Anchor daily snapshots to Colombo midnight, including days before day zero.
 function seriesReadiness(records,practice,day){
- const bucket=()=>({n:0,hits:0,lost:0,priced:0,prizeLoss:0,prizeLeaks:new Map(),leaks:new Map()})
+ const bucket=()=>({n:0,hits:0,lost:0,credit:0,entryLoss:0,assumed:0,priced:0,prizeLoss:0,prizeLeaks:new Map(),leaks:new Map()})
  const sources={Training:bucket(),Solo:bucket(),Friends:bucket()}
  const groups=labels=>Object.fromEntries(labels.map(label=>[label,bucket()]))
  const stages=groups(['Early','Later','Bubble','In the money','Final table','Heads-up','Unknown'])
@@ -2058,15 +2103,16 @@ function seriesReadiness(records,practice,day){
  const start=Date.UTC(2026,11,29)+(day-13)*86400000-330*60000
  for(let i=day-13;i<=day;i++){
   const log=practice?.[i]
-  if(log){sources.Training.n+=log.n;sources.Training.hits+=log.hits}
+  if(log){sources.Training.n+=log.n;sources.Training.hits+=log.hits;sources.Training.credit+=log.hits}
  }
  const overall=bucket()
  for(const h of records){
   if(!h.n||!h.played||h.played<start||h.played>=start+14*86400000)continue
   for(const b of [overall,sources[h.source],stages[h.stage]||stages.Unknown,stacks[h.stack]||stacks.Unknown]){
+   b.credit+=h.credit??(h.n-h.rows.length);b.assumed+=h.assumed||0
    b.n+=h.n;b.hits+=h.n-h.rows.length;b.priced+=h.priced||0
    for(const r of h.rows){
-    b.lost+=r.loss
+    b.entryLoss+=r.entryLoss||0;b.lost+=r.loss
     if(r.prizeLoss){
      b.prizeLoss+=r.prizeLoss
      b.prizeLeaks.set(r.label,(b.prizeLeaks.get(r.label)||0)+r.prizeLoss)
@@ -2076,7 +2122,7 @@ function seriesReadiness(records,practice,day){
   }
  }
  for(const b of [overall,...Object.values(sources),...Object.values(stages),...Object.values(stacks)]){
-  b.score=b.n?Math.round(100*b.hits/b.n):null
+  b.score=b.n?Math.round(100*b.credit/b.n):null
   b.prizeTop=[...b.prizeLeaks].sort((a,b)=>b[1]-a[1])[0]
   b.top=[...b.leaks].sort((a,b)=>b[1]-a[1])[0]
  }
@@ -2085,7 +2131,7 @@ function seriesReadiness(records,practice,day){
   const w=name==='Training'?30:35
   b.weight=b.n?w:0
   b.needed=Math.max(0,(name==='Training'?10:30)-b.n)
-  if(b.n){points+=w*b.hits/b.n;weight+=w}
+  if(b.n){points+=w*b.credit/b.n;weight+=w}
   if(b.needed)provisional=true
  }
  for(const b of Object.values(sources))b.share=weight?b.weight/weight:0
