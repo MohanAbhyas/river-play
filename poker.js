@@ -231,7 +231,7 @@ function deal(g,blind,ante=0,draw){
  }
  delete g.dealReads
  if(g.rivalStats)g.dealReads=g.stacks.map((_,i)=>({
-  width:aggressionRead(g,i,0),post:aggressionRead(g,i,3),fold:rivalAdjustment(g,i,2*g.bb,sum(g.paid))
+  ...pressureReads(g,i),width:aggressionRead(g,i,0),post:aggressionRead(g,i,3),fold:rivalAdjustment(g,i,2*g.bb,sum(g.paid))
  }))
  advance(g)
 }
@@ -764,9 +764,55 @@ function aggressionRead(g,seat,street){
 function rivalSpot(street,x,pot){
  return street===0?'blind':street+(x<=pot*.5?'small':'large')
 }
+// Public decisions only. Discount sparse samples and keep blind defense,
+// heads-up probes and multiway responses distinct.
+function pressureReads(g,i){
+ const profile=g.rivalStats?.[i]
+ if(!profile||g.variant!=='holdem')return {}
+ const reads={}
+ for(const [key,prior] of [['open',.32],['probe',.36],['blindFold',.46],['coldFold',.8],['probeFold',.36]]){
+  const row=profile['holdem/pressure/'+key]
+  if(!row||row.n<4)continue
+  reads[key]=(row.yes-row.n*prior)/(row.n+10)
+ }
+ for(const street of [3,4,5])for(const size of ['small','large'])for(const prefix of ['','multi/']){
+  const row=profile['holdem/'+prefix+street+size]
+  if(row?.n>=4)reads[prefix+street+size]=(row.folds-row.expected)/(row.n+12)
+ }
+ return reads
+}
+function observePressure(g){
+ if(!g.done||g.variant!=='holdem')return
+ function add(e,key,yes){
+  if(e.timeout)return
+  const profile=g.rivalStats[e.i]??={}
+  const r=profile['holdem/pressure/'+key]??={n:0,yes:0}
+  r.n++;r.yes+=Number(yes)
+ }
+ let remaining=g.order.length,first=true,opening=false,probe=false
+ for(const e of g.events){
+  if(e.a==='post')continue
+  if(!e.b.length){
+   if(first&&e.cost&&g.order.length>2&&e.stack>6*g.bb)add(e,'open',e.a==='raise')
+   if(opening&&e.cost&&e.cost<e.stack)add(e,e.i===g.order[2]?'blindFold':'coldFold',e.a==='fold')
+   if(e.a==='raise')opening=first&&e.to<=3*g.bb&&e.x<e.stack&&g.order.length>2
+   if(e.a!=='fold')first=false
+  }else{
+   if(remaining===2&&!e.cost){
+    probe=e.a==='raise'&&e.x<=e.pot*.5&&e.x<e.stack
+    add(e,'probe',probe)
+   }else{
+    if(probe&&remaining===2&&e.cost>0&&e.cost<e.stack)add(e,'probeFold',e.a==='fold')
+    probe=false
+   }
+  }
+  if(e.a==='fold')remaining--
+ }
+}
 function observeRivals(g){
  if(!g.rivalStats)return
  observeAggression(g)
+ observePressure(g)
  // Only a genuine heads-up button open facing a non-all-in three-bet.
  // No limps, timeouts, or action from earlier tables with more players.
  if(g.done&&g.variant==='holdem'&&g.order.length===2){
@@ -3032,6 +3078,27 @@ function bot(g){
    const opener=g.events.find(e=>e.a==='raise').i
    const steal=openWidth(g,opener)>=.28
    if(a!==14||b<(steal&&g.stacks[i]<=22*g.bb?11:12))attack=false
+  }
+ }
+ // Counter repeated inexpensive steals without overriding all-in decisions.
+ if(g.variant==='holdem'&&g.dealReads&&cost&&!cheap&&!sidePot&&cost<g.stacks[i]*.35){
+  const last=g.events.findLast(e=>e.a==='raise'&&e.b.length===g.board.length)
+  const read=g.dealReads[last?.i]
+  if(!g.board.length&&read?.open>.14&&last.to<=3*g.bb&&g.order.length>2&&
+     g.events.filter(e=>e.a==='raise'||e.a==='call').length===1&&g.stacks[i]>10*g.bb){
+   const widen=Math.min(1,read.open*3),rank=ringRank(h)
+   const closing=i===g.order[2]
+   if(rank<(closing?.42+.32*widen:.15+.13*widen))defend=true
+   if(raise&&rank<.06+.09*widen&&!attack&&chance(.8)){
+    attack=true
+    size=g.stacks[i]<19*g.bb?max:g.high*(closing?3.6:3)
+   }
+  }
+  if(g.board.length&&live===2&&read?.probe>.13&&!last.cost&&last.x<=last.pot*.5){
+   const draw=drawQuality(h,g.board),band=shownBand(h,g.board)
+   if(band>=0||draw>=.7||a===14&&price<.22)defend=true
+   if(raise&&g.board.length<5&&g.stacks[i]>6*cost&&
+      (band>=1||draw>=.8&&chance(.35))){attack=true;size=3.4*g.high}
   }
  }
  if(raise&&attack)play('raise',Math.min(max,Math.max(min,Math.round(size))))

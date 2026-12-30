@@ -460,6 +460,7 @@ async function ingest(){
    return
   }
  }
+ if(newRows.length)rebuildPressureHistory(state.hands)
  if($('answer')===status){
   renderHistory()
   status.textContent=newRows.length+' new hands · '+duplicates+' duplicates · '+spectatorSkips+' spectator hands skipped.'
@@ -942,6 +943,7 @@ function recordSeriesResult(){
 }
 
 function startRiver(){
+ if(!writeBlocked&&typeof rebuildPressureHistory==='function')rebuildPressureHistory(state.hands)
  if(storageIssue)storageNotice(storageIssue)
  if(writeBlocked)dataView()
  else if(rescoreOnly){
@@ -1301,6 +1303,7 @@ function loadTournamentTraining(){
   const cache=new Map(stored.map(h=>[h.id,h]))
   const records=new Map(stored.filter(h=>h.source==='Friends').map(h=>[h.id,h]))
   const hands=state.hands.filter(h=>h.id&&h.bb>0&&(h.source==='Friends'||h.source==='Practice'&&h.tournament))
+  rebuildPressureHistory(hands)
   const updates=[]
   const recover=tournamentDates(mergeFriendsResults({ledger:[...(state.wallet?.ledger||[])],balance:0}).ledger)
   let rebuilt=0
@@ -1313,7 +1316,7 @@ function loadTournamentTraining(){
   for(const [i,h] of hands.entries()){
    if(!panel.isConnected)return
    let record=cache.get(h.id)
-   if(!record?.opportunities){
+   if(!record?.opportunities||record.readSignature!==readSignature(h)){
     status.textContent='Analyzing tournament hands · '+(i+1)+' / '+hands.length
     await prepareDecisions(h)
     record=trainingHandSummary(h)
@@ -1344,7 +1347,7 @@ function loadTournamentTraining(){
    const ready=seriesReadiness(trainingRecords,state.readinessLog,colomboDay())
    const rows=patterns.slice(0,5).map(p=>'<li>'+safeText(p.label)+' · '+dollars(p.prizeLoss)+' virtual · '+evNumber(p.loss)+' BB lost</li>').join('')
    panel.innerHTML='<h3>Review complete · '+trainingRecords.length+' hands · '+rebuilt+' recalculated</h3>'+
-    '<p>'+sum(trainingRecords.map(h=>h.priced||0))+' ICM decisions · '+sum(trainingRecords.map(h=>h.assumed||0))+' with assumed payouts · '+total.n+' decisions · '+total.count+' clear mistakes · '+evNumber(total.loss)+' BB lost · '+total.skipped+' skipped</p>'+
+    '<p>'+sum(trainingRecords.map(h=>h.priced||0))+' ICM decisions · '+sum(trainingRecords.map(h=>h.reads||0))+' with pressure reads · '+sum(trainingRecords.map(h=>h.assumed||0))+' with assumed payouts · '+total.n+' decisions · '+total.count+' clear mistakes · '+evNumber(total.loss)+' BB lost · '+total.skipped+' skipped</p>'+
     '<p>'+['Solo','Friends'].map(source=>{
      const group=trainingRecords.filter(h=>h.source===source)
      return source+' · '+group.filter(h=>h.played).length+' of '+group.length+' dated ('+group.filter(h=>h.tournamentDate).length+' by tournament)'
@@ -1481,7 +1484,7 @@ async function nextPatternSpot(pattern,score,active){
 function practicePattern(panel,pattern,leave,record){
  const label=pattern.label
  panel.innerHTML=`${record?'<b>'+evNumber(pattern.loss)+' BB lost in tournaments · '+(pattern.check?'Retention test':'Targeted hand')+'</b>':'<div class="row spread"><h2>Practice a mistake</h2><button id=exitPattern>Back to progress</button></div>'}
- <div class=evLead><small>6-MAX HOLD’EM · CHIP EV</small><h3>${safeText(label)}</h3></div>
+ <div class=evLead><small>6-MAX HOLD’EM · PAYOUT EV</small><h3>${safeText(label)}</h3></div>
  <div class=patternRound></div><div class=patternStats></div>
  <details><summary>How scoring works</summary><p>Get 8 of the latest 10 decisions right to reach consistency. Only the first answer counts. You can keep going after reaching the target. Progress combines Solo and Friends for this mistake.</p>
  <p>Practice EV saved compares each answer with repeating the old action on the same simulated hand. Small and large sizing use the smallest and largest tested amounts. Other bets and raises use the smaller size. A worse choice subtracts EV. EV missed uses the recommended move. Either accepted answer counts as zero missed.</p>
@@ -1513,7 +1516,8 @@ function practicePattern(panel,pattern,leave,record){
    ${e.b.length?'<div><small>Board</small><div>'+display(e.b)+'</div></div>':''}</div>
    <p>Pot ${e.pot} · ${e.cost?'Call '+e.cost:'Free to check'} · Behind ${e.stack}</p></div>
    <p class=note>Blinds 10 / 20${hand.events.some(a=>a.bba)?" · BB ante 20":""} · All amounts in chips · Folds omitted</p>
-   <div class=patternHistory>${log}</div>
+   <div class=patternHistory>${log||'Unopened pot'}</div>
+   ${spot.tendency?'<p><b>Opponent read</b> · '+safeText(spot.tendency)+'</p>':''}
    <h3>What would you do?</h3><div class=row>${moves.map((m,i)=>'<button data-answer='+i+'>'+m.label+'</button>').join('')}</div>
    <div class=patternAnswer id=${record?'dailyAnswer':'patternAnswer'} role=status></div>`
   const answers=round.querySelectorAll('[data-answer]')
@@ -1621,6 +1625,7 @@ function drawReadiness(){
  <div class=readyTotal><strong>${score(now)}</strong> / 100 · ${now.score==null?'Awaiting data':now.provisional?'Provisional':'Practice indicator'}
  ${delta==null?'':'<small> · '+(delta>0?'+':'')+delta+' vs yesterday</small>'}</div>
  <p>${sample.n?'<b>'+(sample.n-sample.hits)+' clear mistakes in '+sample.n+' decisions</b> · '+evNumber(100*sample.hits/sample.n)+'% without a clear miss.'+(sample.priced?' Prize EV missed · '+(100*sample.entryLoss/sample.priced).toFixed(2)+' entries missed per 100 ICM decisions.':' Chip-only accuracy.'):'Practice only until you play a tournament.'} Sri Lanka practice goal · 90% of decisions without a clear model miss. Track realized ROI separately. There is no validated profitable score cutoff.</p>
+ ${sample.n?'<p><b>Opponent reads</b> · '+sample.reads+' decisions had a fold tendency for the tested opening size or bet. Compare the estimated chance everyone folds with the break-even rate in review. Reassess when opponents start defending.</p>':''}
  ${focus}
  <div class=readySources>${evidence}</div>
  ${gaps.length?'<p>To move beyond provisional, record '+gaps.join(' and ')+' in this window.</p>':''}
@@ -1635,7 +1640,7 @@ function drawReadiness(){
  <h3>Starting stack in big blinds</h3>${rows(now.stacks)}
  <p>Early means over half the field remains. Later runs to the bubble. Heads-up and the bubble take precedence over final table. Unknown includes older hands missing context.</p>
  <h3>How to read this score</h3>
- <p>Solo and Friends decisions count equally. Stage and stack scores use the same formula. The score is the percentage without a clear model miss. Drills prioritize repeated losses in entry units across stakes. In 900 matched pairs of simulated tournaments, a strategy that attacked unopened pots and made small heads-up bets earned +75.5% ROI versus −34.8% for the baseline. Independent review flagged 31% of its sampled decisions versus 18% for the baseline. The model can undervalue pressure against these bots. Check actual fold tendencies before widening live. Practice keeps partial credit separately and only sets the headline before tournament data arrives.</p>
+ <p>Solo and Friends decisions count equally. Stage and stack scores use the same formula. The score is the percentage without a clear model miss. Drills prioritize repeated losses in entry units across stakes. In 800 matched simulated events per strategy, automatic aggression earned +93.6% ROI against fixed bots and −27.3% against adaptive bots. Selective steals and small heads-up bets earned +49.8% against adaptive bots. Standard play earned +17.5%. These are simulated after-fee results. Live opponents can respond differently. Practice keeps partial credit separately and only sets the headline before tournament data arrives.</p>
  <p>Provisional until 30 decisions per tournament source and complete payout coverage. Only dated records count. Older undated exercises are excluded. Close estimates count as no clear miss. Saved Hold’em hands are rescored with future betting and available ICM data. Past exercise scores are preserved. This score cannot predict winnings.</p></details>`
  panel.querySelectorAll('[data-focus]').forEach(button=>button.onclick=()=>{
   const pattern=tournamentTrends(trainingRecords).patterns.find(p=>p.label===targets[+button.dataset.focus])

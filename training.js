@@ -685,8 +685,52 @@ function responseStrength(cards,board){
 // Outcomes are scored in chips without a ladder. With a public payout
 // snapshot, compare expected prizes to folding, expressed in chip equivalents
 // at the field's average prize per chip. Keep raw chip EV alongside it.
+const historyReads=new WeakMap()
+function readSignature(h){return JSON.stringify(historyReads.get(h))}
+const readKeys=['width','post','fold','open','probe','blindFold','coldFold','probeFold',
+ ...['','multi/'].flatMap(p=>[3,4,5].flatMap(s=>['small','large'].map(z=>p+s+z)))]
 function cleanReads(rows){
- return rows.map(r=>Object.fromEntries(['width','post','fold'].map(k=>[k,Number.isFinite(r?.[k])&&Math.abs(r[k])<=1?r[k]:0])))
+ return rows.map(r=>Object.fromEntries(readKeys.filter(k=>Number.isFinite(r?.[k])&&Math.abs(r[k])<=1).map(k=>[k,r[k]])))
+}
+// Recover pre-deal observations for old archives. Never carry a profile
+// across a missing hand, a replacement seat or an ambiguous player name.
+function rebuildPressureHistory(hands){
+ const events=new Map()
+ for(const h of hands){
+  if(!h.tournament||!Number.isInteger(h.num)||!Array.isArray(h.players)||!Array.isArray(h.order)||
+     !Array.isArray(h.start)||!Array.isArray(h.awards)||!Array.isArray(h.events)||h.variant&&h.variant!=='holdem')continue
+  const key=h.source+'/'+h.tournament
+  if(!events.has(key))events.set(key,[])
+  events.get(key).push(h)
+ }
+ for(const group of events.values()){
+  let previous=new Map(),num
+  for(const h of group.sort((a,b)=>a.num-b.num)){
+   const next=new Map(),stats=[],names=h.players
+   if(h.num!==num+1)previous.clear()
+   num=h.num
+   if(h.events.some(e=>!e||!Array.isArray(e.b)||!h.order.includes(e.i))){previous.clear();continue}
+   const g={...h,variant:'holdem',done:true,rivalStats:stats}
+   const saved=Array.isArray(h.dealReads)?cleanReads(h.dealReads):[]
+   const rows=h.start.map((stack,i)=>{
+    const name=names[i],last=previous.get(name)
+    if(last&&stack&&stack===last.stack&&names.indexOf(name)===names.lastIndexOf(name))stats[i]=last.profile
+    return {...pressureReads(g,i),...saved[i]}
+   })
+   const inferred=rows.some((r,i)=>i&&Object.keys(r).some(k=>!(k in (saved[i]||{}))))
+   if((inferred?JSON.stringify(rows):undefined)!==readSignature(h)){
+    if(inferred)historyReads.set(h,rows)
+    else historyReads.delete(h)
+    decisionCache.delete(h);reviewJobs.delete(h)
+   }
+   observePressure(g)
+   const end=h.start.map((stack,i)=>stack+h.awards[i])
+   for(const e of h.events)end[e.i]-=e.x
+   for(const i of h.order)if(names[i]&&end[i]>0&&names.indexOf(names[i])===names.lastIndexOf(names[i]))
+    next.set(names[i],{stack:end[i],profile:stats[i]})
+   previous=next
+  }
+ }
 }
 // Fill missing tournament context locally. Keep recorded snapshots untouched.
 function tournamentModel(hand){
@@ -833,7 +877,8 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
       (bb?.49:pos===0?.21:.165)+.35*(width-.24)-risk:
       raises===2?(invested?.095+width*.24:.052):invested?.041:.023
      const sizeFactor=Math.max(.42,Math.min(1.5,Math.pow(.30/Math.max(.06,price),raises===2?.88:1.45)))
-     const range=cap*sizeFactor*(1-(read?.fold||0)*.4)
+     const fold=raises===1&&g.high<=3*g.bb&&g.order.length>2?(bb?read?.blindFold:read?.coldFold):g.order.length===2&&raises===1?read?.fold*.4:0
+     const range=Math.min(1,Math.max(.02,cap*sizeFactor-(fold||0)))
      continueHand=rank<range*(.86+.28*draw)
      const value=raises===0?openWidth(g,i):raises===1?.038+width*.09:raises===2?(invested?.044:.021):.012
      attack=rank<value*(short?1.45:1)||blocker&&raises>0&&raises<3&&draw<.12
@@ -850,8 +895,10 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
      const penalty=(liveCount-1)*.075
      const strength=(band<0?.13:band===0?.38:made>=2?.88:.61)+drawValue*.2-penalty
      const width=read?.post||0
-     continueHand=strength+.23*(draw-.5)>price+.045+(raises>1?.18:0)+(read?.fold||0)*.08
-     if(study&&cost&&raises===1&&i!==0&&liveCount===seats.length&&!read?.fold&&!width){
+     const bucket=(liveCount>1?'multi/':'')+street+(cost<=Math.max(0,pot-cost)*.5?'small':'large')
+     const fold=raises===1&&cost?(read?.[bucket]??(!bucket.startsWith('multi')&&bucket.endsWith('small')?read?.probeFold:0)??0):0
+     continueHand=strength+.23*(draw-.5)>price+.045+(raises>1?.18:0)+fold*.55
+     if(study&&cost&&raises===1&&i!==0&&liveCount===seats.length&&!fold&&!width){
       const ref=streetReference(g,i,0,pot,cost,h,band,drawValue)
       if(ref){
        calibrated=true
@@ -1026,7 +1073,8 @@ function decisionEV(hand,index){
  const {cost,raise,min,max}=options(game),pot=sum(game.paid)
  const seats=game.order.filter(i=>i&&!game.out[i])
  if(!seats.length||!pot)return null
- if(Array.isArray(hand.dealReads)&&hand.dealReads.length===game.stacks.length)game.dealReads=cleanReads(hand.dealReads)
+ const observations=historyReads.get(original)||hand.dealReads
+ if(Array.isArray(observations)&&observations.length===game.stacks.length)game.dealReads=cleanReads(observations)
  const line=(!hand.variant||hand.variant==='holdem')&&lineReference(game,hole,hand.payoutSpot||hand.equityField)
  const moves=[]
  if(cost)moves.push({label:'Fold',x:0,fold:true})
@@ -1103,7 +1151,17 @@ function decisionEV(hand,index){
  const preferred=conflict?best:stackPreference(moves,game.stacks[0],game.bb,field.icm)
  for(const move of moves)delete move.returns
  const price=cost&&seats.length===1?cost/(botCallPot(game,0,cost)+cost):null
- const result={standard:!!hand.standard,ladder:field.icm?(hand.payoutSpot||hand.equityField):null,entries:Math.max(field.icm||0,hand.fieldAtDeal?.entries||0,hand.payoutSpot?.prizes.length||hand.equityField?.prizes.length||0),preferred,stack:game.stacks[0],calibrated:field.calibrated,response:field.response,benchmark,conflict,moves,best,chosen,close,clearBest,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,pool:field.pool,rollout:!multi,assumption:game.practiceAssumption}
+ const pressureLine=best.aggressive?best:chosen.aggressive?chosen:moves.find(m=>m.aggressive)
+ let responseShift=0
+ if(pressureLine&&!multi&&(game.board.length?!cost:game.high===game.bb&&game.bet[0]+pressureLine.x<=3*game.bb&&game.order.length>2)){
+  for(const i of seats)if(game.stacks[i]){
+   const r=game.dealReads?.[i]
+   const key=game.board.length?(seats.length>1?'multi/':'')+game.board.length+(pressureLine.x<=pot*.5?'small':'large'):game.order[2]===i?'blindFold':'coldFold'
+   const shift=r?.[key]??(game.board.length&&seats.length===1&&pressureLine.x<=pot*.5?r?.probeFold:0)??0
+   if(Math.abs(shift)>Math.abs(responseShift))responseShift=shift
+  }
+ }
+ const result={responseShift,standard:!!hand.standard,ladder:field.icm?(hand.payoutSpot||hand.equityField):null,entries:Math.max(field.icm||0,hand.fieldAtDeal?.entries||0,hand.payoutSpot?.prizes.length||hand.equityField?.prizes.length||0),preferred,stack:game.stacks[0],calibrated:field.calibrated,response:field.response,benchmark,conflict,moves,best,chosen,close,clearBest,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,pool:field.pool,rollout:!multi,assumption:game.practiceAssumption}
  if(!cached)decisionCache.set(original,new Map())
  decisionCache.get(original).set(index,result)
  return result
@@ -1145,13 +1203,14 @@ function prepareDecisions(hand,background=false,only){
  }
  if(background&&!reviewWorker)return
  const promise=new Promise(resolve=>{
-  const finish=results=>{decisionCache.set(hand,new Map(results));resolve()}
+  const snapshot=historyReads.get(hand)
+  const finish=results=>{if(snapshot===historyReads.get(hand))decisionCache.set(hand,new Map(results));resolve()}
   const fallback=()=>setTimeout(()=>finish(estimateHand(hand,only)),0)
   if(!reviewWorker)return fallback()
   const id=++reviewSequence
   pendingReviews.set(id,{finish,fallback})
   const {events,start,order,hole,beforeDiscard,variant,source,tournament,bb,players,payoutSpot,equityField,fieldAtDeal,dealReads}=hand
-  reviewWorker.postMessage({id,only,hand:{events,start,order,hole,beforeDiscard,variant,source,tournament,bb,players,payoutSpot,equityField,fieldAtDeal,dealReads}})
+  reviewWorker.postMessage({id,only,hand:{events,start,order,hole,beforeDiscard,variant,source,tournament,bb,players,payoutSpot,equityField,fieldAtDeal,dealReads:historyReads.get(hand)||dealReads}})
  })
  reviewJobs.set(hand,promise)
  return promise
@@ -1288,7 +1347,8 @@ function decisionReason(hand,index,model){
  if(model.conflict)why='River and the offline reference disagree on raising. This decision is excluded from mistakes.'
  const study=model.response?' GTOpen offline · Against a '+model.response.amount+'% pot bet, similar hands in this position folded '+model.response.fold+'% of the time. This is a group average, not a target for this hand.':''
  const policy=model.calibrated?' River used GTOpen fold rates for similar '+(model.opponents===2?'three-way':'heads-up')+' boards in the simulation.':''
- return setup+info+priceText+payoutFeedback(model,chosen)+' '+(model.icm&&!model.conflict?payoutExplanation(model)+' ':'')+why+pressure+study+policy+(model.benchmark?' '+benchmarkReason(model.benchmark):'')
+ const tendency=model.responseShift&&line?' Earlier hands suggest at least one opponent folds '+(model.responseShift>0?'more':'less')+' often than expected here. '+line.label+' wins immediately in '+evPercent(line.foldRate)+' of simulations. A pure bluff risking '+line.x+' chips needs '+evPercent(line.x/(e.pot+line.x))+' folds to break even before showdown equity and ICM. ':''
+ return setup+info+tendency+priceText+payoutFeedback(model,chosen)+' '+(model.icm&&!model.conflict?payoutExplanation(model)+' ':'')+why+pressure+study+policy+(model.benchmark?' '+benchmarkReason(model.benchmark):'')
 }
 function decisionContext(hand,e){
  const stack=Number.isFinite(e.stack)&&hand.bb>0?' · Stack '+evNumber(e.stack/hand.bb)+' BB':''
@@ -1847,7 +1907,7 @@ function mistakeLabel(e,chosen,best){
    chosen.x?'Calling instead of raising':'Checking instead of betting'
   return streetName+' · '+leak
 }
-const reviewVersion=11
+const reviewVersion=12
 function tournamentDates(ledger,now=Date.now()){
  const dates=new Map()
  const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=now+60000
@@ -1893,7 +1953,7 @@ function trainingHandSummary(hand){
   for(const label of labels)opportunities[label]=(opportunities[label]||0)+1
  }
  const {stage,stack}=readinessContext(hand)
- return {evVersion:reviewVersion,id:hand.id,source,played,rows,
+ return {readSignature:readSignature(hand),reads:all.filter(r=>r.model?.responseShift).length,evVersion:reviewVersion,id:hand.id,source,played,rows,
   event:hand.tournament,credit:sum(all.filter(r=>r.model).map(r=>decisionCredit(r.model))),assumed:all.filter(r=>r.model?.standard&&r.model.icm).length,opportunities,stage,stack,priced:all.filter(r=>r.model?.icm).length,n:all.filter(r=>r.model).length,skipped:all.filter(r=>!r.model).length}
 }
 async function cacheFriendTraining(hand){
@@ -1966,7 +2026,8 @@ function patternDeal(pattern,number){
  const facingOpen=!size&&!free&&!sizing
  const depths=pattern.depths||(facingOpen?[40,20,80,30,60,15,40]:[24,55,16,80,35,45,20])
  const depth=depths[number%depths.length]
- const hero=!size&&free?2:[0,2,5,1][number%4]
+ const steal=!size&&leak==='Folding instead of raising'&&number%2===0
+ const hero=steal?0:!size&&free?2:[0,2,5,1][number%4]
  const game=tournament(depth,0,6),start=game.stacks.slice()
  game.button=(11-hero)%6
  const study=facingOpen&&number%7!==6
@@ -1978,7 +2039,7 @@ function patternDeal(pattern,number){
  const shove=!study&&!free&&!sizing&&(targetCall||leak==='Calling instead of folding')&&Math.random()<.4
  // The opener acts before us. When defending the big blind the action closes.
  while(game.actor!==0){
-  if(game.actor!==villain)act(game,'fold')
+  if(steal||game.actor!==villain)act(game,'fold')
   else if(!size&&free)act(game,'call')
   else act(game,'raise',!size&&shove?options(game).max:open)
  }
@@ -2003,7 +2064,20 @@ function patternDeal(pattern,number){
  if(target)e.to=target
  const hand={bb:game.bb,hole:game.hole[0],board:e.b,start,order:game.order,events:[...game.events,e]}
  hand.equityField={prizes:[50,30,20],away:[]}
- return {hand,index,depth,hero,villainPos,leak,streetName}
+ let tendency=''
+ if(steal||size&&free){
+  const tight=number%4<2
+  hand.dealReads=start.map(()=>({}))
+  if(steal){
+   hand.dealReads[game.order[1]].coldFold=tight?.1:-.2
+   hand.dealReads[game.order[2]].blindFold=tight?.25:-.2
+   tendency=tight?'Both blinds frequently fold to small opens.':'Both blinds defend small opens widely.'
+  }else{
+   hand.dealReads[villain][size+'small']=tight?.23:-.16
+   tendency=tight?'This opponent often folds to bets up to half pot on this street.':'This opponent rarely folds to bets up to half pot on this street.'
+  }
+ }
+ return {hand,index,depth,hero,villainPos,leak,streetName,tendency}
 }
 function patternBaseline(model,leak){
  const raises=model.moves.filter(m=>m.aggressive).sort((a,b)=>a.x-b.x)
@@ -2111,6 +2185,12 @@ function playScore(b){
  return b.n?Math.round(100*b.hits/b.n):null
 }
 function pressureQuiz(day){
+ if(day%6===3||day%6===4){
+  const tight=day%6===3,fold=tight?42:18
+  return ['Heads-up on the river. The pot is 10 BB. Your opponent folds to small bets about '+fold+'% of the time. Your missed draw never wins at showdown. Which line earns more chips?',
+   ['Check','Bluff 3.5 BB'],Number(tight),'A 3.5 BB bluff needs 25.9% folds. With '+fold+'% folds it earns '+(tight?'+2.17':'−1.07')+' BB on average. Checking earns zero. Reassess if opponents adjust or a payout jump makes chip risk more expensive.']
+ }
+
  const [risk,pot,spot]=[[2,2.5,'Unopened button with a big blind ante'],[3.5,10,'Heads-up after a check on the river'],[2,1.5,'Unopened cutoff without antes']][day%3]
  const rate=(100*risk/(risk+pot)).toFixed(1)+'%'
  const choices=['20%','70%']
@@ -2119,7 +2199,7 @@ function pressureQuiz(day){
  'Risk ÷ (risk + pot) = '+rate+'. Compare with how often all opponents fold together. Tighten up against frequent defenders. This ignores showdown equity, future bets and payout pressure.']
 }
 function seriesReadiness(records,practice,day){
- const bucket=()=>({n:0,hits:0,lost:0,credit:0,entryLoss:0,assumed:0,priced:0,prizeLoss:0,prizeLeaks:new Map(),leaks:new Map()})
+ const bucket=()=>({n:0,hits:0,lost:0,credit:0,reads:0,entryLoss:0,assumed:0,priced:0,prizeLoss:0,prizeLeaks:new Map(),leaks:new Map()})
  const sources={Training:bucket(),Solo:bucket(),Friends:bucket()}
  const groups=labels=>Object.fromEntries(labels.map(label=>[label,bucket()]))
  const stages=groups(['Early','Later','Bubble','In the money','Final table','Heads-up','Unknown'])
@@ -2133,6 +2213,7 @@ function seriesReadiness(records,practice,day){
  for(const h of records){
   if(!h.n||!h.played||h.played<start||h.played>=start+14*86400000)continue
   for(const b of [overall,sources[h.source],stages[h.stage]||stages.Unknown,stacks[h.stack]||stacks.Unknown]){
+   b.reads+=h.reads||0
    b.credit+=h.credit??(h.n-h.rows.length);b.assumed+=h.assumed||0
    b.n+=h.n;b.hits+=h.n-h.rows.length;b.priced+=h.priced||0
    for(const r of h.rows){
