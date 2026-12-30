@@ -949,10 +949,10 @@ function pairedError(a,b){
  const se=Math.sqrt(Math.max(0,square-total*total/n)/(n*(n-1)))
  return se
 }
-function stackPreference(moves,stack,bb,icm){
+function stackPreference(moves,stack,bb,icm,budget=stackTieBudget){
  const top=moves[0]
  return moves.filter(m=>m.near&&m.x<top.x&&m.spread<top.spread&&m.ev>0&&
-  top.ev-m.ev<=stackTieBudget(stack,bb,top.x-m.x,top.ev,icm)&&
+  top.ev-m.ev<=budget(stack,bb,top.x-m.x,top.ev,icm)&&
   top.ev-m.ev<=pairedError(top,m))
   .sort((a,b)=>a.spread-b.spread||b.ev-a.ev)[0]||top
 }
@@ -1258,7 +1258,7 @@ function decisionPanel(hand,index){
   (model.icm?'<p class=note>ICM · '+model.icm+' players left. EV in chip equivalents relative to '+(event.cost?'folding':'checking')+', using the field’s average payout per chip.</p>':'<p class=note>Chip EV · No payout adjustment.</p>')+
   '<p>'+reviewText(decisionReason(hand,index,model))+'</p>'+(edge?'<p><b>'+edge+'</b></p>':'')+outcome+
   '<details><summary>All tested actions and assumptions</summary>'+moves.map(m=>'<div class="row spread"><span>'+m.label+' · '+riskStats(m)+'</span><b>'+evSigned(m.ev)+(model.icm?' chip equivalents · '+payoutShare(m.prizeEV,model.pool)+' of pool':' chips')+(model.icm||model.benchmark?.weight?' · raw chip EV '+evSigned(m.chipEV):'')+'</b></div>').join('')+
-  '<p>Raw chip EV measures average chip change from here. Earlier bets are in the pot. A smaller standard deviation means smaller typical swings. Maximize expected prize money when payouts and stacks are available. Otherwise use chip EV. Within one standard error, a lower-risk action can be preferred if it keeps at least 80% of the EV. The gap is capped at 0.1 BB and 1–5% of the extra chips committed, rising with the share of your stack at risk. With ICM the caps tighten to 0.025 BB and 1%. EV per new chip is descriptive only. Equity is your share if everyone reaches showdown.</p>'+
+  '<p>Raw chip EV measures average chip change from here. Earlier bets are in the pot. A smaller standard deviation means smaller typical swings. ICM already accounts for elimination risk. River picks the highest estimated payout EV and breaks exact ties using lower volatility. Close alternatives still earn credit. Without ICM, within one standard error, a lower-risk action can be preferred if it keeps at least 80% of the EV. The gap is capped at 0.1 BB and 1–5% of the extra chips committed, rising with the share of your stack at risk. EV per new chip is descriptive only. Equity is your share if everyone reaches showdown.</p>'+
   '<p>'+trials.toLocaleString('en-US')+' simulated deals. '+method+' Only the listed sizes were tested. Shown cards only explain the result. '+reviewText(assumption||'')+'</p></details></section>'
 }
 
@@ -1790,7 +1790,7 @@ function mistakeLabel(e,chosen,best){
    chosen.x?'Calling instead of raising':'Checking instead of betting'
   return streetName+' · '+leak
 }
-const reviewVersion=8
+const reviewVersion=9
 function tournamentDates(ledger,now=Date.now()){
  const dates=new Map()
  const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=now+60000

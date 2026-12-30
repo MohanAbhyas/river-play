@@ -2491,11 +2491,11 @@ function jamShare(h,raises,late,width){
 }
 function humanTurnMs(g){return g.board.length?30000:20000}
 // Conservative tie-break budget in chips. Never compound across sizes.
-// ICM already prices survival, so only allow a much smaller uncertainty band.
+// The matched tournament study favored maximizing payout EV directly.
 function stackTieBudget(stack,bb,extra,ev,icm){
- if(!(stack>0&&bb>0&&extra>0&&ev>0))return 0
+ if(icm||!(stack>0&&bb>0&&extra>0&&ev>0))return 0
  const fraction=Math.min(1,extra/stack)
- return Math.min(.2*ev,bb*(icm?.025:.1),extra*(icm?.01:Math.min(.05,.01+.08*fraction)))
+ return Math.min(.2*ev,bb*.1,extra*Math.min(.05,.01+.08*fraction))
 }
 function botPrefersCall(g,ref,cost,target){
  const stack=g.stacks[g.actor],extra=target-g.bet[g.actor]-cost
