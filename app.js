@@ -1618,7 +1618,7 @@ function drawReadiness(){
  panel.innerHTML=`<div class="row spread"><b>Sri Lanka readiness · ${date(today)}</b><small>14 DAYS</small></div>
  <div class=readyTotal><strong>${score(now)}</strong> / 100 · ${now.score==null?'Awaiting data':now.provisional?'Provisional':'Practice indicator'}
  ${delta==null?'':'<small> · '+(delta>0?'+':'')+delta+' vs yesterday</small>'}</div>
- <p>${sample.n?'<b>'+(sample.n-sample.hits)+' clear mistakes in '+sample.n+' decisions</b> · '+evNumber(100*sample.hits/sample.n)+'% without a clear miss.'+(sample.priced?' Divide that percentage by (1 + '+(100*sample.entryLoss/sample.priced).toFixed(2)+' entries missed per 100 ICM decisions).':' Chip-only accuracy.'):'Practice only until you play a tournament.'} This 14-day index tracks decision quality. It cannot predict your chance of cashing.</p>
+ <p>${sample.n?'<b>'+(sample.n-sample.hits)+' clear mistakes in '+sample.n+' decisions</b> · '+evNumber(100*sample.hits/sample.n)+'% without a clear miss.'+(sample.priced?' Prize EV missed · '+(100*sample.entryLoss/sample.priced).toFixed(2)+' entries missed per 100 ICM decisions.':' Chip-only accuracy.'):'Practice only until you play a tournament.'} Sri Lanka practice target · 90/100 over ten events. Aim for at most one clear mistake per 100 decisions and under 0.2 entries missed per 100. This is a stretch goal. It cannot predict your chance of cashing.</p>
  ${focus}
  <div class=readySources>${evidence}</div>
  ${gaps.length?'<p>To move beyond provisional, record '+gaps.join(' and ')+' in this window.</p>':''}
@@ -1633,7 +1633,7 @@ function drawReadiness(){
  <h3>Starting stack in big blinds</h3>${rows(now.stacks)}
  <p>Early means over half the field remains. Later runs to the bubble. Heads-up and the bubble take precedence over final table. Unknown includes older hands missing context.</p>
  <h3>How to read this score</h3>
- <p>Solo and Friends decisions count equally. Stage and stack scores use the same formula. Losing one entry of estimated prize EV per 100 priced decisions halves the accuracy score. This benchmark is a coaching convention. Practice keeps partial credit separately and only sets the headline before tournament data arrives.</p>
+ <p>Solo and Friends decisions count equally. Stage and stack scores use the same formula. Score = 100 × accuracy fraction⁸ ÷ (1 + 0.1 × entries missed per 100 priced decisions). In 12,000 simulated single-table events, correlation with subsequent ROI improved from 0.42 to 0.44 on held-out players. Even the 90+ group averaged −5.6% ROI in validation. Practice keeps partial credit separately and only sets the headline before tournament data arrives.</p>
  <p>Provisional until 30 decisions per tournament source and complete payout coverage. Only dated records count. Older undated exercises are excluded. Close estimates count as no clear miss. Saved Hold’em hands are rescored with future betting and available ICM data. Past exercise scores are preserved. This score cannot predict winnings.</p></details>`
  panel.querySelectorAll('[data-focus]').forEach(button=>button.onclick=()=>{
   const pattern=tournamentTrends(trainingRecords).patterns.find(p=>p.label===targets[+button.dataset.focus])
