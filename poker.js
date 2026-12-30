@@ -2490,11 +2490,18 @@ function jamShare(h,raises,late,width){
  return share/total
 }
 function humanTurnMs(g){return g.board.length?30000:20000}
-// Only break actual ties in the offline tree. Its ICM values already
-// price the risk of elimination. Do not discount a profitable raise twice.
+// Conservative tie-break budget in chips. Never compound across sizes.
+// ICM already prices survival, so only allow a much smaller uncertainty band.
+function stackTieBudget(stack,bb,extra,ev,icm){
+ if(!(stack>0&&bb>0&&extra>0&&ev>0))return 0
+ const fraction=Math.min(1,extra/stack)
+ return Math.min(.2*ev,bb*(icm?.025:.1),extra*(icm?.01:Math.min(.05,.01+.08*fraction)))
+}
 function botPrefersCall(g,ref,cost,target){
- return ref.call>0&&ref.raise===ref.call&&target<=g.stacks[g.actor]+g.bet[g.actor]&&
-  target-g.bet[g.actor]>cost
+ const stack=g.stacks[g.actor],extra=target-g.bet[g.actor]-cost
+ if(!(ref.call>0&&ref.raise>=ref.call&&extra>0&&extra+cost<=stack))return false
+ // Offline payout trees have no sampling error estimate. Keep their ordering.
+ return ref.raise===ref.call||(!ref.icm&&(ref.raise-ref.call)*g.bb<=stackTieBudget(stack,g.bb,extra,ref.raise*g.bb,false))
 }
 function bot(g){
  const i=g.actor,hand=g.hole[i],{cost,raise,min,max}=options(g)

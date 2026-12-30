@@ -939,7 +939,7 @@ function rankReturns(moves){
 function acceptsMove(model,move){
  return move===model.best||!!move?.near
 }
-function pairedMargin(a,b,pot){
+function pairedError(a,b){
  let total=0,square=0
  const n=a.returns.length
  for(let i=0;i<n;i++){
@@ -947,7 +947,14 @@ function pairedMargin(a,b,pot){
   total+=d;square+=d*d
  }
  const se=Math.sqrt(Math.max(0,square-total*total/n)/(n*(n-1)))
- return Math.max(2*se,pot*.02)
+ return se
+}
+function stackPreference(moves,stack,bb,icm){
+ const top=moves[0]
+ return moves.filter(m=>m.near&&m.x<top.x&&m.spread<top.spread&&m.ev>0&&
+  top.ev-m.ev<=stackTieBudget(stack,bb,top.x-m.x,top.ev,icm)&&
+  top.ev-m.ev<=pairedError(top,m))
+  .sort((a,b)=>a.spread-b.spread||b.ev-a.ev)[0]||top
 }
 function decisionEV(hand,index){
  const event=hand.events[index]
@@ -1031,14 +1038,15 @@ function decisionEV(hand,index){
  // the independent tree strongly prefers a passive action.
  const conflict=!!(benchmark?.weight&&best.aggressive&&benchmark.raise!=null&&(!benchmark.line||benchmark.nearby||benchmark.target===best.x+game.bet[0])&&benchmark.raise+.15<Math.max(0,benchmark.call))
  for(const move of moves){
-  move.near=move!==best&&best.ev-move.ev<=pairedMargin(best,move,pot)
+  move.near=move!==best&&best.ev-move.ev<=Math.max(2*pairedError(best,move),pot*.02)
   if(field.icm)move.prizeEV=move.ev/field.scale
  }
  const close=conflict||(chosen===best?moves[1].near:chosen.near)
  const clearBest=!conflict&&!moves.some(m=>m.near)
+ const preferred=conflict?best:stackPreference(moves,game.stacks[0],game.bb,field.icm)
  for(const move of moves)delete move.returns
  const price=cost&&seats.length===1?cost/(botCallPot(game,0,cost)+cost):null
- const result={calibrated:field.calibrated,response:field.response,benchmark,conflict,moves,best,chosen,close,clearBest,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,pool:field.pool,rollout:!multi,assumption:game.practiceAssumption}
+ const result={preferred,stack:game.stacks[0],calibrated:field.calibrated,response:field.response,benchmark,conflict,moves,best,chosen,close,clearBest,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,pool:field.pool,rollout:!multi,assumption:game.practiceAssumption}
  if(!cached)decisionCache.set(hand,new Map())
  decisionCache.get(hand).set(index,result)
  return result
@@ -1216,6 +1224,10 @@ function decisionReason(hand,index,model){
  const setup=!e.b.length&&model.rollout&&hand.bb&&hand.order?
   position(hand.order,0)+(model.opener!=null&&model.opener!==0?' facing a '+position(hand.order,model.opener)+' open':'')+
   ' · '+evNumber(model.effective/hand.bb)+' BB effective against the largest live stack · '+model.behind+' yet to act. ':''
+ if(model.preferred&&model.preferred!==best){
+  const safer=model.preferred,extra=best.x-safer.x
+  why='Prefer '+safer.label+'. It commits '+extra+' fewer chips ('+evPercent(extra/model.stack)+' of your stack) with lower simulated volatility. '+best.label+' gains only '+evNumber(best.ev-safer.ev)+(model.icm?' payout-equivalent chips':' chips')+' in estimated EV. That gap is within one simulation standard error. Both actions receive credit. '+(close?'':why)
+ }
  if(model.conflict)why='River and the offline reference disagree on raising. This decision is excluded from mistakes.'
  const study=model.response?' GTOpen offline · Against a '+model.response.amount+'% pot bet, similar hands in this position folded '+model.response.fold+'% of the time. This is a group average, not a target for this hand.':''
  const policy=model.calibrated?' River used GTOpen fold rates for similar '+(model.opponents===2?'three-way':'heads-up')+' boards in the simulation.':''
@@ -1234,8 +1246,8 @@ function decisionPanel(hand,index){
  if(!model)return '<p>EV unavailable. The recorded cards or betting history cannot reconstruct this decision.</p>'+outcome
  const {chosen,best,moves,close,gap,assumption,trials}=model
  const right=chosen===best
- const compare=right?moves[1]:best
- const verdict=model.conflict?'Models disagree':close?'Too close to call':right?'Best tested action':'Prefer '+best.label
+ const compare=close&&chosen!==model.preferred?model.preferred:right?moves[1]:best
+ const verdict=model.conflict?'Models disagree':close?(model.preferred!==best?'Lower risk · '+model.preferred.label:'Too close to call'):right?'Best tested action':'Prefer '+best.label
  const delta=right?gap:-gap
  const edge=close?'':(right?'Advantage over '+moves[1].label:'EV lost')+' · '+evNumber(gap)+(model.icm?' chip equivalents':' chips')+
   (hand.bb>0?' ('+evNumber(gap/hand.bb)+' BB)':'')+'. Over 100 repeats, '+evSigned(delta*100)+(model.icm?' payout-equivalent chips':' chips')+' versus '+(right?moves[1].label:best.label)+'.'
@@ -1246,7 +1258,7 @@ function decisionPanel(hand,index){
   (model.icm?'<p class=note>ICM · '+model.icm+' players left. EV in chip equivalents relative to '+(event.cost?'folding':'checking')+', using the field’s average payout per chip.</p>':'<p class=note>Chip EV · No payout adjustment.</p>')+
   '<p>'+reviewText(decisionReason(hand,index,model))+'</p>'+(edge?'<p><b>'+edge+'</b></p>':'')+outcome+
   '<details><summary>All tested actions and assumptions</summary>'+moves.map(m=>'<div class="row spread"><span>'+m.label+' · '+riskStats(m)+'</span><b>'+evSigned(m.ev)+(model.icm?' chip equivalents · '+payoutShare(m.prizeEV,model.pool)+' of pool':' chips')+(model.icm||model.benchmark?.weight?' · raw chip EV '+evSigned(m.chipEV):'')+'</b></div>').join('')+
-  '<p>Raw chip EV measures average chip change from here. Earlier bets are in the pot. A smaller standard deviation means smaller typical swings. Maximize expected prize money when payouts and stacks are available. Otherwise use chip EV. Smaller swings break exact ties. EV per new chip is descriptive only. Equity is your share if everyone reaches showdown.</p>'+
+  '<p>Raw chip EV measures average chip change from here. Earlier bets are in the pot. A smaller standard deviation means smaller typical swings. Maximize expected prize money when payouts and stacks are available. Otherwise use chip EV. Within one standard error, a lower-risk action can be preferred if it keeps at least 80% of the EV. The gap is capped at 0.1 BB and 1–5% of the extra chips committed, rising with the share of your stack at risk. With ICM the caps tighten to 0.025 BB and 1%. EV per new chip is descriptive only. Equity is your share if everyone reaches showdown.</p>'+
   '<p>'+trials.toLocaleString('en-US')+' simulated deals. '+method+' Only the listed sizes were tested. Shown cards only explain the result. '+reviewText(assumption||'')+'</p></details></section>'
 }
 
@@ -1778,7 +1790,7 @@ function mistakeLabel(e,chosen,best){
    chosen.x?'Calling instead of raising':'Checking instead of betting'
   return streetName+' · '+leak
 }
-const reviewVersion=7
+const reviewVersion=8
 function tournamentDates(ledger,now=Date.now()){
  const dates=new Map()
  const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=now+60000
