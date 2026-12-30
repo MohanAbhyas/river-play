@@ -1290,6 +1290,7 @@ function loadTournamentTraining(){
   const records=new Map(stored.filter(h=>h.source==='Friends').map(h=>[h.id,h]))
   const hands=state.hands.filter(h=>h.id&&h.bb>0&&(h.source==='Friends'||h.source==='Practice'&&h.tournament))
   const updates=[]
+  const recover=tournamentDates(mergeFriendsResults({ledger:[...(state.wallet?.ledger||[])],balance:0}).ledger)
   let rebuilt=0
   async function checkpoint(){
    if(!updates.length||writeBlocked)return
@@ -1311,8 +1312,15 @@ function loadTournamentTraining(){
     record={...record,...readinessContext(h)}
     updates.push(record)
    }
-   records.set(h.id,record)
+   const dated=recover(record,h)
+   if(dated!==record)updates.push(dated)
+   records.set(h.id,dated)
    if(updates.length>=25)await checkpoint()
+  }
+  for(const [id,row] of records){
+   if(row.played||row.source!=='Friends')continue
+   const dated=recover(row)
+   if(dated!==row){records.set(id,dated);updates.push(dated)}
   }
   await checkpoint()
   if(!panel.isConnected)return
@@ -1325,8 +1333,12 @@ function loadTournamentTraining(){
    const rows=patterns.slice(0,5).map(p=>'<li>'+safeText(p.label)+' · '+evNumber(p.loss)+' BB lost</li>').join('')
    panel.innerHTML='<h3>Review complete · '+trainingRecords.length+' hands · '+rebuilt+' recalculated</h3>'+
     '<p>'+total.n+' decisions · '+total.count+' clear mistakes · '+evNumber(total.loss)+' BB lost · '+total.skipped+' skipped</p>'+
+    '<p>'+['Solo','Friends'].map(source=>{
+     const group=trainingRecords.filter(h=>h.source===source)
+     return source+' · '+group.filter(h=>h.played).length+' of '+group.length+' dated ('+group.filter(h=>h.tournamentDate).length+' by tournament)'
+    }).join(' · ')+'</p>'+
     '<p>Sri Lanka readiness · '+(ready.score==null?'Awaiting dated hands':ready.score+' / 100'+(ready.provisional?' · provisional':''))+'</p>'+
-    '<ol>'+rows+'</ol><p>'+safeText(warning)+'</p><p>Snapshot of saved hands. You can close this tab.</p>'
+    drillPreview(dailyPatterns(trainingRecords,state.patternScores,colomboDay()))+'<ol>'+rows+'</ol><p>'+safeText(warning)+'</p><p>Snapshot of saved hands. You can close this tab.</p>'
    return
   }
   drawTournamentTraining(panel,'All',warning)
@@ -1396,10 +1408,11 @@ function drawTournamentTraining(panel,filter,warning){
  ${prior?'<p><b>'+ (Math.abs(change)<.05?'Unchanged':bb(Math.abs(change))+(change<0?' less':' more'))+' per 100</b> on '+date(latest[0])+' versus '+date(prior[0])+'.</p>':'<p>Play on two dated days to see your change.</p>'}
  ${daily.slice(0,7).map(dayRow).join('')}
  ${daily.length>7?'<details><summary>Earlier days</summary>'+daily.slice(7).map(dayRow).join('')+'</details>':''}
+ ${trainingRecords.some(h=>h.tournamentDate)?'<p>Older hands use Solo registration or Friends result dates when hand times are missing. Same-day estimates are excluded from before/after practice comparisons.</p>':''}
  ${undated?.n?'<p>Undated · '+undated.n+' decisions, '+bb(undated.loss)+' lost. Included in patterns and totals, excluded from daily comparisons.</p>':''}
  </div></div>`:'<p>No scored tournament decisions yet. Play solo or Friends, or import a completed hand archive under History.</p>'}
  <p class=note>${total.skipped?total.skipped+' decisions could not be scored. ':''}EV compares your action with the best tested option. Close estimates count toward volume but add no loss. Hold’em includes later bets and reraises. River uses offline GTOpen estimates for selected preflop spots and heads-up or three-way responses after the flop. Payout spots use ICM in BB equivalents. Small samples can swing widely. Days follow Colombo time.</p>
- <details><summary>How this changes training</summary><p>New sessions prioritize mistakes repeated at least twice after practice when the loss rate is flat or higher, even after drill mastery. Lower rates across measured sources move a mistake behind other recurring losses. Each group ranks by total BB lost. Rates need 10 decisions on each side in the same source. Prep targets two patterns with two hands each. From travel day, focus on one hand for the top pattern. One overdue mastery check comes first, oldest due first. Get 8 of 10 right to schedule a check in three Colombo days. Miss it and rebuild with three consecutive correct answers and 8 of 10 overall. Each session also adds up to one original mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
+ <details><summary>How this changes training</summary><p>New sessions prioritize mistakes repeated at least twice after practice when the loss rate is flat or higher, even after drill mastery. Lower rates across measured sources move a mistake behind other recurring losses. Each group ranks by total BB lost. Rates need 10 decisions on each side in the same source. Prep targets two patterns with two hands each, plus one rotating hand from the next three patterns. From travel day, focus on one hand for the top pattern. One overdue mastery check comes first, oldest due first. Get 8 of 10 right to schedule a check in three Colombo days. Miss it and rebuild with three consecutive correct answers and 8 of 10 overall. Each session also adds up to one original mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
  <p>Friends saves local EV summaries without names or private cards. Refresh after playing in another tab. On another device, export Friends hands and import them under History.</p></details>`
  panel.querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>drawTournamentTraining(panel,b.dataset.source,warning))
  panel.querySelectorAll('[data-pattern]').forEach(button=>button.onclick=()=>{

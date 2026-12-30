@@ -1726,6 +1726,21 @@ function mistakeLabel(e,chosen,best){
   return streetName+' · '+leak
 }
 const reviewVersion=5
+function tournamentDates(ledger,now=Date.now()){
+ const dates=new Map()
+ const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=now+60000
+ for(const row of ledger){
+  const t=Date.parse(row.date)
+  if(row.id&&valid(t)&&(row.kind==='entry'||row.kind==='result'&&!dates.has(row.id)))
+   dates.set(row.id,t)
+ }
+ return (record,hand)=>{
+  if(valid(hand?.playedAt)&&hand.playedAt!==record.played)return {...record,played:hand.playedAt,tournamentDate:false}
+  if(valid(record.played))return record
+  const id=record.source==='Friends'?'riverResult.'+(hand?.tournament||/^friends-([a-f0-9]{48})-/.exec(record.id)?.[1]):hand?.tournament
+  return dates.has(id)?{...record,played:dates.get(id),tournamentDate:true}:record
+ }
+}
 function trainingHandSummary(hand){
  const {all,mistakes}=rankedDecisions([hand])
  const source=hand.source==='Practice'?'Solo':'Friends'
@@ -1898,7 +1913,9 @@ function practiceImpact(records,label,score){
   const empty=()=>({n:0,loss:0,misses:0})
   const before=empty(),after=empty()
   for(const h of hands){
-   const sample=h.played<score.firstPractice?before:after
+   // Tournament dates cannot order two events on the same Colombo day.
+  if(h.tournamentDate&&Math.floor((h.played+19800000)/86400000)===Math.floor((score.firstPractice+19800000)/86400000))continue
+  const sample=h.played<score.firstPractice?before:after
    sample.n+=matched?h.opportunities[label]||0:h.n
    for(const row of h.rows)if(row.label===label){
     sample.loss+=row.loss
@@ -1941,6 +1958,10 @@ function dailyPatterns(records,scores={},today,day=today){
   return {label:p.label,loss:p.loss,examples,check,depths,reason:check?'Scheduled retention check':p.reason}
  }
  const work=active.slice(0,festival?1:2).flatMap(p=>festival?[drill(p,false)]:[drill(p,false),drill(p,false)])
+ if(!festival&&active.length>2){
+  const rotation=active.slice(2,5)
+  work.push(drill(rotation[((day%rotation.length)+rotation.length)%rotation.length],false))
+ }
  return [...checks.slice(0,1).map(p=>drill(p,true)),...work]
 }
 
