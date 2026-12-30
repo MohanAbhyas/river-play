@@ -1454,18 +1454,21 @@ function trendStore(mode,work){
   }
  })
 }
+function mistakeLabel(e,chosen,best){
+  const streetName=['Preflop','','','Flop','Turn','River'][e.b.length]
+  const leak=chosen.fold?best.aggressive?'Folding instead of raising':'Folding instead of calling':best.fold?chosen.aggressive?'Raising instead of folding':'Calling instead of folding':
+   chosen.aggressive&&best.aggressive?chosen.x>best.x?'Betting too large':'Betting too small':
+   chosen.aggressive?'Betting instead of '+(best.x?'calling':'checking'):
+   chosen.x?'Calling instead of raising':'Checking instead of betting'
+  return streetName+' · '+leak
+}
 function trainingHandSummary(hand){
  const {all,mistakes}=rankedDecisions([hand])
  const source=hand.source==='Practice'?'Solo':'Friends'
  const played=Number.isSafeInteger(hand.playedAt)&&hand.playedAt>0&&hand.playedAt<=Date.now()+60000?hand.playedAt:0
  const rows=mistakes.map(({index,model,loss})=>{
   const e=hand.events[index],{chosen,best}=model
-  const streetName=['Preflop','','','Flop','Turn','River'][e.b.length]
-  const leak=chosen.fold?best.aggressive?'Folding instead of raising':'Folding instead of calling':best.fold?chosen.aggressive?'Raising instead of folding':'Calling instead of folding':
-   chosen.aggressive&&best.aggressive?chosen.x>best.x?'Betting too large':'Betting too small':
-   chosen.aggressive?'Betting instead of '+(best.x?'calling':'checking'):
-   chosen.x?'Calling instead of raising':'Checking instead of betting'
-  const label=streetName+' · '+leak
+  const label=mistakeLabel(e,chosen,best),streetName=label.split(' · ')[0]
   const moves=model.moves.slice().sort((a,b)=>a.x-b.x)
   const context=decisionHolding(hand,e)+' against '+model.opponents+' opponent'+(model.opponents===1?'':'s')+
    '. Estimated showdown equity '+evPercent(model.equity)+'. Pot '+e.pot+' chips · '+(e.cost?'Call '+e.cost:'Free to check')+
@@ -1475,7 +1478,17 @@ function trainingHandSummary(hand){
   return {label,loss:loss/hand.bb,chosen:chosen.label,best:best.label,context,
    quiz:[prompt,moves.map(m=>m.label),moves.indexOf(best),detail,null,hand.id+'/'+index]}
  })
- return {id:hand.id,source,played,rows,n:all.filter(r=>r.model).length,skipped:all.filter(r=>!r.model).length}
+ // Count each decision once per possible mistake, even if hero played it well.
+ const opportunities={}
+ for(const {model,index} of all){
+  if(!model)continue
+  const labels=new Set()
+  for(const action of model.moves)for(const alternative of model.moves){
+   if(action!==alternative)labels.add(mistakeLabel(hand.events[index],action,alternative))
+  }
+  for(const label of labels)opportunities[label]=(opportunities[label]||0)+1
+ }
+ return {id:hand.id,source,played,rows,opportunities,n:all.filter(r=>r.model).length,skipped:all.filter(r=>!r.model).length}
 }
 async function cacheFriendTraining(hand){
  if(!hand)return
@@ -1539,7 +1552,8 @@ function patternDeal(pattern,number){
  const free=example.chosen==='Check'||example.best==='Check'||example.chosen.startsWith('Bet ')
  const sizing=leak.startsWith('Betting too')
  const pick=a=>a[Math.floor(Math.random()*a.length)]
- const depth=[24,55,16,80,35,45,20][number%7]
+ const depths=pattern.depths||[24,55,16,80,35,45,20]
+ const depth=depths[number%depths.length]
  const hero=!size&&free?2:[0,2,5,1][number%4]
  const game=tournament(depth,0,6),start=game.stacks.slice()
  game.button=(11-hero)%6
@@ -1584,13 +1598,13 @@ function patternBaseline(model,leak){
  if(leak==='Betting too large')return raises.at(-1)
  return raises[0]
 }
-function patternResult(previous,spot,choice){
+function patternResult(previous,spot,choice,now=Date.now()){
  const {model,base,hand}=spot
  const hit=choice===model.best
  const saved=(choice.ev-base.ev)/hand.bb
  const lost=(model.best.ev-choice.ev)/hand.bb
  const recent=[...(previous?.recent||[]),Number(hit)].slice(-20)
- return {n:(previous?.n||0)+1,hits:(previous?.hits||0)+Number(hit),recent,
+ return {firstPractice:previous?.firstPractice||now,n:(previous?.n||0)+1,hits:(previous?.hits||0)+Number(hit),recent,
   saved:(previous?.saved||0)+saved,lost:(previous?.lost||0)+lost,
   lastHole:hand.hole.slice().sort().join(''),streak:hit?(previous?.streak||0)+1:0}
 }
@@ -1606,15 +1620,58 @@ function schedulePattern(score,updated,today){
  if(patternMastered(result))result.due=due||!patternMastered(score)?today+3:score.due
  return result
 }
-function dailyPatterns(records,scores={},today){
+// Keep game types separate. Older Friends summaries may lack legal-action
+// counts. In that case use all scored decisions on BOTH sides for that source.
+function practiceImpact(records,label,score){
+ if(!score?.firstPractice)return []
+ return ['Solo','Friends'].map(source=>{
+  const hands=records.filter(h=>h.source===source&&h.played&&h.n)
+  const matched=hands.every(h=>h.opportunities)
+  const empty=()=>({n:0,loss:0,misses:0})
+  const before=empty(),after=empty()
+  for(const h of hands){
+   const sample=h.played<score.firstPractice?before:after
+   sample.n+=matched?h.opportunities[label]||0:h.n
+   for(const row of h.rows)if(row.label===label){
+    sample.loss+=row.loss
+    sample.misses++
+   }
+  }
+  for(const s of [before,after])s.rate=s.n?100*s.loss/s.n:null
+  const ready=Math.min(before.n,after.n)>=10
+  const change=before.n&&after.n?after.rate-before.rate:null
+  return {source,matched,before,after,change,ready}
+ })
+}
+function dailyPatterns(records,scores={},today,day=today){
  const {patterns}=tournamentTrends(records)
- const active=patterns.filter(p=>p.count>=2&&!patternMastered(scores[p.label])).slice(0,2)
- const checks=patterns.filter(p=>patternMastered(scores[p.label])&&(scores[p.label].due??today)<=today)
+ const festival=day>=12
+ const short=day>=7&&day<=10||day===18
+ const depths=short?[15,22,18,30]:festival?[20,40,25,60]:day===11?[60,30,18,40]:[40,65,30,80]
+ const active=[],checks=[]
+ for(const p of patterns){
+  const score=scores[p.label]
+  const results=practiceImpact(records,p.label,score).filter(r=>r.ready)
+  const repeat=results.filter(r=>r.after.misses>=2&&r.change>=0).sort((a,b)=>b.after.loss-a.after.loss)[0]
+  const improving=results.length&&results.every(r=>r.change<0)
+  if(repeat){
+   p.reason=repeat.source+' · '+repeat.after.misses+' repeats after practice · '+evNumber(repeat.after.loss)+' BB lost'
+   p.priority=2
+  }else{
+   p.priority=improving?0:1
+   p.reason=improving?'Lower loss rate · maintenance':'Recurring loss · ranked by BB lost'
+  }
+  if(patternMastered(score)&&!repeat){
+   if((score.due??today)<=today)checks.push(p)
+  }else if(p.count>=2)active.push(p)
+ }
+ active.sort((a,b)=>b.priority-a.priority||b.loss-a.loss)
  checks.sort((a,b)=>(scores[a.label].due??today)-(scores[b.label].due??today))
  // Store just the action templates, so resuming never requires tournament history.
  function drill(p,check){
   const examples=p.examples.slice(0,4).map(({chosen,best})=>({chosen,best}))
-  return {label:p.label,loss:p.loss,examples,check}
+  return {label:p.label,loss:p.loss,examples,check,depths,reason:check?'Scheduled retention check':p.reason}
  }
- return [...checks.slice(0,1).map(p=>drill(p,true)),...active.flatMap(p=>[drill(p,false),drill(p,false)])]
+ const work=active.slice(0,festival?1:2).flatMap(p=>festival?[drill(p,false)]:[drill(p,false),drill(p,false)])
+ return [...checks.slice(0,1).map(p=>drill(p,true)),...work]
 }

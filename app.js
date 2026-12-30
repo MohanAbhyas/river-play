@@ -1051,13 +1051,18 @@ const colomboDays=[
 function colomboDay(now=Date.now()){
  return Math.floor((now+330*60000-colomboStart)/86400000)
 }
-function campDrills(session){
- return session?session.drills||[]:dailyPatterns(trainingRecords,state.patternScores,colomboDay())
+function campDrills(session,day){
+ return session?session.drills||[]:dailyPatterns(trainingRecords,state.patternScores,colomboDay(),day)
 }
 function drillPreview(drills){
  if(!drills.length)return ''
- return '<p><b>Personal practice · '+drills.length+' hands</b></p>'+drills.map((d,i)=>i&&d.label===drills[i-1].label?'':
-  '<p><b>'+(d.check?'Mastery check':'2 hands')+'</b> · '+safeText(d.label)+'<br>'+evNumber(d.loss)+' BB lost in tournaments</p>').join('')
+ const depths=drills[0].depths
+ const range=depths?' · '+Math.min(...depths)+'–'+Math.max(...depths)+' BB':''
+ return '<p><b>Personal practice · '+drills.length+(drills.length===1?' hand':' hands')+range+'</b></p>'+drills.map((d,i)=>{
+  if(i&&d.label===drills[i-1].label)return ''
+  const count=drills.filter(x=>x.label===d.label).length
+  return '<p><b>'+(d.check?'Mastery check':count===1?'1 hand':count+' hands')+'</b> · '+safeText(d.label)+'<br>'+evNumber(d.loss)+' BB lost in tournaments'+(d.reason?'<br>'+safeText(d.reason):'')+'</p>'
+ }).join('')
 }
 function showColombo(day){
  const today=colomboDay(),root=$('colombo')
@@ -1066,7 +1071,7 @@ function showColombo(day){
  if(day==null)day=Math.min(19,Math.max(0,today))
  const [name,minutes,task]=colomboDays[day]
  const session=state.campSessions?.[day],reviews=session?.review||campReviews(day)
- const drills=campDrills(session),count=campHands[day],progress=session?session.answers.length+session.played+(session.drillDone||0):0
+ const drills=campDrills(session,day),count=campHands[day],progress=session?session.answers.length+session.played+(session.drillDone||0):0
  const steps=reviews.length+2+count+drills.length
  const phase=today<0?'Starts 29 Dec':today===12?'1 day to go':today<13?(13-today)+' days to go':today<=19?'Festival week':'Completed calendar'
  const total=Array.from({length:13},(_,i)=>done.includes(i)).filter(Boolean).length
@@ -1080,6 +1085,7 @@ function showColombo(day){
  <h3>${name}</h3>
  <button class=primary id=campStart>${session?.finished?'View results':session?'Resume training':'Start training for the day'}</button>
  <p>${task}</p>
+ ${drills.length?'<p class=note>'+([7,8,9,10,18].includes(day)?'Short stacks · Count the blinds you risk. Check payout pressure separately from chip EV.':day>=12?'Series routine · One priority hand plus any due check. Name your decision before taking your seat.':day===11?'Dress rehearsal · Recalculate your effective stack as the blinds rise.':'Deep stacks · Plan your response to a raise before acting.')+'</p>':''}
  <div class=row>${btn('Open table','page(0)')}${btn('Review tournament','tournamentReview()')}</div>
  <div class=campQuestion id=campPreview><small>Guided session · ${progress} / ${steps} steps</small>
  <h3>${session?.finished?'Session complete':drills.length||reviews.length?'Start with your mistakes':'Warm up and apply'}</h3>
@@ -1169,7 +1175,7 @@ function campSummary(session){
 function startCamp(day){
  let session=state.campSessions?.[day]
  if(!session){
-  session={drills:campDrills(),drillDone:0,drillHits:0,drillSaved:0,review:campReviews(day),answers:[],missed:[],correct:0,played:0,errors:0}
+  session={drills:campDrills(null,day),drillDone:0,drillHits:0,drillSaved:0,review:campReviews(day),answers:[],missed:[],correct:0,played:0,errors:0}
   if(!saveCamp(day,session))return
  }
  const root=$('colombo'),[name,,,q,choices,key,why]=colomboDays[day]
@@ -1252,7 +1258,7 @@ function startCamp(day){
 function campNext(day){
  if(day===19)return '<p>Festival complete. Use Tournament review to keep working on your toughest spots.</p>'
  const next=state.campSessions?.[day+1],reviews=next?.review||campReviews(day+1)
- return drillPreview(campDrills(next))+'<p>Next session · '+colomboDays[day+1][0]+'. '+(reviews.length?'Includes '+reviews.length+' mistake'+(reviews.length===1?'':'s')+' to retry.':'No extra retries scheduled.')+'</p>'+btn('View next session','showColombo('+(day+1)+')')
+ return drillPreview(campDrills(next,day+1))+'<p>Next session · '+colomboDays[day+1][0]+'. '+(reviews.length?'Includes '+reviews.length+' mistake'+(reviews.length===1?'':'s')+' to retry.':'No extra retries scheduled.')+'</p>'+btn('View next session','showColombo('+(day+1)+')')
 }
 
 // Reuse the EV worker and index once per hand. Imported Friends exports
@@ -1273,7 +1279,7 @@ function loadTournamentTraining(){
   for(const [i,h] of hands.entries()){
    if(!panel.isConnected)return
    let record=cache.get(h.id)
-   if(!record){
+   if(!record?.opportunities){
     status.textContent='Analyzing tournament hands · '+(i+1)+' / '+hands.length
     await prepareDecisions(h)
     record=trainingHandSummary(h)
@@ -1306,12 +1312,29 @@ function drawTournamentTraining(panel,filter,warning){
    <div class=trendTrack><div style="width:${100*d.rate/maxRate}%"></div></div>
    <span>${d.count} misses in ${d.n} decisions · ${bb(d.loss)} lost</span></div>`
  }
+ function impactPanel(score,results){
+  if(!score?.firstPractice)return '<p class=note>'+(score?.n?'Earlier drills were undated. ':'')+'Answer a practice hand to start comparing tournament play.</p>'
+  const when=new Date(score.firstPractice).toLocaleString('en-GB',{timeZone:'Asia/Colombo',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})
+  function sample(title,s){
+   return '<div><small>'+title+'</small><b>'+(s.n?bb(s.loss)+' lost':'No sample')+'</b><span>'+s.misses+' misses / '+s.n+'</span><span>'+(s.n?bb(s.rate)+' / 100':'—')+'</span></div>'
+  }
+  return '<div class=impact><h3>Did practice carry over?</h3><p>First tracked drill · '+when+' Colombo</p>'+results.map(r=>{
+   const verdict=r.change===null?'Need play on both sides':Math.abs(r.change)<.05?'Rate unchanged':bb(Math.abs(r.change))+(r.change<0?' less':' more')+' lost per 100'
+   return '<section><b>'+r.source+'</b> · '+(r.matched?'Comparable decisions':'All scored decisions · older history')+
+    '<div class=impactGrid>'+sample('Before',r.before)+sample('After',r.after)+'</div>'+
+    '<strong class="'+(!r.ready?'':r.change<0?'lower':r.change>0?'higher':'')+'">'+verdict+'</strong>'+
+    (r.ready?'':'<p class=note>Early sample · 10 decisions needed on each side for training adjustments.</p>')+'</section>'
+  }).join('')+'<p class=note>Comparable decisions offered both actions on this street. Only dated hands count. Rates show estimated chip EV lost in BB per 100 decisions. Cards, stack depth and opponents can change the result.</p></div>'
+ }
  function patternRow(p){
   const example=p.examples[0],score=state.patternScores?.[p.label]
+  const results=practiceImpact(trainingRecords,p.label,score).filter(r=>filter==='All'||filter===r.source)
+  const trend=results.map(r=>r.source+' · '+(!r.ready?'Collecting hands':Math.abs(r.change)<.05?'Flat':bb(Math.abs(r.change))+(r.change<0?' less':' more')+' / 100')).join('<br>')
   const totals=new Map()
   for(const r of p.examples)totals.set(r.day,(totals.get(r.day)||0)+r.loss)
   const recent=daily.slice(0,7).map(([iso])=>date(iso)+' · '+bb(totals.get(iso)||0)).join('<br>')
-  return `<details class=trendLeak><summary>${safeText(p.label)}<br><strong>${bb(p.loss)} lost</strong> · ${p.count} ${p.count===1?'time':'times'}${score?.n?'<br>Practice · '+score.hits+' / '+score.n+' correct · '+evSigned(score.saved)+' BB saved':''}</summary>
+  return `<details class=trendLeak><summary>${safeText(p.label)}<br><strong>${bb(p.loss)} lost</strong> · ${p.count} ${p.count===1?'time':'times'}${score?.n?'<br>Practice · '+score.hits+' / '+score.n+' correct · '+evSigned(score.saved)+' BB saved':''}${trend?'<br>'+trend:''}</summary>
+   ${impactPanel(score,results)}
    <div class=patternStart><button class=primary data-pattern=${patterns.indexOf(p)}>Practice similar hands</button>
    ${patternProgress(state.patternScores?.[p.label])}</div>
    <p>${['Solo','Friends'].map(source=>{const list=p.examples.filter(e=>e.source===source);return list.length?source+' · '+list.length+' for '+bb(list.reduce((a,r)=>a+r.loss,0)):''}).filter(Boolean).join(' / ')}</p>
@@ -1338,7 +1361,7 @@ function drawTournamentTraining(panel,filter,warning){
  ${undated?.n?'<p>Undated · '+undated.n+' decisions, '+bb(undated.loss)+' lost. Included in patterns and totals, excluded from daily comparisons.</p>':''}
  </div></div>`:'<p>No scored tournament decisions yet. Play solo or Friends, or import a completed hand archive under History.</p>'}
  <p class=note>${total.skipped?total.skipped+' decisions could not be scored. ':''}Chip EV compares your action with the best tested option. Close estimates count toward volume but add no loss. Payout pressure and later bets are excluded. Small samples can swing widely. Days follow Colombo time.</p>
- <details><summary>How this changes training</summary><p>New sessions target the two largest recurring losses across Solo and Friends with two fresh hands each. One overdue mastery check comes first, oldest due first. Get 8 of 10 right to schedule a check in three Colombo days. Miss it and rebuild with three consecutive correct answers and 8 of 10 overall. Each session also adds up to one original mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
+ <details><summary>How this changes training</summary><p>New sessions prioritize mistakes repeated at least twice after practice when the loss rate is flat or higher, even after drill mastery. Lower rates across measured sources move a mistake behind other recurring losses. Each group ranks by total BB lost. Rates need 10 decisions on each side in the same source. Prep targets two patterns with two hands each. From travel day, focus on one hand for the top pattern. One overdue mastery check comes first, oldest due first. Get 8 of 10 right to schedule a check in three Colombo days. Miss it and rebuild with three consecutive correct answers and 8 of 10 overall. Each session also adds up to one original mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
  <p>Friends saves local EV summaries without names or private cards. Refresh after playing in another tab. On another device, export Friends hands and import them under History.</p></details>`
  panel.querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>drawTournamentTraining(panel,b.dataset.source,warning))
  panel.querySelectorAll('[data-pattern]').forEach(button=>button.onclick=()=>{

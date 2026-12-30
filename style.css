@@ -1239,3 +1239,10 @@ html[data-theme=light] header{background:#fffdf7;border-color:#d7ded4}
 .patternRound .evCards{flex-wrap:wrap}
 .patternRound .row{flex-wrap:wrap}
 .patternAnswer{margin-top:14px}
+.impact{margin:16px 0;padding:12px;border:1px solid var(--edge);border-radius:14px}
+.impact section{padding:12px 0;border-top:1px solid var(--edge)}
+.impactGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.impactGrid>div{display:grid;gap:4px;padding:9px;border-radius:10px;background:#8899aa1c;font-size:14px}
+.impactGrid small{text-transform:uppercase;letter-spacing:.08em}
+.impact .lower,.impact .higher{display:inline-block;padding:4px 7px;border-radius:6px;color:#10261f;background:#a0e1c2}
+.impact .higher{background:#ffbf9e}
