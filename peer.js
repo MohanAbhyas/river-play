@@ -6,7 +6,9 @@ const directFriends=(()=>{
  // Retain one private retry receipt per guest only on this host.
  const joinReceipts=new Map(),passes=new Map(),retired=new WeakSet()
  let pass,deviceKey,retryTimer,displaced=false
- const sharedGuest=()=>!hostRoom&&!displaced&&mode==='guest'&&!!location.hash&&friendSession.directInvite===location.hash
+ // Manual guests need the same turn lock, but only shared links can auto-rejoin.
+ const isGuest=()=>!hostRoom&&!displaced&&mode==='guest'
+ const sharedGuest=()=>isGuest()&&!!location.hash&&friendSession.directInvite===location.hash
  let missedPolls=0
  function resumeAfterDrop(force=false){
   if(displaced||!token||hostRoom||backup||standbys.size||mode!=='guest'||!room||room.phase==='finished'||friendSession.directInvite!==location.hash||channel?.relay)return
@@ -901,9 +903,9 @@ const directFriends=(()=>{
    if(e.key==='Enter'&&!e.isComposing){e.preventDefault();id('sharedStart').click()}
   }
   function wake(){
-   if(!sharedGuest()||!room||document.hidden)return
+   if(!isGuest()||!room||document.hidden)return
    resumeGuest()
-   if(channel?.readyState!=='open'||connection?.connectionState!=='connected')resumeAfterDrop()
+   if(sharedGuest()&&(channel?.readyState!=='open'||connection?.connectionState!=='connected'))resumeAfterDrop()
   }
   window.addEventListener('offline',lockGuest)
   window.addEventListener('online',wake)
@@ -1139,5 +1141,5 @@ const directFriends=(()=>{
    try{sendText(channel,connection,JSON.stringify({id,message}))}catch{finish({error:'Direct connection lost.'})}
   })
  }
- return {setup,call,remember,sharedGuest,connectionReport,ready:()=>!!hostRoom||channel?.readyState==='open'&&(!channel.relay||channel.subscribed)}
+ return {setup,call,remember,isGuest,sharedGuest,connectionReport,ready:()=>!!hostRoom||channel?.readyState==='open'&&(!channel.relay||channel.subscribed)}
 })()

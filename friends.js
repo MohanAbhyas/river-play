@@ -143,7 +143,7 @@ function notice(msg){$('network').textContent=msg}
 // reply can arrive immediately on wake, before the current turn is known.
 let syncEpoch=0,awaitingSync=false
 function lockGuest(){
- if(!directMode||!token||!room||!directFriends.sharedGuest())return
+ if(!directMode||!token||!room||!directFriends.isGuest())return
  syncEpoch++
  awaitingSync=true
  $('network').classList.add('syncNotice')
@@ -151,7 +151,7 @@ function lockGuest(){
  document.querySelector('.match .controls')?.setAttribute('inert','')
 }
 function resumeGuest(){
- if(!directMode||!token||!room||!directFriends.sharedGuest())return
+ if(!directMode||!token||!room||!directFriends.isGuest())return
  lockGuest()
  if(navigator.onLine&&directFriends.ready())request('poll')
 }
@@ -180,7 +180,7 @@ function entry(){
 async function request(op,data={}){
  const poll=op==='poll',epoch=syncEpoch
  if(awaitingSync){
-  if(!directMode||!token||!directFriends.sharedGuest())confirmGuest()
+  if(!directMode||!token||!directFriends.isGuest())confirmGuest()
   else if(!poll||!navigator.onLine)return false
  }
  if(poll?loading||requesting:requesting)return
@@ -196,7 +196,7 @@ async function request(op,data={}){
   const isSocial=op==='chat'||op==='react'
   if(isSocial)$('chatStatus').textContent=info.error||''
   if(info.error){
-   if(directMode&&/^(Request timed out|Direct connection lost|Disconnected)/.test(info.error)&&directFriends.sharedGuest()){
+   if(directMode&&/^(Request timed out|Direct connection lost|Disconnected)/.test(info.error)&&directFriends.isGuest()){
     lockGuest()
     return false
    }
@@ -239,7 +239,7 @@ async function request(op,data={}){
   if(room?.phase==='finished'&&(info.completed?.length||0)<50)scheduleFriendsReview()
   return true
  }catch(e){
-  if(directMode&&directFriends.sharedGuest())lockGuest()
+  if(directMode&&directFriends.isGuest())lockGuest()
   else notice('Disconnected · retrying. Reload this tab if needed.')
  }finally{if(poll)loading=false;else requesting=false}
 }
