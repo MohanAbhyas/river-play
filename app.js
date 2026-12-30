@@ -1578,7 +1578,7 @@ function prizeProgress(records,today){
  if(!recent.some(w=>w.n))return ''
  const rate=w=>w.n?evNumber(100*w.cost/w.n)+' entries ('+w.n+' decisions sampled)':'Awaiting hands'
  return '<h3>Prize EV to recover</h3><p>Cost per 100 ICM decisions<br>Last 7 days · '+rate(recent[0])+'<br>Previous 7 days · '+rate(recent[1])+'</p>'+
-  (events.size?'<p>Across 100 similar tournaments, repeating these clear misses would cost about <b>'+evNumber(100*sum([...events.values()])/events.size)+' entries</b> in prize EV. Based on saved hands from '+events.size+' events, possibly incomplete. This adds up decision gaps and does not forecast net winnings.</p>':'')+
+  (events.size?'<p>Estimated ROI drag before fees · '+evNumber(100*sum([...events.values()])/events.size)+' percentage points per recorded event ('+events.size+' events). This sums missed prize EV in entry units. Hands can be incomplete and different choices change later hands. Net expected ROI is unknown.</p>':'')+
   '<p>Cash confidence · Compare your ITM chances in hand review. River favors a higher chance of cashing on equal payout EV and shows close alternatives.</p>'
 }
 function drawReadiness(){
@@ -1602,30 +1602,30 @@ function drawReadiness(){
    ${b.n?'<progress max=100 value='+b.score+' aria-label="'+name+'"></progress><small>'+b.n+' decisions · '+evNumber(b.lost)+' BB lost'+(b.priced?' · '+dollars(b.prizeLoss)+' virtual payout EV missed ('+b.priced+' priced)':'')+(b.n<10?' · Small sample':'')+'</small>'+action(b):''}</div>`).join('')
  }
  const gaps=Object.entries(now.sources).filter(([,b])=>b.needed).map(([s,b])=>b.needed+' more '+s+' '+(s==='Training'?'answers':'decisions'))
- const evidence=Object.entries(now.sources).map(([s,b])=>'<div>'+s+'<b>'+score(b)+'</b><small>'+(b.n?evNumber(b.credit)+' / '+b.n+' credit<br>'+evNumber(100*b.share)+'% weight':'No sample')+'</small></div>').join('')
+ const evidence=Object.entries(now.sources).map(([s,b])=>'<div>'+s+'<b>'+score(b)+'</b><small>'+(b.n?(s==='Training'?evNumber(b.credit)+' / '+b.n+' practice points':(b.n-b.hits)+' misses / '+b.n+' decisions'):'No sample')+'</small></div>').join('')
  const ledger=bank().ledger.filter(r=>{
   const day=colomboDay(Date.parse(r.date))
   return r.kind==='result'&&day>=today-13&&day<=today
  })
  const actual=cashStats({opening:0,ledger})
- const results=ledger.length?'<p><b>Settled results · '+ledger.length+' events</b><br>'+dollars(actual.gross)+' prizes − '+dollars(actual.entries)+' entries including fees = <b>'+signed(actual.net)+' net</b> in virtual cash. Results include luck.</p>':''
+ const results=ledger.length?'<p><b>Settled results · '+ledger.length+' events</b><br>'+dollars(actual.gross)+' prizes − '+dollars(actual.entries)+' entries including fees = <b>'+signed(actual.net)+' net</b> in virtual cash.'+(actual.entries?' Realized ROI '+evNumber(100*actual.net/actual.entries)+'%.':'')+' Results include luck.</p>':''
  const sample=now.overall
  const cost=sample.n?'<p>'+sample.hits+' of '+sample.n+' tournament decisions had no clear miss. The other '+(sample.n-sample.hits)+' cost an estimated <b>'+evNumber(sample.lost)+' BB</b> ('+evNumber(100*sample.lost/sample.n)+' BB per 100 decisions).</p>':''
  const prizeReport=sample.priced?'<p><b>'+dollars(sample.prizeLoss)+' virtual payout EV missed</b> across '+sample.priced+' of '+sample.n+' decisions with ICM estimates ('+dollars(100*sample.prizeLoss/sample.priced)+' per 100 priced decisions). '+sample.assumed+' use assumed payouts at $100 per entry. Recorded events use their own stakes. These are estimated missed opportunities.</p>':
   sample.n?'<p>Chip EV only. No decisions with complete payout estimates in this window.</p>':''
- const focus=sample.prizeTop?'<p>Largest estimated payout loss over 14 days</p><button data-focus="'+(targets.push(sample.prizeTop[0])-1)+'">Practice · '+safeText(sample.prizeTop[0])+' · '+dollars(sample.prizeTop[1])+' virtual →</button>':now.overall.top?'<p>Largest tournament loss over 14 days</p>'+action(now.overall):
+ const focus=sample.prizeTop?'<p>Start here · Halve this pattern’s cost to save '+evNumber(50*sample.prizeTop[1]/sample.priced)+' entries per 100 ICM decisions. At the same mistake rate your score would be '+playScore(sample,sample.prizeTop[1]/2)+'/100. Then test it in your next tournament.</p><button data-focus="'+(targets.push(sample.prizeTop[0])-1)+'">Practice · '+safeText(sample.prizeTop[0])+' · '+evNumber(sample.prizeTop[1])+' entries →</button>':now.overall.top?'<p>Largest tournament loss over 14 days</p>'+action(now.overall):
   now.overall.n?'<p>No clear misses recorded. Rehearse a bubble decision and identify who covers you.</p>':'<p>Play a Solo or Friends tournament to identify your biggest leak.</p>'
  panel.innerHTML=`<div class="row spread"><b>Sri Lanka readiness · ${date(today)}</b><small>14 DAYS</small></div>
  <div class=readyTotal><strong>${score(now)}</strong> / 100 · ${now.score==null?'Awaiting data':now.provisional?'Provisional':'Practice indicator'}
  ${delta==null?'':'<small> · '+(delta>0?'+':'')+delta+' vs yesterday</small>'}</div>
- <p>14-day payout score · Best and uncertain choices earn 100. Each clear loss of 1% of an entry costs 10 points, down to zero. An entry means the amount added to the prize pool before fees. Knowledge checks and chip-only hands use full or zero credit.</p>
+ <p>${sample.n?'<b>'+(sample.n-sample.hits)+' clear mistakes in '+sample.n+' decisions</b> · '+evNumber(100*sample.hits/sample.n)+'% without a clear miss.'+(sample.priced?' Divide that percentage by (1 + '+(100*sample.entryLoss/sample.priced).toFixed(2)+' entries missed per 100 ICM decisions).':' Chip-only accuracy.'):'Practice only until you play a tournament.'} This 14-day index tracks decision quality. It cannot predict your chance of cashing.</p>
+ ${focus}
  <div class=readySources>${evidence}</div>
  ${gaps.length?'<p>To move beyond provisional, record '+gaps.join(' and ')+' in this window.</p>':''}
  ${results}
  ${prizeProgress(trainingRecords,today)}
  ${prizeReport}
  ${cost}
- ${focus}
  <details><summary>Stages, stacks and daily scores</summary>
  <div class=readyWeek>${week.map((b,i)=>'<span>'+date(today-6+i)+'<b>'+score(b)+'</b></span>').join('')}</div>
  <p>Each day shows its trailing 14 days in Colombo time. A dash means no data.</p>
@@ -1633,8 +1633,8 @@ function drawReadiness(){
  <h3>Starting stack in big blinds</h3>${rows(now.stacks)}
  <p>Early means over half the field remains. Later runs to the bubble. Heads-up and the bubble take precedence over final table. Unknown includes older hands missing context.</p>
  <h3>How to read this score</h3>
- <p>Training (30%) combines drills, quizzes and guided play. Solo and Friends (35% each) use the same partial credit. Missing sources redistribute their weight. Stage and stack scores pool tournament decisions only. Old practice attempts retain their original grades.</p>
- <p>Missing weights are redistributed. Provisional until 10 training and 30 decisions per tournament source. Only dated records count. Older undated exercises are excluded. Close estimates count as no clear miss. Saved Hold’em hands are rescored with future betting and available ICM data. Past exercise scores are preserved. This score cannot predict winnings.</p></details>`
+ <p>Solo and Friends decisions count equally. Stage and stack scores use the same formula. Losing one entry of estimated prize EV per 100 priced decisions halves the accuracy score. This benchmark is a coaching convention. Practice keeps partial credit separately and only sets the headline before tournament data arrives.</p>
+ <p>Provisional until 30 decisions per tournament source and complete payout coverage. Only dated records count. Older undated exercises are excluded. Close estimates count as no clear miss. Saved Hold’em hands are rescored with future betting and available ICM data. Past exercise scores are preserved. This score cannot predict winnings.</p></details>`
  panel.querySelectorAll('[data-focus]').forEach(button=>button.onclick=()=>{
   const pattern=tournamentTrends(trainingRecords).patterns.find(p=>p.label===targets[+button.dataset.focus])
   if(!pattern)return

@@ -2094,6 +2094,11 @@ function readinessContext(hand){
  return {stage,stack}
 }
 // Anchor daily snapshots to Colombo midnight, including days before day zero.
+// Fixed decision horizon keeps partial tournament histories comparable.
+function playScore(b,saved=0){
+ const cost=b.priced?100*Math.max(0,b.entryLoss-saved)/b.priced:0
+ return b.n?Math.round(100*b.hits/b.n/(1+cost)):null
+}
 function seriesReadiness(records,practice,day){
  const bucket=()=>({n:0,hits:0,lost:0,credit:0,entryLoss:0,assumed:0,priced:0,prizeLoss:0,prizeLeaks:new Map(),leaks:new Map()})
  const sources={Training:bucket(),Solo:bucket(),Friends:bucket()}
@@ -2113,27 +2118,24 @@ function seriesReadiness(records,practice,day){
    b.n+=h.n;b.hits+=h.n-h.rows.length;b.priced+=h.priced||0
    for(const r of h.rows){
     b.entryLoss+=r.entryLoss||0;b.lost+=r.loss
-    if(r.prizeLoss){
-     b.prizeLoss+=r.prizeLoss
-     b.prizeLeaks.set(r.label,(b.prizeLeaks.get(r.label)||0)+r.prizeLoss)
+    if(r.entryLoss){
+     b.prizeLoss+=r.prizeLoss||0
+     b.prizeLeaks.set(r.label,(b.prizeLeaks.get(r.label)||0)+r.entryLoss)
     }
     b.leaks.set(r.label,(b.leaks.get(r.label)||0)+r.loss)
    }
   }
  }
  for(const b of [overall,...Object.values(sources),...Object.values(stages),...Object.values(stacks)]){
-  b.score=b.n?Math.round(100*b.credit/b.n):null
+  b.score=b===sources.Training&&b.n?Math.round(100*b.credit/b.n):playScore(b)
   b.prizeTop=[...b.prizeLeaks].sort((a,b)=>b[1]-a[1])[0]
   b.top=[...b.leaks].sort((a,b)=>b[1]-a[1])[0]
  }
- let points=0,weight=0,provisional=false
+ let provisional=!overall.n||overall.priced<overall.n
  for(const [name,b] of Object.entries(sources)){
-  const w=name==='Training'?30:35
-  b.weight=b.n?w:0
-  b.needed=Math.max(0,(name==='Training'?10:30)-b.n)
-  if(b.n){points+=w*b.credit/b.n;weight+=w}
+  b.share=name==='Training'||!overall.n?0:b.n/overall.n
+  b.needed=name==='Training'?0:Math.max(0,30-b.n)
   if(b.needed)provisional=true
  }
- for(const b of Object.values(sources))b.share=weight?b.weight/weight:0
- return {score:weight?Math.round(100*points/weight):null,provisional,sources,stages,stacks,overall}
+ return {score:overall.score??sources.Training.score,provisional,sources,stages,stacks,overall}
 }
