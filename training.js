@@ -2094,10 +2094,10 @@ function readinessContext(hand){
  return {stage,stack}
 }
 // Anchor daily snapshots to Colombo midnight, including days before day zero.
-// Fixed decision horizon keeps partial tournament histories comparable.
-function playScore(b,saved=0){
- const cost=b.priced?100*Math.max(0,b.entryLoss-saved)/b.priced:0
- return b.n?Math.round(100*(b.hits/b.n)**8/(1+.1*cost)):null
+// mtt-report.py selected exponent 4 and zero additional cost weight.
+// Keep prize EV for drill priority. Six-event ROI was too noisy to forecast.
+function playScore(b){
+ return b.n?Math.round(100*(b.hits/b.n)**4):null
 }
 function seriesReadiness(records,practice,day){
  const bucket=()=>({n:0,hits:0,lost:0,credit:0,entryLoss:0,assumed:0,priced:0,prizeLoss:0,prizeLeaks:new Map(),leaks:new Map()})
