@@ -135,7 +135,10 @@ function loadRiver(){
   return empty
  }
 }
-let state=loadRiver(),g=state.game
+// A separate history snapshot can update the review cache without ever
+// resuming a table, advancing its clock or writing the active save.
+const rescoreOnly=typeof location!=='undefined'&&location.hash==='#rescore'
+let state=loadRiver(),g=rescoreOnly?null:state.game
 function showMenu(){
  const dialog=document.createElement('dialog')
  dialog.className='riverMenu'
@@ -188,6 +191,7 @@ function actionSaveJSON(){
  return append(rest,'"game":'+current+',"hands":'+handSnapshot.history)
 }
 function save(inHand=false){
+ if(rescoreOnly)return false
  if(!inHand){handSnapshot=undefined;turnBase=undefined}
  state.game=g
  if(writeBlocked)return false
@@ -225,6 +229,7 @@ function save(inHand=false){
  }
 }
 window.addEventListener?.('storage',event=>{
+ if(rescoreOnly)return
  if(event.key!=='river'&&event.key!=='riverTurn'&&event.key!==null)return
  if(storageChanged())staleSession()
 })
@@ -939,13 +944,17 @@ function recordSeriesResult(){
 function startRiver(){
  if(storageIssue)storageNotice(storageIssue)
  if(writeBlocked)dataView()
+ else if(rescoreOnly){
+  main.innerHTML='<section><h2>Recalculate tournament history</h2><div id="evTrends"></div></section>'
+  queueMicrotask(loadTournamentTraining)
+ }
  else page(typeof location!=='undefined'&&location.hash==='#friends'?8:typeof location!=='undefined'&&location.hash==='#history'?3:typeof location!=='undefined'&&location.hash==='#recordings'?6:0)
 }
 if(state.historyPages){
  main.textContent='Loading completed hands…'
  restorePages(state).then(()=>{
   expandNotebook(state)
-  if(storageChanged())staleSession()
+  if(!rescoreOnly&&storageChanged())staleSession()
  }).catch(()=>{
   writeBlocked=true
   storageIssue='Completed hands could not be opened. Your save is preserved. Reload to retry before resetting.'
@@ -1281,6 +1290,7 @@ function loadTournamentTraining(){
   const records=new Map(stored.filter(h=>h.source==='Friends').map(h=>[h.id,h]))
   const hands=state.hands.filter(h=>h.id&&h.bb>0&&(h.source==='Friends'||h.source==='Practice'&&h.tournament))
   const updates=[]
+  let rebuilt=0
   async function checkpoint(){
    if(!updates.length||writeBlocked)return
    const batch=updates.splice(0)
@@ -1294,6 +1304,8 @@ function loadTournamentTraining(){
     status.textContent='Analyzing tournament hands · '+(i+1)+' / '+hands.length
     await prepareDecisions(h)
     record=trainingHandSummary(h)
+    rebuilt++
+    if(rescoreOnly){decisionCache.delete(h);reviewJobs.delete(h)}
     updates.push(record)
    }else if(!record.stage){
     record={...record,...readinessContext(h)}
@@ -1307,7 +1319,18 @@ function loadTournamentTraining(){
   const missing=legacy.filter(h=>!records.has(h.id)).length
   if(missing)warning+=' '+missing+' older Friends hands need their original history. Reopen Friends review or import the export to include them.'
   trainingRecords=[...records.values()]
+  if(rescoreOnly){
+   const {total,patterns}=tournamentTrends(trainingRecords,'All')
+   const ready=seriesReadiness(trainingRecords,state.readinessLog,colomboDay())
+   const rows=patterns.slice(0,5).map(p=>'<li>'+safeText(p.label)+' · '+evNumber(p.loss)+' BB lost</li>').join('')
+   panel.innerHTML='<h3>Review complete · '+trainingRecords.length+' hands · '+rebuilt+' recalculated</h3>'+
+    '<p>'+total.n+' decisions · '+total.count+' clear mistakes · '+evNumber(total.loss)+' BB lost · '+total.skipped+' skipped</p>'+
+    '<p>Sri Lanka readiness · '+(ready.score==null?'Awaiting dated hands':ready.score+' / 100'+(ready.provisional?' · provisional':''))+'</p>'+
+    '<ol>'+rows+'</ol><p>'+safeText(warning)+'</p><p>Snapshot of saved hands. You can close this tab.</p>'
+   return
+  }
   drawTournamentTraining(panel,'All',warning)
+  drawReadiness()
   const select=$('campDay')
   if(select&&!$('campStart').disabled)showColombo(+select.value)
  })().catch(()=>{panel.innerHTML='<p>Could not load tournament trends. Reopen Training to retry.</p>'})
@@ -1375,7 +1398,7 @@ function drawTournamentTraining(panel,filter,warning){
  ${daily.length>7?'<details><summary>Earlier days</summary>'+daily.slice(7).map(dayRow).join('')+'</details>':''}
  ${undated?.n?'<p>Undated · '+undated.n+' decisions, '+bb(undated.loss)+' lost. Included in patterns and totals, excluded from daily comparisons.</p>':''}
  </div></div>`:'<p>No scored tournament decisions yet. Play solo or Friends, or import a completed hand archive under History.</p>'}
- <p class=note>${total.skipped?total.skipped+' decisions could not be scored. ':''}EV compares your action with the best tested option. Close estimates count toward volume but add no loss. Hold’em includes later bets and reraises. River uses offline GTOpen estimates for selected preflop spots and heads-up responses after the flop. Payout spots use ICM in BB equivalents. Small samples can swing widely. Days follow Colombo time.</p>
+ <p class=note>${total.skipped?total.skipped+' decisions could not be scored. ':''}EV compares your action with the best tested option. Close estimates count toward volume but add no loss. Hold’em includes later bets and reraises. River uses offline GTOpen estimates for selected preflop spots and heads-up or three-way responses after the flop. Payout spots use ICM in BB equivalents. Small samples can swing widely. Days follow Colombo time.</p>
  <details><summary>How this changes training</summary><p>New sessions prioritize mistakes repeated at least twice after practice when the loss rate is flat or higher, even after drill mastery. Lower rates across measured sources move a mistake behind other recurring losses. Each group ranks by total BB lost. Rates need 10 decisions on each side in the same source. Prep targets two patterns with two hands each. From travel day, focus on one hand for the top pattern. One overdue mastery check comes first, oldest due first. Get 8 of 10 right to schedule a check in three Colombo days. Miss it and rebuild with three consecutive correct answers and 8 of 10 overall. Each session also adds up to one original mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
  <p>Friends saves local EV summaries without names or private cards. Refresh after playing in another tab. On another device, export Friends hands and import them under History.</p></details>`
  panel.querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>drawTournamentTraining(panel,b.dataset.source,warning))
@@ -1436,7 +1459,7 @@ function practicePattern(panel,pattern,leave,record){
  <div class=patternRound></div><div class=patternStats></div>
  <details><summary>How scoring works</summary><p>Get 8 of the latest 10 decisions right to reach consistency. Only the first answer counts. You can keep going after reaching the target. Progress combines Solo and Friends for this mistake.</p>
  <p>Practice EV saved compares each answer with repeating the old action on the same simulated hand. Small and large sizing use the smallest and largest tested amounts. Other bets and raises use the smaller size. A worse choice subtracts EV. EV missed compares your answer with the best tested move.</p>
- <p>These are simulated big blinds, separate from tournament results. Hold’em drills simulate reraises and future bets. GTOpen provides preflop benchmarks and estimates how often opponents fold on similar heads-up boards. Close estimates are skipped. Any preflop free check is from the big blind.</p></details>`
+ <p>These are simulated big blinds, separate from tournament results. Hold’em drills simulate reraises and future bets. GTOpen provides preflop benchmarks and estimates how often opponents fold on similar heads-up and three-way boards. Close estimates are skipped. Any preflop free check is from the big blind.</p></details>`
  const find=id=>panel.querySelector('#'+id)
  const round=panel.querySelector('.patternRound'),stats=panel.querySelector('.patternStats')
  if(!record)find('exitPattern').onclick=leave

@@ -745,8 +745,8 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
  const rolls=new Float64Array(game.stacks.length*8),signals=[]
  const g={...game,hole:holes,[rolloutScores]:scores}
  holes[0]=hole
- const study=start>=3&&seats.length===1&&!icm&&(!hand.variant||hand.variant==='holdem')
- const response=study&&streetReference(game,0,seats[0],sum(game.paid),options(game).cost,hole,shownBand(hole,game.board),drawQuality(hole,game.board))
+ const study=start>=3&&seats.length<=2&&!icm&&(!hand.variant||hand.variant==='holdem')
+ const response=study&&streetReference(game,0,seats.find(j=>game.bet[j]===game.high),sum(game.paid),options(game).cost,hole,shownBand(hole,game.board),drawQuality(hole,game.board))
  let trial=0,calibrated=false
  const field=fieldEquity(game,hole,seats,trials,random,(pairs,mine,others,board)=>{
   scores[0]=mine
@@ -809,7 +809,7 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
      const strength=(band<0?.13:band===0?.38:made>=2?.88:.61)+drawValue*.2-penalty
      const width=read?.post||0
      continueHand=strength+.23*(draw-.5)>price+.045+(raises>1?.18:0)+(read?.fold||0)*.08
-     if(study&&cost&&raises===1&&i!==0&&!read?.fold&&!width){
+     if(study&&cost&&raises===1&&i!==0&&liveCount===seats.length&&!read?.fold&&!width){
       const ref=streetReference(g,i,0,pot,cost,h,band,drawValue)
       if(ref){
        calibrated=true
@@ -876,8 +876,34 @@ function benchmarkPreflop(game,hand,hole,moves,field){
  }
  return ref
 }
+function blendLine(ref,game,moves){
+ const matched=moves.find(m=>m.aggressive&&m.x+game.bet[0]===ref.target)
+ if(ref.raise!==null&&!matched)ref.raise=null
+ if(ref.raise===null&&ref.call===null)return
+ const shift=matched?(ref.raise*game.bb-matched.ev)*ref.weight:0
+ for(const move of moves){
+  if(move.fold)continue
+  const value=move.aggressive?(move===matched?ref.raise:null):ref.call
+  if(value!==null)move.ev+=ref.weight*(value*game.bb-move.ev)
+  else if(move.aggressive&&matched&&!ref.jam&&move.x<game.stacks[0]){
+   const ratio=(move.x+game.bet[0])/ref.target
+   if(ratio>=.8&&ratio<=1.3){move.ev+=shift;ref.nearby=true}
+  }
+ }
+ ref.targetBB=ref.target/game.bb
+ return ref
+}
 function benchmarkReason(ref){
  const bb=x=>(x>0?'+':'')+x.toFixed(2)
+ if(ref.line){
+  const action=ref.line.length?ref.line.join(' → ')+' → '+ref.to:ref.to+' first in'
+  const options=['fold 0']
+  if(ref.call!==null)options.push('call '+bb(ref.call))
+  if(ref.raise!==null)options.push((ref.jam?'jam':'raise to '+Number(ref.targetBB.toFixed(2))+' BB')+' '+bb(ref.raise))
+  return 'GTOpen offline · '+ref.n+' seats · '+ref.depth+' BB · '+(ref.icm?'ICM '+ref.payout.join('/')+' in BB equivalents':'chip EV')+
+   '. '+action+'. '+options.join(', ')+' BB. River weights these actions at '+Math.round(ref.weight*100)+'%. '+(ref.nearby?'Nearby raises keep simulated size differences. ':'')+'Missing actions use simulation.'+
+   (ref.n>=8?' This model restricts early cold calls and caps reraises.':'')
+ }
  const best=Math.max(0,ref.call,ref.raise)
  const alternative=Math.max(0,ref.call)
  const takeaway=ref.raise<alternative-.1?
@@ -903,11 +929,14 @@ function decisionEV(hand,index){
  const {cost,raise,min,max}=options(game),pot=sum(game.paid)
  const seats=game.order.filter(i=>i&&!game.out[i])
  if(!seats.length||!pot)return null
+ if(Array.isArray(hand.dealReads)&&hand.dealReads.length===game.stacks.length)game.dealReads=cleanReads(hand.dealReads)
+ const line=(!hand.variant||hand.variant==='holdem')&&lineReference(game,hole,hand.payoutSpot||hand.equityField)
  const moves=[]
  if(cost)moves.push({label:'Fold',x:0,fold:true})
  moves.push({label:cost?'Call '+cost:'Check',x:cost})
  if(raise){
   const targets=new Set(!multi&&!game.board.length&&game.high>game.bb?[3,3.7].map(f=>Math.min(max,Math.max(min,Math.round(game.high*f)))):[.4,.85].map(f=>Math.min(max,Math.max(min,game.high+Math.round((pot+cost)*f)))))
+  if(line?.target>=min&&line.target<=max)targets.add(line.target)
   if(event.a==='raise'||event.a==='bet')targets.add(event.to??event.x+game.bet[0])
   for(const target of targets){
    if(!Number.isInteger(target)||target<min||target>max)return null
@@ -919,7 +948,6 @@ function decisionEV(hand,index){
  const trials=multi?768:game.board.length===5?1024:!game.board.length&&game.high>game.bb?1536:512,rows=[]
  let seed=17653
  const random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296)
- if(Array.isArray(hand.dealReads)&&hand.dealReads.length===game.stacks.length)game.dealReads=cleanReads(hand.dealReads)
  let field
  if(!multi)field=rolloutEV(game,hand,hole,seats,moves,trials,random)
  else{
@@ -962,7 +990,7 @@ function decisionEV(hand,index){
   move.calledEV=folds<trials?calledNet/(trials-folds):null
  }
  }
- const benchmark=benchmarkPreflop(game,hand,hole,moves,field)
+ const benchmark=line&&line.icm===!!field.icm?blendLine(line,game,moves):benchmarkPreflop(game,hand,hole,moves,field)
  moves.sort((a,b)=>b.ev-a.ev)
  const best=moves[0],other=chosen===best?moves[1]:best
  const gap=Math.abs(chosen.ev-other.ev)
@@ -974,7 +1002,7 @@ function decisionEV(hand,index){
  }
  // Avoid grading a marginal offsuit bluff as a missed opportunity when
  // the independent tree strongly prefers a passive action.
- const conflict=!!(benchmark?.weight&&best.aggressive&&benchmark.raise+.15<Math.max(0,benchmark.call))
+ const conflict=!!(benchmark?.weight&&best.aggressive&&benchmark.raise!=null&&(!benchmark.line||benchmark.nearby||benchmark.target===best.x+game.bet[0])&&benchmark.raise+.15<Math.max(0,benchmark.call))
  const close=conflict||gap<=margin(chosen,other)
  const clearBest=!conflict&&best.ev-moves[1].ev>margin(best,moves[1])
  for(const move of moves)delete move.returns
@@ -1138,7 +1166,7 @@ function decisionReason(hand,index,model){
   ' · '+evNumber(model.effective/hand.bb)+' BB effective against the largest live stack · '+model.behind+' yet to act. ':''
  if(model.conflict)why='River and the offline reference disagree on raising. This decision is excluded from mistakes.'
  const study=model.response?' GTOpen offline · Against a '+model.response.amount+'% pot bet, similar hands in this position folded '+model.response.fold+'% of the time. This is a group average, not a target for this hand.':''
- const policy=model.calibrated?' River used GTOpen fold rates for similar heads-up boards in the simulation.':''
+ const policy=model.calibrated?' River used GTOpen fold rates for similar '+(model.opponents===2?'three-way':'heads-up')+' boards in the simulation.':''
  return setup+info+priceText+why+pressure+study+policy+(model.benchmark?' '+benchmarkReason(model.benchmark):'')
 }
 function decisionContext(hand,e){
@@ -1697,7 +1725,7 @@ function mistakeLabel(e,chosen,best){
    chosen.x?'Calling instead of raising':'Checking instead of betting'
   return streetName+' · '+leak
 }
-const reviewVersion=4
+const reviewVersion=5
 function trainingHandSummary(hand){
  const {all,mistakes}=rankedDecisions([hand])
  const source=hand.source==='Practice'?'Solo':'Friends'
