@@ -1233,9 +1233,9 @@ html[data-theme=light] header{background:#fffdf7;border-color:#d7ded4}
 .patternDots .miss{background:#ffbf9e;color:#622100}
 .patternFelt{border:2px solid #97794d;border-radius:18px;background:radial-gradient(ellipse at 30% 30%,#16584d,#0a2227);padding:16px;color:#fff}
 .patternFelt p{margin-bottom:0}
-#patternRound .patternFelt :is(h3,p,small){color:#fff}
+.patternRound .patternFelt :is(h3,p,small){color:#fff}
 .patternFelt h3{margin:4px 0 12px}
 .patternHistory{font-size:14px;border-left:2px solid var(--edge);padding-left:10px}
-#patternRound .evCards{flex-wrap:wrap}
-#patternRound .row{flex-wrap:wrap}
-#patternAnswer{margin-top:14px}
+.patternRound .evCards{flex-wrap:wrap}
+.patternRound .row{flex-wrap:wrap}
+.patternAnswer{margin-top:14px}

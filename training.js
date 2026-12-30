@@ -1594,3 +1594,27 @@ function patternResult(previous,spot,choice){
   saved:(previous?.saved||0)+saved,lost:(previous?.lost||0)+lost,
   lastHole:hand.hole.slice().sort().join(''),streak:hit?(previous?.streak||0)+1:0}
 }
+
+function patternMastered(score){
+ return score?.recent?.length>=10&&sum(score.recent.slice(-10))>=8&&!score.rebuilding
+}
+function schedulePattern(score,updated,today){
+ // Older scores have no dates. Give those mastered patterns a check right away.
+ const due=patternMastered(score)&&(score.due??today)<=today
+ const rebuilding=(score?.rebuilding||due&&!updated.streak)&&updated.streak<3
+ const result={...updated,rebuilding:!!rebuilding}
+ if(patternMastered(result))result.due=due||!patternMastered(score)?today+3:score.due
+ return result
+}
+function dailyPatterns(records,scores={},today){
+ const {patterns}=tournamentTrends(records)
+ const active=patterns.filter(p=>p.count>=2&&!patternMastered(scores[p.label])).slice(0,2)
+ const checks=patterns.filter(p=>patternMastered(scores[p.label])&&(scores[p.label].due??today)<=today)
+ checks.sort((a,b)=>(scores[a.label].due??today)-(scores[b.label].due??today))
+ // Store just the action templates, so resuming never requires tournament history.
+ function drill(p,check){
+  const examples=p.examples.slice(0,4).map(({chosen,best})=>({chosen,best}))
+  return {label:p.label,loss:p.loss,examples,check}
+ }
+ return [...checks.slice(0,1).map(p=>drill(p,true)),...active.flatMap(p=>[drill(p,false),drill(p,false)])]
+}

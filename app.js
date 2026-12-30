@@ -1051,6 +1051,14 @@ const colomboDays=[
 function colomboDay(now=Date.now()){
  return Math.floor((now+330*60000-colomboStart)/86400000)
 }
+function campDrills(session){
+ return session?session.drills||[]:dailyPatterns(trainingRecords,state.patternScores,colomboDay())
+}
+function drillPreview(drills){
+ if(!drills.length)return ''
+ return '<p><b>Personal practice · '+drills.length+' hands</b></p>'+drills.map((d,i)=>i&&d.label===drills[i-1].label?'':
+  '<p><b>'+(d.check?'Mastery check':'2 hands')+'</b> · '+safeText(d.label)+'<br>'+evNumber(d.loss)+' BB lost in tournaments</p>').join('')
+}
 function showColombo(day){
  const today=colomboDay(),root=$('colombo')
  const date=i=>new Date(colomboStart+i*86400000).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'})
@@ -1058,8 +1066,8 @@ function showColombo(day){
  if(day==null)day=Math.min(19,Math.max(0,today))
  const [name,minutes,task]=colomboDays[day]
  const session=state.campSessions?.[day],reviews=session?.review||campReviews(day)
- const count=campHands[day],progress=session?session.answers.length+session.played:0
- const steps=reviews.length+2+count
+ const drills=campDrills(session),count=campHands[day],progress=session?session.answers.length+session.played+(session.drillDone||0):0
+ const steps=reviews.length+2+count+drills.length
  const phase=today<0?'Starts 29 Dec':today===12?'1 day to go':today<13?(13-today)+' days to go':today<=19?'Festival week':'Completed calendar'
  const total=Array.from({length:13},(_,i)=>done.includes(i)).filter(Boolean).length
  root.innerHTML=`<div class=campHero data-finish=sapphire><i class=stone aria-hidden=true></i><small>COLOMBO · 11–17 JAN 2027</small>
@@ -1074,7 +1082,8 @@ function showColombo(day){
  <p>${task}</p>
  <div class=row>${btn('Open table','page(0)')}${btn('Review tournament','tournamentReview()')}</div>
  <div class=campQuestion id=campPreview><small>Guided session · ${progress} / ${steps} steps</small>
- <h3>${session?.finished?'Session complete':reviews.length?'Start with your mistakes':'Warm up and apply'}</h3>
+ <h3>${session?.finished?'Session complete':drills.length||reviews.length?'Start with your mistakes':'Warm up and apply'}</h3>
+ ${drillPreview(drills)}
  <p>${reviews.length?reviews.length+' mistake retries · ':''}Warm-up question · ${count?count+' hands with instant feedback · ':''}Final scenario</p>
  <progress value=${progress} max=${steps} aria-label="Daily progress"></progress>
  <p>${reviews.some(q=>q[5])?'Tournament practice · '+reviews.filter(q=>q[5]).map(q=>safeText(q[0].split(' · ')[0])).join(' · '):''}</p>
@@ -1152,24 +1161,25 @@ function saveCamp(day,session){
 }
 function campSteps(day,session){
  const count=campHands[day]
- return session.review.length+2+count
+ return session.review.length+2+count+campDrills(session).length
 }
 function campSummary(session){
- return session.correct+' / '+session.answers.length+' correct · '+session.played+' hands · '+session.errors+' clear chip EV misses'
+ return (session.drillDone?'Personal practice · '+session.drillHits+' / '+session.drillDone+' correct · '+evSigned(session.drillSaved)+' BB saved · ':'')+session.correct+' / '+session.answers.length+' correct · '+session.played+' hands · '+session.errors+' clear chip EV misses'
 }
 function startCamp(day){
  let session=state.campSessions?.[day]
  if(!session){
-  session={review:campReviews(day),answers:[],missed:[],correct:0,played:0,errors:0}
+  session={drills:campDrills(),drillDone:0,drillHits:0,drillSaved:0,review:campReviews(day),answers:[],missed:[],correct:0,played:0,errors:0}
   if(!saveCamp(day,session))return
  }
  const root=$('colombo'),[name,,,q,choices,key,why]=colomboDays[day]
  const questions=[...session.review,[q,choices,key,why],campCases[day]]
  const total=campSteps(day,session),count=campHands[day]
- const progress=session.answers.length+session.played
+ const progress=session.answers.length+session.played+(session.drillDone||0)
+ const drill=session.drills?.[session.drillDone]
  const i=session.answers.length-(session.feedback?1:0)
  const playing=!session.feedback&&i===questions.length-1&&session.played<count
- const stage=playing?'Table practice':i<session.review.length?session.review[i][5]?'Tournament retry':'Review a previous mistake':i===session.review.length?'Warm-up':'Apply what you learned'
+ const stage=drill?drill.check?'Mastery check':'High EV loss practice':playing?'Table practice':i<session.review.length?session.review[i][5]?'Tournament retry':'Review a previous mistake':i===session.review.length?'Warm-up':'Apply what you learned'
  root.innerHTML=`<div class=campHero data-finish=sapphire><small>${session.finished?'SESSION COMPLETE':stage}</small>
  <h2>${name}</h2><div id=campCount>${progress} / ${total} steps complete</div>
  <progress id=campMeter value=${progress} max=${total} aria-label="Session progress"></progress></div>
@@ -1178,6 +1188,16 @@ function startCamp(day){
  root.scrollIntoView({block:'start'})
  $('campPause').onclick=()=>showColombo(day)
  const work=$('campWork')
+ if(drill){
+  practicePattern(work,drill,()=>startCamp(day),(right,delta)=>{
+   const updated={...session,drillDone:session.drillDone+1,drillHits:session.drillHits+Number(right),drillSaved:session.drillSaved+delta}
+   if(!saveCamp(day,updated))return false
+   $('campCount').textContent=(progress+1)+' / '+total+' steps complete'
+   $('campMeter').value=progress+1
+   return true
+  })
+  return
+ }
  if(playing){
   const spot=campTable(day)
   work.innerHTML=`<p>Hand ${session.played+1} of ${count} · ${spot[0]} · 1 BB = 100 chips</p>
@@ -1232,7 +1252,7 @@ function startCamp(day){
 function campNext(day){
  if(day===19)return '<p>Festival complete. Use Tournament review to keep working on your toughest spots.</p>'
  const next=state.campSessions?.[day+1],reviews=next?.review||campReviews(day+1)
- return '<p>Next session · '+colomboDays[day+1][0]+'. '+(reviews.length?'Starts with '+reviews.length+' mistake'+(reviews.length===1?'':'s')+' to retry.':'No extra retries scheduled.')+'</p>'+btn('View next session','showColombo('+(day+1)+')')
+ return drillPreview(campDrills(next))+'<p>Next session · '+colomboDays[day+1][0]+'. '+(reviews.length?'Includes '+reviews.length+' mistake'+(reviews.length===1?'':'s')+' to retry.':'No extra retries scheduled.')+'</p>'+btn('View next session','showColombo('+(day+1)+')')
 }
 
 // Reuse the EV worker and index once per hand. Imported Friends exports
@@ -1318,13 +1338,14 @@ function drawTournamentTraining(panel,filter,warning){
  ${undated?.n?'<p>Undated · '+undated.n+' decisions, '+bb(undated.loss)+' lost. Included in patterns and totals, excluded from daily comparisons.</p>':''}
  </div></div>`:'<p>No scored tournament decisions yet. Play solo or Friends, or import a completed hand archive under History.</p>'}
  <p class=note>${total.skipped?total.skipped+' decisions could not be scored. ':''}Chip EV compares your action with the best tested option. Close estimates count toward volume but add no loss. Payout pressure and later bets are excluded. Small samples can swing widely. Days follow Colombo time.</p>
- <details><summary>How this changes training</summary><p>Each new session adds up to one mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
+ <details><summary>How this changes training</summary><p>New sessions target the two largest recurring losses across Solo and Friends with two fresh hands each. One overdue mastery check comes first, oldest due first. Get 8 of 10 right to schedule a check in three Colombo days. Miss it and rebuild with three consecutive correct answers and 8 of 10 overall. Each session also adds up to one original mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
  <p>Friends saves local EV summaries without names or private cards. Refresh after playing in another tab. On another device, export Friends hands and import them under History.</p></details>`
  panel.querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>drawTournamentTraining(panel,b.dataset.source,warning))
  panel.querySelectorAll('[data-pattern]').forEach(button=>button.onclick=()=>{
   const pattern=patterns[+button.dataset.pattern]
   practicePattern(panel,pattern,()=>{
    drawTournamentTraining(panel,filter,warning)
+   if($('campDay'))showColombo(+$('campDay').value)
    const back=panel.querySelector('[data-pattern="'+button.dataset.pattern+'"]')
    back.closest('details').open=true
    back.focus()
@@ -1332,13 +1353,16 @@ function drawTournamentTraining(panel,filter,warning){
   })
  })
  $('trendReload').onclick=loadTournamentTraining
+ $('trendReload').addEventListener('practiceupdated',()=>drawTournamentTraining(panel,filter,warning))
 }
 
 function patternProgress(score){
  if(!score?.n)return '<p>Build consistency · Get 8 of the last 10 decisions right.</p>'
- const last=score.recent.slice(-10),right=sum(last),consistent=last.length===10&&right>=8
+ const last=score.recent.slice(-10),right=sum(last),consistent=patternMastered(score)
+ const wait=(score.due??colomboDay())-colomboDay()
+ const status=consistent?(wait>0?'Mastery check in '+wait+' day'+(wait===1?'':'s'):'Mastery check due'):score.rebuilding?'Rebuild · Get 3 in a row and 8 / 10':''
  const prior=score.recent.length===20?' · Previous 10 · '+sum(score.recent.slice(0,10))+' / 10':''
- return `<div class=patternProgress><b>${consistent?'Consistent':'Target 8 / 10'} · Latest ${right} / ${last.length}</b>${prior}
+ return `<div class=patternProgress><b>${consistent?'Consistent':'Target 8 / 10'} · Latest ${right} / ${last.length}</b>${prior}${status?'<p>'+status+'</p>':''}
  <div class=patternDots aria-hidden=true>${Array.from({length:10},(_,i)=>i>=last.length?'<i>·</i>':last[i]?'<i class=hit>✓</i>':'<i class=miss>×</i>').join('')}</div>
  <p>${score.hits} / ${score.n} correct overall · Streak ${score.streak}</p>
  <b>Practice EV saved · ${evSigned(score.saved)} BB</b><br>
@@ -1367,16 +1391,17 @@ async function nextPatternSpot(pattern,score,active){
  }
  return fallback
 }
-function practicePattern(panel,pattern,leave){
+function practicePattern(panel,pattern,leave,record){
  const label=pattern.label
- panel.innerHTML=`<div class="row spread"><h2>Practice a mistake</h2><button id=exitPattern>Back to progress</button></div>
+ panel.innerHTML=`${record?'<b>'+evNumber(pattern.loss)+' BB lost in tournaments · '+(pattern.check?'Retention test':'Targeted hand')+'</b>':'<div class="row spread"><h2>Practice a mistake</h2><button id=exitPattern>Back to progress</button></div>'}
  <div class=evLead><small>6-MAX HOLD’EM · CHIP EV</small><h3>${safeText(label)}</h3></div>
- <div id=patternRound></div><div id=patternStats></div>
+ <div class=patternRound></div><div class=patternStats></div>
  <details><summary>How scoring works</summary><p>Get 8 of the latest 10 decisions right to reach consistency. Only the first answer counts. You can keep going after reaching the target. Progress combines Solo and Friends for this mistake.</p>
  <p>Practice EV saved compares each answer with repeating the old action on the same simulated hand. Small and large sizing use the smallest and largest tested amounts. Other bets and raises use the smaller size. A worse choice subtracts EV. EV missed compares your answer with the best tested move.</p>
  <p>These are simulated big blinds, separate from tournament results. Estimates assume no further bets, reraises or payout pressure. Close estimates are skipped. Any preflop free check is from the big blind.</p></details>`
- const round=$('patternRound'),stats=$('patternStats')
- $('exitPattern').onclick=leave
+ const find=id=>panel.querySelector('#'+id)
+ const round=panel.querySelector('.patternRound'),stats=panel.querySelector('.patternStats')
+ if(!record)find('exitPattern').onclick=leave
  async function next(){
   const score=state.patternScores?.[label]
   stats.innerHTML=patternProgress(score)
@@ -1402,30 +1427,37 @@ function practicePattern(panel,pattern,leave){
    <p class=note>Blinds 10 / 20 · All amounts in chips · Folds omitted</p>
    <div class=patternHistory>${log}</div>
    <h3>What would you do?</h3><div class=row>${moves.map((m,i)=>'<button data-answer='+i+'>'+m.label+'</button>').join('')}</div>
-   <div id=patternAnswer role=status></div>`
+   <div class=patternAnswer id=${record?'dailyAnswer':'patternAnswer'} role=status></div>`
   const answers=round.querySelectorAll('[data-answer]')
   let graded=false
   answers.forEach((button,i)=>button.onclick=()=>{
    if(graded)return
    graded=true
-   const choice=moves[i],right=choice===model.best,updated=patternResult(score,spot,choice)
+   const score=state.patternScores?.[label]
+   const choice=moves[i],right=choice===model.best,updated=schedulePattern(score,patternResult(score,spot,choice),colomboDay())
    const previous=state.patternScores
    state.patternScores={...previous,[label]:updated}
-   const saved=save()
+   const delta=(choice.ev-base.ev)/hand.bb
+   const saved=record?record(right,delta):save()
    if(!saved)state.patternScores=previous
    answers.forEach((b,k)=>{b.disabled=true;b.classList.toggle('primary',k===i)})
    stats.innerHTML=patternProgress(saved?updated:score)
-   const answer=$('patternAnswer')
-   const delta=(choice.ev-base.ev)/hand.bb
+   const answer=round.querySelector('.patternAnswer')
    answer.innerHTML=`<div class=decisionEV><h3>${right?'Correct · '+choice.label:'Best tested · '+model.best.label}</h3>
     <p>You chose ${choice.label} · ${evSigned(choice.ev)} chips EV. ${right?'':'Best move · '+evSigned(model.best.ev)+' chips EV.'}</p>
     <p><b>${evNumber(Math.abs(delta))} BB ${delta<0?"lost":"saved"} vs ${base.label}</b> · ${evNumber((model.best.ev-choice.ev)/hand.bb)} BB missed</p>
     <p>${safeText(decisionReason(hand,index,{...model,chosen:choice,close:false}))}</p>
     <details><summary>Compare all actions</summary>${moves.map(m=>'<p>'+m.label+' · '+evSigned(m.ev)+' chips EV</p>').join('')}</details></div>
     ${saved?'':'<p>Progress could not be saved.</p>'}
-    <div class=row><button id=dealAnother class=primary>Next hand →</button><button id=finishPattern>Finish practice</button></div>`
-   $('dealAnother').onclick=next
-   $('finishPattern').onclick=leave
+    ${record?'<button id=drillContinue class=primary>'+(saved?'Continue →':'Retry hand')+'</button>':'<div class=row><button id=dealAnother class=primary>Next hand →</button><button id=finishPattern>Finish practice</button></div>'}`
+   if(record){
+    find('drillContinue').onclick=leave
+    if(saved)$('trendReload')?.dispatchEvent(new Event('practiceupdated'))
+   }
+   else{
+    find('dealAnother').onclick=next
+    find('finishPattern').onclick=leave
+   }
    answer.scrollIntoView({block:'nearest'})
   })
  }
