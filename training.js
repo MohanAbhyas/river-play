@@ -740,16 +740,26 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
  const behind=seats.filter(i=>game.acted[i]===null&&game.stacks[i]).length
  const effective=Math.min(game.stacks[0]+game.bet[0],Math.max(...seats.map(i=>game.stacks[i]+game.bet[i])))
  const previous=game.events.filter(e=>e.a==='raise'&&e.b.length===start).length
- const actions=moves.map(m=>({...m,returns:[],folds:0,reraises:0,later:0,chips:0,continued:0}))
+ const actions=moves.map(m=>({...m,returns:new Float64Array(trials),folds:0,reraises:0,later:0,chips:0,continued:0}))
+ const holes=game.hole.slice(),scores=game.stacks.map(()=>0)
+ const rolls=new Float64Array(game.stacks.length*8),signals=[]
+ const g={...game,hole:holes,[rolloutScores]:scores}
+ holes[0]=hole
+ const study=start>=3&&seats.length===1&&!icm&&(!hand.variant||hand.variant==='holdem')
+ const response=study&&streetReference(game,0,seats[0],sum(game.paid),options(game).cost,hole,shownBand(hole,game.board),drawQuality(hole,game.board))
+ let trial=0,calibrated=false
  const field=fieldEquity(game,hole,seats,trials,random,(pairs,mine,others,board)=>{
-  const holes=game.hole.slice()
-  holes[0]=hole
-  seats.forEach((seat,k)=>holes[seat]=pairs[k])
-  const signals=[],rolls=Array.from({length:game.stacks.length*8},random)
+  scores[0]=mine
+  seats.forEach((seat,k)=>{holes[seat]=pairs[k];scores[seat]=others[k]})
+  signals.length=0
+  for(let k=0;k<rolls.length;k++)rolls[k]=random()
   let reference
   function simulate(move){
-   const g={...game,hole:holes,d:board.slice(start),board:game.board.slice(),events:game.events.slice(),
-    paid:game.paid.slice(),out:game.out.slice(),acted:game.acted.slice(),bet:game.bet.slice(),stacks:game.stacks.slice()}
+   // The event log stays read-only. Reset every mutable betting field.
+   g.actor=game.actor;g.high=game.high;g.min=game.min;g.done=false;g.finished=false
+   g.d=board.slice(start);g.board=game.board.slice()
+   g.paid=game.paid.slice();g.out=game.out.slice();g.acted=game.acted.slice()
+   g.bet=game.bet.slice();g.stacks=game.stacks.slice()
    let street=start,raises=previous+Number(!!move.aggressive),extra=0
    let opposed=false,reraised=false,later=false
    act(g,move.fold?'fold':move.aggressive?'raise':'call',game.bet[0]+move.x)
@@ -758,9 +768,13 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
     if(street!==g.board.length){street=g.board.length;raises=0;extra=0}
     const i=g.actor,h=holes[i],{cost,min,max,raise}=options(g)
     const pot=sum(g.paid),price=cost/(pot+cost),pos=g.order.indexOf(i)
-    const live=g.order.filter(j=>!g.out[j]&&j!==i)
-    const behind=live.filter(j=>g.acted[j]===null&&g.stacks[j]).length
-    const eff=Math.min(max,Math.max(...live.map(j=>g.stacks[j]+g.bet[j])))
+    let liveCount=0,behind=0,largest=0
+    for(const j of g.order)if(j!==i&&!g.out[j]){
+     liveCount++
+     if(g.acted[j]===null&&g.stacks[j])behind++
+     largest=Math.max(largest,g.stacks[j]+g.bet[j])
+    }
+    const eff=Math.min(max,largest)
     const key=i*8+(!street?0:(street-2)*2)
     const draw=rolls[key+Number(cost>0)]
     const read=game.dealReads?.[i]
@@ -785,17 +799,25 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
      if(target>eff*.42)target=eff
     }else{
      if(!signals[key]){
-      const band=shownBand(h,g.board)
       const made=Math.floor(score(h.concat(g.board))/15**5)
+      const band=shownBand(h,g.board,undefined,made)
       const drawValue=drawQuality(h,g.board)
       signals[key]={band,made,drawValue}
      }
      const {band,made,drawValue}=signals[key]
-     const penalty=(live.length-1)*.075
+     const penalty=(liveCount-1)*.075
      const strength=(band<0?.13:band===0?.38:made>=2?.88:.61)+drawValue*.2-penalty
      const width=read?.post||0
      continueHand=strength+.23*(draw-.5)>price+.045+(raises>1?.18:0)+(read?.fold||0)*.08
-     const bluff=(.11+.18*drawValue+width*.08)/live.length
+     if(study&&cost&&raises===1&&i!==0&&!read?.fold&&!width){
+      const ref=streetReference(g,i,0,pot,cost,h,band,drawValue)
+      if(ref){
+       calibrated=true
+       const threshold=(price+.045-strength)/.23+.5
+       continueHand=draw>.75*Math.max(0,Math.min(1,threshold))+.25*ref.fold/100
+      }
+     }
+     const bluff=(.11+.18*drawValue+width*.08)/liveCount
      attack=cost?band===1&&made>=2&&draw<.55||drawValue>=1&&draw<.12:
       strength>.5&&draw<.65+width*.1||band<0&&draw<bluff
      target=g.high+(pot+cost)*(street===5?.72:.55)
@@ -814,17 +836,15 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
    const chips=g.stacks[0]-game.stacks[0]
    if(icm&&move===actions[0])reference=icm.at(g.stacks)
    const value=icm?(icm.at(g.stacks)-reference)*icm.scale:chips
-   move.returns.push(value)
+   move.returns[trial]=value
    move.chips+=chips
    if(!opposed&&move.aggressive)move.folds++
    else move.continued+=value
    move.reraises+=Number(reraised)
    move.later+=Number(later)
   }
-  for(const m of actions){
-   if(m.fold&&!icm)m.returns.push(0)
-   else simulate(m)
-  }
+  for(const m of actions)if(!m.fold||icm)simulate(m)
+  trial++
  })
  for(let i=0;i<moves.length;i++){
   const a=actions[i]
@@ -832,7 +852,7 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
    foldRate:a.folds/trials,raiseRate:a.reraises/trials,futureRate:a.later/trials,
    calledEV:a.folds===trials?null:a.continued/(trials-a.folds)})
  }
- return {behind,effective,opener:first?.i,equity:field.equity,icm:icm?.remaining,scale:icm?.scale}
+ return {calibrated,response,behind,effective,opener:first?.i,equity:field.equity,icm:icm?.remaining,scale:icm?.scale}
 }
 
 // Anchor the call and the 3x raise to the offline chip-EV tree. Preserve
@@ -840,12 +860,12 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
 // utility, all-ins or a materially different recorded size with chip EV.
 function benchmarkPreflop(game,hand,hole,moves,field){
  if(hand.variant&&hand.variant!=='holdem'||!moves.some(m=>m.aggressive))return
- const ref=preflopReference(game,hole)
+ const ref=preflopReference(game,hole,field.icm?(hand.payoutSpot||hand.equityField):null)
  if(!ref)return
  const multiple=m=>(m.x+game.bet[0])/game.high
  const raises=moves.filter(m=>m.aggressive)
  const base=raises.find(m=>Math.abs(multiple(m)-3)<.001)
- if(field.icm||!base||raises.some(m=>multiple(m)<2.5||multiple(m)>4||m.x>=game.stacks[0])){
+ if(!!field.icm!==ref.icm||!base||raises.some(m=>multiple(m)<2.5||multiple(m)>4||m.x>=game.stacks[0])){
   ref.weight=0
   return ref
  }
@@ -864,9 +884,9 @@ function benchmarkReason(ref){
   (ref.call>0?'Calling':'Folding')+' beats the 3-bet by '+(alternative-ref.raise).toFixed(2)+' BB.':
   ref.raise>alternative+.1?'The 3-bet earns '+(best-alternative).toFixed(2)+' BB more than the best passive line.':
   'The 3-bet is close to the best passive line.'
- return 'GTOpen offline · '+(ref.exact?'matching':'nearby')+' five-handed chip EV model · '+ref.depth+' BB, '+
-  (ref.bba?'big blind ante':'no ante')+'. '+ref.from+' opens 2.2 BB, '+ref.to+' responds. Fold 0 BB, call '+
-  bb(ref.call)+' BB, 3-bet to 6.6 BB '+bb(ref.raise)+' BB. '+takeaway+
+ return 'GTOpen offline · '+(ref.exact?'matching':'nearby')+' '+ref.n+'-handed '+(ref.icm?'ICM (50/30/20, BB equivalent)':'chip EV')+' model · '+ref.depth+' BB, '+
+  (ref.bba?'big blind ante':'no ante')+'. '+ref.from+' opens '+ref.open+' BB, '+ref.to+' responds. Fold 0 BB, call '+
+  bb(ref.call)+' BB, 3-bet to '+Number((3*ref.open).toFixed(2))+' BB '+bb(ref.raise)+' BB. '+takeaway+
   (ref.weight?' River weights this reference at '+Math.round(ref.weight*100)+'% for calls and the 3× raise, then simulates size differences.':' Comparison only. River grades this spot separately.')
 }
 
@@ -947,7 +967,11 @@ function decisionEV(hand,index){
  const best=moves[0],other=chosen===best?moves[1]:best
  const gap=Math.abs(chosen.ev-other.ev)
  // A quiz must distinguish the top two even if the original choice ranked last.
- const margin=(a,b)=>Math.max(2*Math.sqrt(sum(a.returns.map((v,i)=>(v-b.returns[i])**2))/trials/trials),pot*.02)
+ const margin=(a,b)=>{
+  let square=0
+  for(let i=0;i<trials;i++)square+=(a.returns[i]-b.returns[i])**2
+  return Math.max(2*Math.sqrt(square)/trials,pot*.02)
+ }
  // Avoid grading a marginal offsuit bluff as a missed opportunity when
  // the independent tree strongly prefers a passive action.
  const conflict=!!(benchmark?.weight&&best.aggressive&&benchmark.raise+.15<Math.max(0,benchmark.call))
@@ -955,7 +979,7 @@ function decisionEV(hand,index){
  const clearBest=!conflict&&best.ev-moves[1].ev>margin(best,moves[1])
  for(const move of moves)delete move.returns
  const price=cost&&seats.length===1?cost/(botCallPot(game,0,cost)+cost):null
- const result={benchmark,conflict,moves,best,chosen,close,clearBest,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,rollout:!multi,assumption:game.practiceAssumption}
+ const result={calibrated:field.calibrated,response:field.response,benchmark,conflict,moves,best,chosen,close,clearBest,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,rollout:!multi,assumption:game.practiceAssumption}
  if(!cached)decisionCache.set(hand,new Map())
  decisionCache.get(hand).set(index,result)
  return result
@@ -1113,7 +1137,9 @@ function decisionReason(hand,index,model){
   position(hand.order,0)+(model.opener!=null&&model.opener!==0?' facing a '+position(hand.order,model.opener)+' open':'')+
   ' · '+evNumber(model.effective/hand.bb)+' BB effective against the largest live stack · '+model.behind+' yet to act. ':''
  if(model.conflict)why='River and the offline reference disagree on raising. This decision is excluded from mistakes.'
- return setup+info+priceText+why+pressure+(model.benchmark?' '+benchmarkReason(model.benchmark):'')
+ const study=model.response?' GTOpen offline · Against a '+model.response.amount+'% pot bet, similar hands in this position folded '+model.response.fold+'% of the time. This is a group average, not a target for this hand.':''
+ const policy=model.calibrated?' River used GTOpen fold rates for similar heads-up boards in the simulation.':''
+ return setup+info+priceText+why+pressure+study+policy+(model.benchmark?' '+benchmarkReason(model.benchmark):'')
 }
 function decisionContext(hand,e){
  const stack=Number.isFinite(e.stack)&&hand.bb>0?' · Stack '+evNumber(e.stack/hand.bb)+' BB':''
@@ -1671,7 +1697,7 @@ function mistakeLabel(e,chosen,best){
    chosen.x?'Calling instead of raising':'Checking instead of betting'
   return streetName+' · '+leak
 }
-const reviewVersion=3
+const reviewVersion=4
 function trainingHandSummary(hand){
  const {all,mistakes}=rankedDecisions([hand])
  const source=hand.source==='Practice'?'Solo':'Friends'
@@ -1765,16 +1791,16 @@ function patternDeal(pattern,number){
  const sizing=leak.startsWith('Betting too')
  const pick=a=>a[Math.floor(Math.random()*a.length)]
  const facingOpen=!size&&!free&&!sizing
- const depths=pattern.depths||(facingOpen?[40,20,80,35,24,55,16]:[24,55,16,80,35,45,20])
+ const depths=pattern.depths||(facingOpen?[40,20,80,30,60,15,40]:[24,55,16,80,35,45,20])
  const depth=depths[number%depths.length]
  const hero=!size&&free?2:[0,2,5,1][number%4]
  const game=tournament(depth,0,6),start=game.stacks.slice()
  game.button=(11-hero)%6
- const study=facingOpen&&number%7<3
- deal(game,20,study&&number%2===0?'bba':0)
+ const study=facingOpen&&number%7!==6
+ deal(game,20,study&&[0,2,3,5].includes(number%7)?'bba':0)
  const villainPos=study?(hero===5?4:hero===2?pick([0,1]):pick([4,5])):hero===5?pick([3,4]):hero===0?pick([3,4,5]):pick([3,4,5,0])
  const villain=game.order[villainPos]
- const open=study?44:pick([40,45,50,60])
+ const open=study?[47,44,44,42,50,40][number%7]:pick([40,45,50,60])
  const targetCall=leak.endsWith('of calling')
  const shove=!study&&!free&&!sizing&&(targetCall||leak==='Calling instead of folding')&&Math.random()<.4
  // The opener acts before us. When defending the big blind the action closes.
@@ -1791,7 +1817,7 @@ function patternDeal(pattern,number){
    if(game.actor!==0)act(game,'call')
   }else{
    if(game.actor===0)act(game,'call')
-   const bet=shove?options(game).max:Math.round(sum(game.paid)*pick([.33,.5,.75,1,1.25]))
+   const bet=shove?options(game).max:Math.round(sum(game.paid)*pick(number%2?[.33,.5,.75,1,1.25]:[.5,.75]))
    act(game,'raise',bet)
   }
  }
