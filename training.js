@@ -702,6 +702,19 @@ function tournamentModel(hand){
  const away=Array(left-n).fill(Math.max(1,Math.round(sum(hand.start)/n)))
  return {...hand,equityField:{prizes,away},standard:true}
 }
+// Gauss–Legendre nodes on [0,1], with cubic spacing for short stacks.
+// Include the change-of-variable derivative in the integration weights.
+const icmNodes=Array.from({length:32},(_,k)=>{
+ let z=Math.cos(Math.PI*(k+.75)/32.5),d
+ for(let step=0;step<8;step++){
+  let prev=0,y=1
+  for(let n=1;n<=32;n++)[prev,y]=[y,((2*n-1)*z*y-(n-1)*prev)/n]
+  d=32*(prev-z*y)/(1-z*z)
+  z-=y/d
+ }
+ const u=(1+z)/2
+ return {log:Math.log1p(-(u**3)),weight:3*u*u/((1-z*z)*d*d)}
+})
 function reviewUtility(game,hand){
  const p=hand.payoutSpot||hand.equityField
  if(!p||!Array.isArray(p.prizes)||p.prizes.length<1||p.prizes.length>15||
@@ -735,15 +748,14 @@ function reviewUtility(game,hand){
    for(let k=0;k<32;k++){
     dist.fill(0);dist[0]=1
     // Cluster nodes near first place for short stacks in large fields.
-    const u=(k+.5)/32
-    const time=Math.log1p(-u*u*u)/hero
+    const time=icmNodes[k].log/hero
     for(const x of others)if(x){
      const behind=Math.exp(time*x)
      for(let j=dist.length-1;j>0;j--)dist[j]=dist[j]*behind+dist[j-1]*(1-behind)
      dist[0]*=behind
     }
     for(let j=0;j<dist.length;j++){
-     const mass=dist[j]*3*u*u/32
+     const mass=dist[j]*icmNodes[k].weight
      value+=mass*p.prizes[j];itm+=mass
     }
    }
@@ -1835,7 +1847,7 @@ function mistakeLabel(e,chosen,best){
    chosen.x?'Calling instead of raising':'Checking instead of betting'
   return streetName+' · '+leak
 }
-const reviewVersion=10
+const reviewVersion=11
 function tournamentDates(ledger,now=Date.now()){
  const dates=new Map()
  const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=now+60000
@@ -1906,9 +1918,9 @@ function tournamentTrends(records,filter='All'){
   for(const row of hand.rows){
    const spot={...row,source:hand.source,played:hand.played,day}
    spots.push(spot)
-   if(!groups.has(row.label))groups.set(row.label,{label:row.label,loss:0,prizeLoss:0,count:0,examples:[]})
+   if(!groups.has(row.label))groups.set(row.label,{label:row.label,loss:0,prizeLoss:0,entryLoss:0,count:0,examples:[]})
    const group=groups.get(row.label)
-   group.loss+=row.loss;group.prizeLoss+=row.prizeLoss||0;group.count++;group.examples.push(spot)
+   group.entryLoss+=row.entryLoss||0;group.loss+=row.loss;group.prizeLoss+=row.prizeLoss||0;group.count++;group.examples.push(spot)
   }
  }
  const daily=[...days].filter(([date,d])=>date&&d.n).sort(([a],[b])=>b.localeCompare(a))
@@ -2063,13 +2075,13 @@ function dailyPatterns(records,scores={},today,day=today){
    p.priority=2
   }else{
    p.priority=improving?0:1
-   p.reason=improving?'Lower loss rate · maintenance':p.prizeLoss?'Estimated payout EV missed · '+(p.prizeLoss/100).toFixed(2)+' virtual cash':'Recurring loss · BB estimate'
+   p.reason=improving?'Lower loss rate · maintenance':p.entryLoss?'Estimated prize EV missed · '+p.entryLoss.toFixed(3)+' entries':p.prizeLoss?'Estimated payout EV missed · '+(p.prizeLoss/100).toFixed(2)+' virtual cash':'Recurring loss · BB estimate'
   }
   if(patternMastered(score)&&!repeat){
    if((score.due??today)<=today)checks.push(p)
   }else if(p.count>=2)active.push(p)
  }
- active.sort((a,b)=>b.priority-a.priority||b.prizeLoss-a.prizeLoss||b.loss-a.loss)
+ active.sort((a,b)=>b.priority-a.priority||b.entryLoss-a.entryLoss||b.prizeLoss-a.prizeLoss||b.loss-a.loss)
  checks.sort((a,b)=>(scores[a.label].due??today)-(scores[b.label].due??today))
  // Store just the action templates, so resuming never requires tournament history.
  function drill(p,check){
@@ -2094,10 +2106,17 @@ function readinessContext(hand){
  return {stage,stack}
 }
 // Anchor daily snapshots to Colombo midnight, including days before day zero.
-// mtt-report.py selected exponent 4 and zero additional cost weight.
-// Keep prize EV for drill priority. Six-event ROI was too noisy to forecast.
+// Audit agreement only. The profitable bot exploit scored lower than control.
 function playScore(b){
- return b.n?Math.round(100*(b.hits/b.n)**4):null
+ return b.n?Math.round(100*b.hits/b.n):null
+}
+function pressureQuiz(day){
+ const [risk,pot,spot]=[[2,2.5,'Unopened button with a big blind ante'],[3.5,10,'Heads-up after a check on the river'],[2,1.5,'Unopened cutoff without antes']][day%3]
+ const rate=(100*risk/(risk+pot)).toFixed(1)+'%'
+ const choices=['20%','70%']
+ choices.splice(day%3,0,rate)
+ return [spot+'. Risk '+risk+' BB to win '+pot+' BB. If you lose the bet whenever called or raised, how often must everyone fold to break even in chips?',choices,day%3,
+ 'Risk ÷ (risk + pot) = '+rate+'. Compare with how often all opponents fold together. Tighten up against frequent defenders. This ignores showdown equity, future bets and payout pressure.']
 }
 function seriesReadiness(records,practice,day){
  const bucket=()=>({n:0,hits:0,lost:0,credit:0,entryLoss:0,assumed:0,priced:0,prizeLoss:0,prizeLeaks:new Map(),leaks:new Map()})

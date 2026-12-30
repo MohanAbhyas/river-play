@@ -1170,7 +1170,9 @@ function campSetup(day,played,game){
 function campReviews(day){
  const previous=state.campSessions?.[day-1]
  const carry=previous?[previous.loss,...(previous.missed||[]).slice(-2)].filter(Boolean):[]
- return [...carry,...tournamentRetries(trainingRecords,state.campSessions,day,carry)]
+ const review=[...carry,...tournamentRetries(trainingRecords,state.campSessions,day,carry)]
+ if(sum(trainingRecords.map(h=>h.n||0))>=100)review.push(pressureQuiz(day))
+ return review
 }
 function saveCamp(day,session,n=0,hits=0){
  const sessions=state.campSessions,done=state.colomboDone
@@ -1202,7 +1204,7 @@ function startCamp(day){
  const drill=session.drills?.[session.drillDone]
  const i=session.answers.length-(session.feedback?1:0)
  const playing=!session.feedback&&i===questions.length-1&&session.played<count
- const stage=drill?drill.check?'Mastery check':'High EV loss practice':playing?'Table practice':i<session.review.length?session.review[i][5]?'Tournament retry':'Review a previous mistake':i===session.review.length?'Warm-up':'Apply what you learned'
+ const stage=drill?drill.check?'Mastery check':'High EV loss practice':playing?'Table practice':i<session.review.length?session.review[i][0]===pressureQuiz(day)[0]?'Fold equity practice':session.review[i][5]?'Tournament retry':'Review a previous mistake':i===session.review.length?'Warm-up':'Apply what you learned'
  root.innerHTML=`<div class=campHero data-finish=sapphire><small>${session.finished?'SESSION COMPLETE':stage}</small>
  <h2>${name}</h2><div id=campCount>${progress} / ${total} steps complete</div>
  <progress id=campMeter value=${progress} max=${total} aria-label="Session progress"></progress></div>
@@ -1347,7 +1349,7 @@ function loadTournamentTraining(){
      const group=trainingRecords.filter(h=>h.source===source)
      return source+' · '+group.filter(h=>h.played).length+' of '+group.length+' dated ('+group.filter(h=>h.tournamentDate).length+' by tournament)'
     }).join(' · ')+'</p>'+
-    '<p>Sri Lanka readiness · '+(ready.score==null?'Awaiting dated hands':ready.score+' / 100'+(ready.provisional?' · provisional':''))+'</p>'+
+    '<p>Sri Lanka readiness · decision quality · '+(ready.score==null?'Awaiting dated hands':ready.score+' / 100'+(ready.provisional?' · provisional':''))+'</p>'+
     prizeProgress(trainingRecords,colomboDay())+drillPreview(dailyPatterns(trainingRecords,state.patternScores,colomboDay()))+'<ol>'+rows+'</ol><p>'+safeText(warning)+'</p><p>Snapshot of saved hands. You can close this tab.</p>'
    return
   }
@@ -1615,10 +1617,10 @@ function drawReadiness(){
   sample.n?'<p>Chip EV only. No decisions with complete payout estimates in this window.</p>':''
  const focus=sample.prizeTop?'<p>Start here · Halve this pattern’s cost to save '+evNumber(50*sample.prizeTop[1]/sample.priced)+' entries per 100 ICM decisions. Reduce the number of clear mistakes to raise your score. Then test it in your next tournament.</p><button data-focus="'+(targets.push(sample.prizeTop[0])-1)+'">Practice · '+safeText(sample.prizeTop[0])+' · '+evNumber(sample.prizeTop[1])+' entries →</button>':now.overall.top?'<p>Largest tournament loss over 14 days</p>'+action(now.overall):
   now.overall.n?'<p>No clear misses recorded. Rehearse a bubble decision and identify who covers you.</p>':'<p>Play a Solo or Friends tournament to identify your biggest leak.</p>'
- panel.innerHTML=`<div class="row spread"><b>Sri Lanka readiness · ${date(today)}</b><small>14 DAYS</small></div>
+ panel.innerHTML=`<div class="row spread"><b>Sri Lanka readiness · decision quality · ${date(today)}</b><small>14 DAYS</small></div>
  <div class=readyTotal><strong>${score(now)}</strong> / 100 · ${now.score==null?'Awaiting data':now.provisional?'Provisional':'Practice indicator'}
  ${delta==null?'':'<small> · '+(delta>0?'+':'')+delta+' vs yesterday</small>'}</div>
- <p>${sample.n?'<b>'+(sample.n-sample.hits)+' clear mistakes in '+sample.n+' decisions</b> · '+evNumber(100*sample.hits/sample.n)+'% without a clear miss.'+(sample.priced?' Prize EV missed · '+(100*sample.entryLoss/sample.priced).toFixed(2)+' entries missed per 100 ICM decisions.':' Chip-only accuracy.'):'Practice only until you play a tournament.'} Sri Lanka practice target · 90/100 (at most 2.5 clear mistakes per 100 decisions). No score demonstrated positive average ROI across the five simulated strategies. Even the strongest averaged −27.3% after fees in validation. Use settled results to track actual ROI.</p>
+ <p>${sample.n?'<b>'+(sample.n-sample.hits)+' clear mistakes in '+sample.n+' decisions</b> · '+evNumber(100*sample.hits/sample.n)+'% without a clear miss.'+(sample.priced?' Prize EV missed · '+(100*sample.entryLoss/sample.priced).toFixed(2)+' entries missed per 100 ICM decisions.':' Chip-only accuracy.'):'Practice only until you play a tournament.'} Sri Lanka practice goal · 90% of decisions without a clear model miss. Track realized ROI separately. There is no validated profitable score cutoff.</p>
  ${focus}
  <div class=readySources>${evidence}</div>
  ${gaps.length?'<p>To move beyond provisional, record '+gaps.join(' and ')+' in this window.</p>':''}
@@ -1633,7 +1635,7 @@ function drawReadiness(){
  <h3>Starting stack in big blinds</h3>${rows(now.stacks)}
  <p>Early means over half the field remains. Later runs to the bubble. Heads-up and the bubble take precedence over final table. Unknown includes older hands missing context.</p>
  <h3>How to read this score</h3>
- <p>Solo and Friends decisions count equally. Stage and stack scores use the same formula. Score = 100 × accuracy fraction⁴. Prize EV sets drill priority. In 1,200 simulated 40–90 player events, we fitted 600 and held out 600. Correlation with the next six events’ ROI went from 0.135 to 0.140 across 50 groups. Prediction error was about 85 percentage points, almost the same as using the average. This score measures consistency and cannot estimate personal ROI. Practice keeps partial credit separately and only sets the headline before tournament data arrives.</p>
+ <p>Solo and Friends decisions count equally. Stage and stack scores use the same formula. The score is the percentage without a clear model miss. Drills prioritize repeated losses in entry units across stakes. In 900 matched pairs of simulated tournaments, a strategy that attacked unopened pots and made small heads-up bets earned +75.5% ROI versus −34.8% for the baseline. Independent review flagged 31% of its sampled decisions versus 18% for the baseline. The model can undervalue pressure against these bots. Check actual fold tendencies before widening live. Practice keeps partial credit separately and only sets the headline before tournament data arrives.</p>
  <p>Provisional until 30 decisions per tournament source and complete payout coverage. Only dated records count. Older undated exercises are excluded. Close estimates count as no clear miss. Saved Hold’em hands are rescored with future betting and available ICM data. Past exercise scores are preserved. This score cannot predict winnings.</p></details>`
  panel.querySelectorAll('[data-focus]').forEach(button=>button.onclick=()=>{
   const pattern=tournamentTrends(trainingRecords).patterns.find(p=>p.label===targets[+button.dataset.focus])
