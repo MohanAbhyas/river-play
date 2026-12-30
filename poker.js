@@ -2490,15 +2490,11 @@ function jamShare(h,raises,late,width){
  return share/total
 }
 function humanTurnMs(g){return g.board.length?30000:20000}
-// EV and incremental commitments must be in the same units (chips or BB).
-// Keep a meaningful EV edge even when the cheaper action has a high ratio.
-function efficientAlternative(ev,cost,top,commit){
- return top>0&&ev>=.8*top&&cost>=0&&cost<commit&&
-  top-ev<=.05*(commit-cost)&&ev*commit>top*cost
-}
+// Only break actual ties in the offline tree. Its ICM values already
+// price the risk of elimination. Do not discount a profitable raise twice.
 function botPrefersCall(g,ref,cost,target){
- return ref.call>0&&ref.raise>0&&target<=g.stacks[g.actor]+g.bet[g.actor]&&
-  efficientAlternative(ref.call,cost/g.bb,ref.raise,(target-g.bet[g.actor])/g.bb)
+ return ref.call>0&&ref.raise===ref.call&&target<=g.stacks[g.actor]+g.bet[g.actor]&&
+  target-g.bet[g.actor]>cost
 }
 function bot(g){
  const i=g.actor,hand=g.hole[i],{cost,raise,min,max}=options(g)

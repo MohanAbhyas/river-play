@@ -1098,7 +1098,8 @@ function showColombo(day){
  <details><summary>Decision checklist for 11 January</summary>
  <p>Before acting, count the effective stack and players behind. On the bubble, identify who covers you and compare payout EV.</p>
  <p>When raising, name the worse hands that call or better hands that fold. Plan your response to a reraise.</p>
- <p>For close choices, compare EV per new chip and the size of simulated swings. Calling 50 for +20 EV returns 40%. Raising to 150 for +25 returns 16.7% if you have nothing invested this street. Prefer the call if its swings are no larger. A clear EV edge still comes first.</p></details>
+ <p>Maximize expected prize money. For example, +25 chips from a raise beats +20 from a call on chip EV, even if the call returns more per chip. At a pay jump, compare payout EV first. The risk of busting is already reflected in ICM. Use smaller swings to break ties.</p>
+ <p>After each event, review the largest payout mistakes first. Track net results after entry fees separately from decision quality.</p></details>
  ${drills.length?'<p class=note>'+([7,8,9,10,18].includes(day)?'Short stacks · Count the blinds you risk. Check payout pressure separately from chip EV.':day>=12?'Series routine · One priority hand plus any due check. Name your decision before taking your seat.':day===11?'Dress rehearsal · Recalculate your effective stack as the blinds rise.':'Deep stacks · Plan your response to a raise before acting.')+'</p>':''}
  <div class=row>${btn('Open table','page(0)')}${btn('Review tournament','tournamentReview()')}</div>
  <div class=campQuestion id=campPreview><small>Guided session · ${progress} / ${steps} steps</small>
@@ -1222,11 +1223,13 @@ function startCamp(day){
  if(playing){
   const spot=campTable(day)
   work.innerHTML=`<p>Hand ${session.played+1} of ${count} · ${spot[0]} · 1 BB = 100 chips</p>
+   <p>${spot[2].length>1?'Practice payouts · '+spot[2].join(' / ')+'% · '+spot[1].length+' players':'Winner takes all · Chip EV'}</p>
    <p class=note>${colomboDays[day][2]} ${day>=2&&day<=6?'Earlier actions are set up for you. Only your decisions count.':''} Stacks reset each hand.</p><div id=endTable></div>`
   let first=0
   startEndgame({spot,played:session.played,button:day===2?7:day===6?0:undefined,
    setup(game){first=campSetup(day,session.played,game)},finish(game,start,players){
    const hand={start,players,bb:game.bb,order:game.order,hole:game.hole[0],board:game.board,events:game.events}
+   if(spot[2].length>1)hand.equityField={prizes:spot[2],away:[]}
    const ranking=rankedDecisions([hand])
    const mistakes=ranking.mistakes.filter(r=>r.index>=first),all=ranking.all.filter(r=>r.index>=first)
    const updated={...session,played:session.played+1,errors:session.errors+mistakes.length}
@@ -1236,9 +1239,9 @@ function startCamp(day){
     const moves=model.moves.slice().sort((a,b)=>a.x-b.x)
     const history=hand.events.slice(0,index).filter(a=>a.a!=='post').map(a=>street(a.b)+' '+players[a.i]+' '+liveLabel(a)).join(' · ')
     const faces=cards=>cards.map(c=>c[0]+'♣♦♥♠'[suits.indexOf(c[1])]).join(' ')
-    const prompt=[street(e.b),faces(hand.hole),faces(e.b),'Pot '+e.pot,'Call '+e.cost,'Stack '+e.stack,history,'Which action would you take, favoring lower risk when EV is close?'].filter(Boolean).join(' · ')
+    const prompt=[street(e.b),faces(hand.hole),faces(e.b),'Pot '+e.pot,'Call '+e.cost,'Stack '+e.stack,history,model.icm?'Which action maximizes payout EV? Prizes '+spot[2].join('/')+'%. Starting stacks '+start.join('/')+'.':'Which action maximizes chip EV?'].filter(Boolean).join(' · ')
     updated.loss=[prompt,moves.map(m=>m.label),moves.indexOf(model.best),
-     'You originally chose '+model.chosen.label+'. '+model.best.label+' improves estimated EV by '+evNumber(row.loss/game.bb)+' BB. '+decisionReason(hand,index,model)+' Payout pressure is excluded.',row.loss,null,moves.indexOf(model.peak)]
+     'You originally chose '+model.chosen.label+'. '+model.best.label+' improves estimated EV by '+evNumber(row.loss/game.bb)+(model.icm?' BB in payout equivalents. ':' BB. ')+decisionReason(hand,index,model),row.loss,null,moves.flatMap((m,i)=>m.near?[i]:[])]
    }
    const next=$('endNext')
    const graded=all.filter(r=>r.model).length
@@ -1247,13 +1250,13 @@ function startCamp(day){
    $('campMeter').value=progress+1
    next.textContent=updated.played===count?'Final exercise →':'Next hand →'
    next.onclick=()=>startCamp(day)
-   next.insertAdjacentHTML('beforebegin',row?'<div class=campFeedback><small>Hand review · '+street(hand.events[row.index].b)+' · chips</small>'+decisionPanel(hand,row.index)+'<p class=note>Chip EV excludes payout pressure. Use the payout estimate above for close all-ins when available.</p></div>':'<p>No voluntary decision this hand.</p>')
+   next.insertAdjacentHTML('beforebegin',row?'<div class=campFeedback><small>Hand review · '+street(hand.events[row.index].b)+' · chips</small>'+decisionPanel(hand,row.index)+'<p class=note>Payout EV compares the simulated outcomes with folding or checking. For winner-take-all practice, prize equity is proportional to chips.</p></div>':'<p>No voluntary decision this hand.</p>')
   }})
   return
  }
  const [prompt,options,answer,reason]=questions[i]
  const picked=session.answers[i]
- const accepted=j=>j===answer||Number.isInteger(questions[i][6])&&j===questions[i][6]
+ const accepted=j=>j===answer||alsoAccepted(questions[i],j)
  work.innerHTML=`<div class=campQuestion><small>${stage}</small><h3>${safeText(prompt)}</h3>
  <div class=row>${options.map((c,j)=>'<button data-choice='+j+' '+(session.feedback?'disabled':'')+'>'+safeText(c)+'</button>').join('')}</div>
  ${session.feedback?'<p role=status><b>'+(accepted(picked)?'Correct.':'You chose '+safeText(options[picked])+'. Correct answer · '+safeText(options[answer])+'.')+'</b> '+safeText(reason)+'</p>':''}</div>`
@@ -1417,7 +1420,7 @@ function drawTournamentTraining(panel,filter,warning){
  ${undated?.n?'<p>Undated · '+undated.n+' decisions, '+bb(undated.loss)+' lost. Included in patterns and totals, excluded from daily comparisons.</p>':''}
  </div></div>`:'<p>No scored tournament decisions yet. Play solo or Friends, or import a completed hand archive under History.</p>'}
  <p class=note>${total.skipped?total.skipped+' decisions could not be scored. ':''}EV loss compares your action with the recommended option. Close estimates count toward volume but add no loss. Hold’em includes later bets and reraises. River uses offline GTOpen estimates for selected preflop spots and heads-up or three-way responses after the flop. Payout spots use ICM in BB equivalents. Small samples can swing widely. Days follow Colombo time.</p>
- <details><summary>How this changes training</summary><p>New sessions prioritize mistakes repeated at least twice after practice when the loss rate is flat or higher, even after drill mastery. Lower rates across measured sources move a mistake behind other recurring losses. Each group ranks by total BB lost. Rates need 10 decisions on each side in the same source. Prep targets two patterns with two hands each, plus one rotating hand from the next three patterns. From travel day, focus on one hand for the top pattern. One overdue mastery check comes first, oldest due first. Get 8 of 10 right to schedule a check in three Colombo days. Miss it and rebuild with three consecutive correct answers and 8 of 10 overall. Each session also adds up to one original mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
+ <details><summary>How this changes training</summary><p>New sessions prioritize mistakes repeated at least twice after practice when the loss rate is flat or higher, even after drill mastery. Lower rates across measured sources move a mistake behind other recurring losses. Within each group, prioritize estimated virtual prize money missed, then BB lost. Hands without a payout estimate still count in BB. Rates need 10 decisions on each side in the same source. Prep targets two patterns with two hands each, plus one rotating hand from the next three patterns. From travel day, focus on one hand for the top pattern. One overdue mastery check comes first, oldest due first. Get 8 of 10 right to schedule a check in three Colombo days. Miss it and rebuild with three consecutive correct answers and 8 of 10 overall. Each session also adds up to one original mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
  <p>Friends saves local EV summaries without names or private cards. Refresh after playing in another tab. On another device, export Friends hands and import them under History.</p></details>`
  panel.querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>drawTournamentTraining(panel,b.dataset.source,warning))
  panel.querySelectorAll('[data-pattern]').forEach(button=>button.onclick=()=>{
@@ -1459,7 +1462,7 @@ async function nextPatternSpot(pattern,score,active){
   if(hand.hole.slice().sort().join('')===score?.lastHole)continue
   await prepareDecisions(hand,false,index)
   const model=decisionEV(hand,index)
-  if(!model?.clearBest&&!model?.riskDrill)continue
+  if(!model?.clearBest)continue
   const base=patternBaseline(model,leak)
   if(!base)continue
   spot.base=base;spot.model=model
@@ -1500,6 +1503,7 @@ function practicePattern(panel,pattern,leave,record){
   const moves=model.moves.slice().sort((a,b)=>a.x-b.x)
   round.innerHTML=`<div class=patternFelt><small>HAND ${(score?.n||0)+1} · ${streetName.toUpperCase()}</small>
    <h3>${practiceSeats[hero]} · ${depth} BB starting stacks</h3>
+   ${hand.equityField?'<p>Six left · Practice payouts '+hand.equityField.prizes.join('/')+'% · Maximize payout EV</p>':'<p>Chip EV practice</p>'}
    <div class=evCards><div><small>Your cards</small><div>${display(hand.hole)}</div></div>
    ${e.b.length?'<div><small>Board</small><div>'+display(e.b)+'</div></div>':''}</div>
    <p>Pot ${e.pot} · ${e.cost?'Call '+e.cost:'Free to check'} · Behind ${e.stack}</p></div>
@@ -1524,10 +1528,10 @@ function practicePattern(panel,pattern,leave,record){
    stats.innerHTML=patternProgress(saved?updated:score)
    const answer=round.querySelector('.patternAnswer')
    answer.innerHTML=`<div class=decisionEV><h3>${right?'Correct · '+choice.label:'Prefer · '+model.best.label}</h3>
-    <p>You chose ${choice.label} · ${evSigned(choice.ev)} chips EV. ${right?'':'Preferred · '+evSigned(model.best.ev)+' chips EV.'}</p>
+    <p>You chose ${choice.label} · ${evSigned(choice.ev)} ${model.icm?'ICM chip equivalents':'chips EV'}. ${right?'':'Preferred · '+evSigned(model.best.ev)+(model.icm?' ICM chip equivalents.':' chips EV.')}</p>
     <p><b>${evNumber(Math.abs(delta))} BB ${delta<0?"lost":"saved"} vs ${base.label}</b> · ${evNumber(right?0:(model.best.ev-choice.ev)/hand.bb)} BB missed</p>
     <p>${safeText(decisionReason(hand,index,{...model,chosen:choice,close:false}))}</p>
-    <details><summary>Compare all actions</summary>${moves.map(m=>'<p>'+m.label+' · '+evSigned(m.ev)+' chips EV · '+riskStats(m)+'</p>').join('')}</details></div>
+    <details><summary>Compare all actions</summary>${moves.map(m=>'<p>'+m.label+' · '+evSigned(m.ev)+(model.icm?' chip equivalents · '+payoutShare(m.prizeEV,model.pool)+' of pool':' chips EV')+' · '+riskStats(m)+'</p>').join('')}</details></div>
     ${saved?'':'<p>Progress could not be saved.</p>'}
     ${record?'<button id=drillContinue class=primary>'+(saved?'Continue →':'Retry hand')+'</button>':'<div class=row><button id=dealAnother class=primary>Next hand →</button><button id=finishPattern>Finish practice</button></div>'}`
    if(record){
@@ -1571,20 +1575,30 @@ function drawReadiness(){
  function rows(groups){
   return Object.entries(groups).map(([name,b])=>!b.n&&name==='Unknown'?'':`<div class=readyLine>
    <div class="row spread"><b>${name}</b><b>${b.n?b.score+' / 100':'No sample'}</b></div>
-   ${b.n?'<progress max=100 value='+b.score+' aria-label="'+name+'"></progress><small>'+b.n+' decisions · '+evNumber(b.lost)+' BB lost'+(b.n<10?' · Small sample':'')+'</small>'+action(b):''}</div>`).join('')
+   ${b.n?'<progress max=100 value='+b.score+' aria-label="'+name+'"></progress><small>'+b.n+' decisions · '+evNumber(b.lost)+' BB lost'+(b.priced?' · '+dollars(b.prizeLoss)+' virtual payout EV missed ('+b.priced+' priced)':'')+(b.n<10?' · Small sample':'')+'</small>'+action(b):''}</div>`).join('')
  }
  const gaps=Object.entries(now.sources).filter(([,b])=>b.needed).map(([s,b])=>b.needed+' more '+s+' '+(s==='Training'?'answers':'decisions'))
  const evidence=Object.entries(now.sources).map(([s,b])=>'<div>'+s+'<b>'+score(b)+'</b><small>'+(b.n?b.hits+' / '+b.n+' passed<br>'+evNumber(100*b.share)+'% weight':'No sample')+'</small></div>').join('')
+ const ledger=bank().ledger.filter(r=>{
+  const day=colomboDay(Date.parse(r.date))
+  return r.kind==='result'&&day>=today-13&&day<=today
+ })
+ const actual=cashStats({opening:0,ledger})
+ const results=ledger.length?'<p><b>Settled results · '+ledger.length+' events</b><br>'+dollars(actual.gross)+' prizes − '+dollars(actual.entries)+' entries including fees = <b>'+signed(actual.net)+' net</b> in virtual cash. Results include luck.</p>':''
  const sample=now.overall
  const cost=sample.n?'<p>'+sample.hits+' of '+sample.n+' tournament decisions had no clear miss. The other '+(sample.n-sample.hits)+' cost an estimated <b>'+evNumber(sample.lost)+' BB</b> ('+evNumber(100*sample.lost/sample.n)+' BB per 100 decisions).</p>':''
- const focus=now.overall.top?'<p>Largest tournament loss over 14 days</p>'+action(now.overall):
+ const prizeReport=sample.priced?'<p><b>'+dollars(sample.prizeLoss)+' virtual payout EV missed</b> across '+sample.priced+' of '+sample.n+' decisions with ICM estimates ('+dollars(100*sample.prizeLoss/sample.priced)+' per 100 priced decisions). These estimates use each event’s stakes. They measure missed opportunities, not actual winnings.</p>':
+  sample.n?'<p>Chip EV only. No decisions with complete payout estimates in this window.</p>':''
+ const focus=sample.prizeTop?'<p>Largest estimated payout loss over 14 days</p><button data-focus="'+(targets.push(sample.prizeTop[0])-1)+'">Practice · '+safeText(sample.prizeTop[0])+' · '+dollars(sample.prizeTop[1])+' virtual →</button>':now.overall.top?'<p>Largest tournament loss over 14 days</p>'+action(now.overall):
   now.overall.n?'<p>No clear misses recorded. Rehearse a bubble decision and identify who covers you.</p>':'<p>Play a Solo or Friends tournament to identify your biggest leak.</p>'
  panel.innerHTML=`<div class="row spread"><b>Sri Lanka readiness · ${date(today)}</b><small>14 DAYS</small></div>
  <div class=readyTotal><strong>${score(now)}</strong> / 100 · ${now.score==null?'Awaiting data':now.provisional?'Provisional':'Practice indicator'}
  ${delta==null?'':'<small> · '+(delta>0?'+':'')+delta+' vs yesterday</small>'}</div>
- <p>Weighted accuracy over 14 days. Correct answers and plays without a clear EV mistake count toward your score. When EV is close, both the highest EV and the lower-risk recommendation earn credit.</p>
+ <p>Weighted accuracy over 14 days. Correct answers and plays without a clear EV mistake count toward your score. Close estimates are not marked as mistakes. The size of a mistake is shown separately below.</p>
  <div class=readySources>${evidence}</div>
  ${gaps.length?'<p>To move beyond provisional, record '+gaps.join(' and ')+' in this window.</p>':''}
+ ${results}
+ ${prizeReport}
  ${cost}
  ${focus}
  <details><summary>Stages, stacks and daily scores</summary>
