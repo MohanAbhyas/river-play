@@ -686,6 +686,7 @@ async function openFriendsReview(){
  const reviews=await Promise.allSettled(archive.hands.map(hand=>verifiedHand(hand,archive.id)))
  if(!dialog.isConnected)return
  const hands=reviews.filter(result=>result.status==='fulfilled'&&result.value).map(result=>result.value)
+ for(const hand of hands)cacheFriendTraining(hand).catch(()=>{})
  const unavailable=reviews.filter(result=>result.status==='rejected').length
  const root=$('friendsReviewBody')
  root.removeAttribute('role')

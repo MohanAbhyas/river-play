@@ -481,6 +481,7 @@ class Room{
   const away=this.splitChild?this.externalLive:this.otherLive()
   this.fieldAtDeal=fieldAtDeal||{entries:this.parentEntries??this.entries,left:this.initial.filter(Boolean).length+(away||0),
    paid:this.parentPaid??this.paidPlaces,final:!away}
+  this.equityField=null
   this.dealTable(g,level,bb,now)
   this.visible=0;this.set('deal',now,1600)
  }
@@ -508,7 +509,7 @@ class Room{
   const views=this.players.map((player,i)=>{
    if(this.split&&i===1)return null
    const {game,seat,names}=this.view(player.token,now)
-   return {game,seat,names,fieldAtDeal:this.fieldAtDeal}
+   return {game,seat,names,fieldAtDeal:this.fieldAtDeal,equityField:this.equityField,dealReads:g.dealReads}
   })
   structuredClone(views).forEach((view,i)=>{if(view)this.history[i].push(view)})
  }
@@ -517,7 +518,10 @@ class Room{
   const games=tables.map(t=>t.game)
   if(this.side)games.push(this.side)
   for(const [index,t] of tables.entries()){
-   roomEngine.prepareContest(t.game,t.names,this.prizes,roomEngine.otherStacks(games,t.game),t.number||index+1)
+   const away=roomEngine.otherStacks(games,t.game)
+   roomEngine.prepareContest(t.game,t.names,this.prizes,away,t.number||index+1)
+   if(t.fieldAtDeal?.left===t.game.order.length+away.length&&this.prizes?.length>1)
+    t.equityField??={prizes:this.prizes.slice(),away}
   }
   if(this.side)roomEngine.prepareContest(this.side,this.side.names,this.prizes,roomEngine.otherStacks(games,this.side),2)
  }

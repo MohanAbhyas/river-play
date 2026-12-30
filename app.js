@@ -1275,10 +1275,18 @@ function loadTournamentTraining(){
   let stored=[],warning=''
   try{stored=await trendStore('readonly',s=>s.getAll())}
   catch{warning='Browser storage is unavailable. Only hands in History are included.'}
+  const legacy=stored.filter(h=>h.evVersion!==reviewVersion&&h.source==='Friends')
+  stored=stored.filter(h=>h.evVersion===reviewVersion)
   const cache=new Map(stored.map(h=>[h.id,h]))
   const records=new Map(stored.filter(h=>h.source==='Friends').map(h=>[h.id,h]))
   const hands=state.hands.filter(h=>h.id&&h.bb>0&&(h.source==='Friends'||h.source==='Practice'&&h.tournament))
   const updates=[]
+  async function checkpoint(){
+   if(!updates.length||writeBlocked)return
+   const batch=updates.splice(0)
+   try{await trendStore('readwrite',s=>{for(const row of batch)s.put(row)})}
+   catch{warning='New results could not be cached. Keep your history to recalculate them.'}
+  }
   for(const [i,h] of hands.entries()){
    if(!panel.isConnected)return
    let record=cache.get(h.id)
@@ -1292,11 +1300,12 @@ function loadTournamentTraining(){
     updates.push(record)
    }
    records.set(h.id,record)
+   if(updates.length>=25)await checkpoint()
   }
-  if(updates.length&&!writeBlocked)try{
-   await trendStore('readwrite',s=>{for(const row of updates)s.put(row)})
-  }catch{warning='New results could not be cached. Keep your history to recalculate them.'}
+  await checkpoint()
   if(!panel.isConnected)return
+  const missing=legacy.filter(h=>!records.has(h.id)).length
+  if(missing)warning+=' '+missing+' older Friends hands need their original history. Reopen Friends review or import the export to include them.'
   trainingRecords=[...records.values()]
   drawTournamentTraining(panel,'All',warning)
   const select=$('campDay')
@@ -1330,7 +1339,7 @@ function drawTournamentTraining(panel,filter,warning){
     '<div class=impactGrid>'+sample('Before',r.before)+sample('After',r.after)+'</div>'+
     '<strong class="'+(!r.ready?'':r.change<0?'lower':r.change>0?'higher':'')+'">'+verdict+'</strong>'+
     (r.ready?'':'<p class=note>Early sample · 10 decisions needed on each side for training adjustments.</p>')+'</section>'
-  }).join('')+'<p class=note>Comparable decisions offered both actions on this street. Only dated hands count. Rates show estimated chip EV lost in BB per 100 decisions. Cards, stack depth and opponents can change the result.</p></div>'
+  }).join('')+'<p class=note>Comparable decisions offered both actions on this street. Only dated hands count. Rates show estimated EV lost in BB per 100 decisions. Cards, stack depth and opponents can change the result.</p></div>'
  }
  function patternRow(p){
   const example=p.examples[0],score=state.patternScores?.[p.label]
@@ -1366,7 +1375,7 @@ function drawTournamentTraining(panel,filter,warning){
  ${daily.length>7?'<details><summary>Earlier days</summary>'+daily.slice(7).map(dayRow).join('')+'</details>':''}
  ${undated?.n?'<p>Undated · '+undated.n+' decisions, '+bb(undated.loss)+' lost. Included in patterns and totals, excluded from daily comparisons.</p>':''}
  </div></div>`:'<p>No scored tournament decisions yet. Play solo or Friends, or import a completed hand archive under History.</p>'}
- <p class=note>${total.skipped?total.skipped+' decisions could not be scored. ':''}Chip EV compares your action with the best tested option. Close estimates count toward volume but add no loss. Payout pressure and later bets are excluded. Small samples can swing widely. Days follow Colombo time.</p>
+ <p class=note>${total.skipped?total.skipped+' decisions could not be scored. ':''}EV compares your action with the best tested option. Close estimates count toward volume but add no loss. Hold’em includes later bets and reraises. Saved payout ladders and stacks enable ICM in BB equivalents. Small samples can swing widely. Days follow Colombo time.</p>
  <details><summary>How this changes training</summary><p>New sessions prioritize mistakes repeated at least twice after practice when the loss rate is flat or higher, even after drill mastery. Lower rates across measured sources move a mistake behind other recurring losses. Each group ranks by total BB lost. Rates need 10 decisions on each side in the same source. Prep targets two patterns with two hands each. From travel day, focus on one hand for the top pattern. One overdue mastery check comes first, oldest due first. Get 8 of 10 right to schedule a check in three Colombo days. Miss it and rebuild with three consecutive correct answers and 8 of 10 overall. Each session also adds up to one original mistake from each source. Within the most recent 200 scored hands per source, repeated patterns come first, then estimated BB lost. Correctly retried spots retire. Started sessions keep their original questions.</p>
  <p>Friends saves local EV summaries without names or private cards. Refresh after playing in another tab. On another device, export Friends hands and import them under History.</p></details>`
  panel.querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>drawTournamentTraining(panel,b.dataset.source,warning))
@@ -1427,7 +1436,7 @@ function practicePattern(panel,pattern,leave,record){
  <div class=patternRound></div><div class=patternStats></div>
  <details><summary>How scoring works</summary><p>Get 8 of the latest 10 decisions right to reach consistency. Only the first answer counts. You can keep going after reaching the target. Progress combines Solo and Friends for this mistake.</p>
  <p>Practice EV saved compares each answer with repeating the old action on the same simulated hand. Small and large sizing use the smallest and largest tested amounts. Other bets and raises use the smaller size. A worse choice subtracts EV. EV missed compares your answer with the best tested move.</p>
- <p>These are simulated big blinds, separate from tournament results. Estimates assume no further bets, reraises or payout pressure. Close estimates are skipped. Any preflop free check is from the big blind.</p></details>`
+ <p>These are simulated big blinds, separate from tournament results. Hold’em drills simulate reraises and future bets using chip EV. Close estimates are skipped. Any preflop free check is from the big blind.</p></details>`
  const find=id=>panel.querySelector('#'+id)
  const round=panel.querySelector('.patternRound'),stats=panel.querySelector('.patternStats')
  if(!record)find('exitPattern').onclick=leave
@@ -1539,8 +1548,8 @@ function drawReadiness(){
  <h3>Starting stack in big blinds</h3>${rows(now.stacks)}
  <p>Early means over half the field remains. Later runs to the bubble. Heads-up and the bubble take precedence over final table. Unknown includes older hands missing context.</p>
  <h3>How to read this score</h3>
- <p>Training (30%) counts correct drill and quiz answers plus guided table decisions without a clear EV miss. Solo and Friends (35% each) measure the share of scored decisions without a clear chip EV miss. Stage and stack scores pool tournament decisions only. Losses show estimated cost separately.</p>
- <p>Missing weights are redistributed. Provisional until 10 training and 30 decisions per tournament source. Only dated records count. Older undated exercises are excluded. Close estimates count as no clear miss. Payout pressure and future bets are excluded. This score cannot predict winnings.</p></details>`
+ <p>Training (30%) counts correct drill and quiz answers plus guided table decisions without a clear EV miss. Solo and Friends (35% each) measure the share of scored decisions without a clear EV miss. Stage and stack scores pool tournament decisions only. Losses show estimated cost separately.</p>
+ <p>Missing weights are redistributed. Provisional until 10 training and 30 decisions per tournament source. Only dated records count. Older undated exercises are excluded. Close estimates count as no clear miss. Saved Hold’em hands are rescored with future betting and available ICM data. Past exercise scores are preserved. This score cannot predict winnings.</p></details>`
  panel.querySelectorAll('[data-focus]').forEach(button=>button.onclick=()=>{
   const pattern=tournamentTrends(trainingRecords).patterns.find(p=>p.label===targets[+button.dataset.focus])
   if(!pattern)return

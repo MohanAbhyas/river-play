@@ -207,6 +207,7 @@ function openRound(home){
  }
  for(const t of tablesOf(home))if(!t.num||t.done)startRound(t,f)
  for(const t of tablesOf(home))soloContext(home,t)
+ home.equityField=f.pool&&!home.payoutSpot?{prizes:f.prizes.slice(),away:home.contest.away.slice()}:null
 }
 function bubble(f){
  return f.pool>0&&f.others.length>0&&f.remaining===f.prizes.length+1

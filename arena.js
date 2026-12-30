@@ -256,6 +256,8 @@ function settle(){
  if(g.beforeDiscard)hand.beforeDiscard=g.beforeDiscard
  if(g.fieldAtDeal)hand.fieldAtDeal=g.fieldAtDeal
  if(g.payoutSpot)hand.payoutSpot=g.payoutSpot
+ if(g.equityField)hand.equityField=g.equityField
+ if(g.dealReads)hand.dealReads=g.dealReads
  completeRivalHand(g,hand)
  eventSources.set(hand.events,hand.id)
  state.hands.unshift(hand)

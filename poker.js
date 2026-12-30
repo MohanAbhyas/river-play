@@ -229,6 +229,10 @@ function deal(g,blind,ante=0,draw){
   g.stacks[bb]-=x;g.paid[bb]+=x
   if(x)g.events.unshift({i:bb,a:'post',ante:true,bba:true,x,b:[]})
  }
+ delete g.dealReads
+ if(g.rivalStats)g.dealReads=g.stacks.map((_,i)=>({
+  width:aggressionRead(g,i,0),post:aggressionRead(g,i,3),fold:rivalAdjustment(g,i,2*g.bb,sum(g.paid))
+ }))
  advance(g)
 }
 function options(g){
@@ -2206,12 +2210,57 @@ function blindBurden(g,i,stack=g.stacks[i]){
  return Math.min(1,chips/stack)/hands
 }
 
+// Rank starting hands by equity against a continuing range. Count physical
+// combinations (including card removal) and give suited hands a small
+// realization bonus. Shared by ring-game bots and the review sampler.
+let ringRanks
+function ringRank(h){
+ if(!ringRanks){
+  const {win,tie,legal}=duelMatchups()
+  const classes=Array.from({length:169},(_,k)=>{
+   const a=Math.floor(k/13),b=k%13
+   return {k,n:a===b?6:a>b?4:12,weight:a===b||a>=8&&b>=8||a===12||b===12?1:.18}
+  })
+  for(const c of classes){
+   let equity=0,mass=0
+   for(const opp of classes){
+    const key=c.k*169+opp.k,w=opp.weight*legal[key]
+    equity+=w*(win[key]+tie[key]/2);mass+=w
+   }
+   c.value=equity/mass+(c.n===4?.035:0)
+  }
+  ringRanks=[]
+  let count=0
+  for(const c of classes.sort((a,b)=>b.value-a.value)){
+   ringRanks[c.k]=(count+c.n/2)/1326
+   count+=c.n
+  }
+ }
+ return ringRanks[handClass(h)]
+}
+function openWidth(g,i){
+ const pos=g.order.indexOf(i)
+ const base=g.order.length===2?.70:pos===0?.45:pos===1?.41:pos===2?.32:
+  Math.max(.13,.29-.036*(g.order.length-1-pos))
+ const read=g.dealReads?.[i]?.width??aggressionRead(g,i,0)
+ return Math.min(.8,Math.max(.09,base+read*.18))
+}
+function priorRange(g,i,e){
+ const raises=g.events.filter(a=>!a.b.length&&a.a==='raise'&&a!==e&&g.events.indexOf(a)<g.events.indexOf(e))
+ const n=raises.length,open=openWidth(g,i)
+ if(e.a==='raise'){
+  if(!n)return e.to>6*g.bb&&e.stack>22*g.bb?open*.55:open
+  return Math.min(.2,(n===1?.08:n===2?.032:.016)*(e.stack<=18*g.bb?1.5:1)*(1+(g.dealReads?.[i]?.width||0)*.5))
+ }
+ return n>=2?.07:i===g.order[2]&&e.cost<=2*g.bb?.55:n?.24:.39
+}
+
 // Sample hands before runouts. Test prior calls and barrels on the board
 // where they happened, so missed draws stay in the river distribution.
 function fieldEquity(g,h,seats,trials=96,random=Math.random,onDeal){
  const pool=deck().filter(c=>!h.includes(c)&&!g.board.includes(c))
  const lines=seats.map(i=>g.events.filter(e=>e.i===i&&(e.a==='raise'||e.a==='call'&&e.cost))
-  .map(e=>({e,width:!e.b.length&&e.a==='raise'?aggressionRead(g,i,0):0})))
+  .map(e=>({e,width:!e.b.length?priorRange(g,i,e):0})))
  const river=g.board.length===5,hero=river&&score(h.concat(g.board))
  const rows=[]
  let equity=0
@@ -2228,21 +2277,24 @@ function fieldEquity(g,h,seats,trials=96,random=Math.random,onDeal){
     let weight=1
     for(const {e,width} of line){
      if(!e.b.length){
-      if(pair[0][0]!==pair[1][0]&&pairPower(pair)<(e.a==='raise'?.74-width*.12:.61))weight*=.28
+      const rank=ringRank(pair)
+      // Allow flats with traps and occasional off-range bluffs.
+      if(rank>width)weight*=rank<width*1.35?.22:width*.09
+      else if(e.a==='call'&&rank<.03)weight*=.28
      }else{
       const band=shownBand(pair,e.b)
       if(band<0)weight*=drawQuality(pair,e.b)?.78:e.a==='raise'?.24:.12
       else if(!band&&e.x>e.pot*.65)weight*=.55
      }
     }
-    if(attempt===7||random()<weight)return pair
+    if(attempt===(onDeal?64:12)||random()<weight)return pair
     left+=2
    }
   })
   const board=g.board.slice()
   while(board.length<5)board.push(take())
   const mine=hero||score(h.concat(board)),others=hands.map(pair=>score(pair.concat(board)))
-  if(onDeal)onDeal(hands,mine,others)
+  if(onDeal)onDeal(hands,mine,others,board)
   else if(river)rows.push(others)
   if(mine>=Math.max(...others))equity+=1/(1+others.filter(x=>x===mine).length)
  }
@@ -2477,6 +2529,24 @@ function bot(g){
      size=g.high*((inPosition?3:3.8)+squeezed)
     }
    }
+  }
+  // Cold action facing one open. A wider opener can be attacked more
+  // often, but each player still behind can wake up with a premium.
+  if(holdem&&raises===1&&raise&&!committed&&!cheap&&!sidePot&&g.order.length>=4&&
+     g.bet[i]===0&&effective>=20&&g.high<=4*g.bb&&!premium){
+   const opener=g.events.find(e=>e.a==='raise').i
+   const behind=opponents.filter(j=>g.acted[j]===null&&g.stacks[j]).length
+   const width=openWidth(g,opener)
+   const risk=Math.max(0,behind-2)*.006+squeezed*.009
+   const rank=ringRank(h)
+   const valueCut=Math.max(.023,.024+width*.115-risk)
+   const blocker=suited&&a===14&&b<=5&&effective>=25
+   if(attack&&rank>valueCut&&!blocker)attack=false
+   if(!attack&&rank<=valueCut&&chance(.46+aggression*.35)){
+    attack=true;size=effective<=22?max:g.high*(3+squeezed)
+   }
+   if(!attack&&!pair&&rank>Math.max(.085,.105+width*.32-risk*2)&&
+      !(suited&&effective>=35&&a-b===1&&behind<=2&&cost*15<=g.stacks[i]))defend=false
   }
   // A blind facing a button shove can defend more at the shallow end
   // of the gap above the 10 BB charts. Distinguish opens from reraises.
