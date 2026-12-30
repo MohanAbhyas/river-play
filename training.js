@@ -916,6 +916,24 @@ function benchmarkReason(ref){
   (ref.weight?' River weights this reference at '+Math.round(ref.weight*100)+'% for calls and the 3× raise, then simulates size differences.':' Comparison only. River grades this spot separately.')
 }
 
+// Spread uses the simulated distribution, independent of benchmark shifts
+// to its mean. Under ICM these are payout-equivalent returns.
+function efficientMove(moves){
+ const top=moves[0]
+ let pick=top
+ for(const m of moves){
+  const mean=sum(m.returns)/m.returns.length
+  let square=0
+  for(const x of m.returns)square+=(x-mean)**2
+  m.spread=Math.sqrt(square/m.returns.length)
+  if(!m.fold&&efficientAlternative(m.ev,m.x,top.ev,top.x)&&m.spread<=top.spread&&
+     m.ev*pick.x>pick.ev*m.x)pick=m
+ }
+ return pick
+}
+function acceptsMove(model,move){
+ return move===model.best||move===model.peak
+}
 function decisionEV(hand,index){
  const event=hand.events[index]
  if(!event||event.i!==0||event.timeout||event.a==='post')return null
@@ -992,8 +1010,7 @@ function decisionEV(hand,index){
  }
  const benchmark=line&&line.icm===!!field.icm?blendLine(line,game,moves):benchmarkPreflop(game,hand,hole,moves,field)
  moves.sort((a,b)=>b.ev-a.ev)
- const best=moves[0],other=chosen===best?moves[1]:best
- const gap=Math.abs(chosen.ev-other.ev)
+ const peak=moves[0],efficient=efficientMove(moves)
  // A quiz must distinguish the top two even if the original choice ranked last.
  const margin=(a,b)=>{
   let square=0
@@ -1002,12 +1019,18 @@ function decisionEV(hand,index){
  }
  // Avoid grading a marginal offsuit bluff as a missed opportunity when
  // the independent tree strongly prefers a passive action.
- const conflict=!!(benchmark?.weight&&best.aggressive&&benchmark.raise!=null&&(!benchmark.line||benchmark.nearby||benchmark.target===best.x+game.bet[0])&&benchmark.raise+.15<Math.max(0,benchmark.call))
- const close=conflict||gap<=margin(chosen,other)
- const clearBest=!conflict&&best.ev-moves[1].ev>margin(best,moves[1])
+ const conflict=!!(benchmark?.weight&&peak.aggressive&&benchmark.raise!=null&&(!benchmark.line||benchmark.nearby||benchmark.target===peak.x+game.bet[0])&&benchmark.raise+.15<Math.max(0,benchmark.call))
+ const best=conflict?peak:efficient
+ const other=chosen===best?(best===peak?moves[1]:peak):best
+ const gap=Math.abs(chosen.ev-other.ev)
+ // Both the EV leader and the lower-risk recommendation earn credit.
+ const close=conflict||(chosen.ev>=best.ev&&best!==peak)||gap<=margin(chosen,other)||
+  (chosen!==peak&&peak.ev-chosen.ev<=margin(peak,chosen))
+ const clearBest=!conflict&&best===peak&&best.ev-moves[1].ev>margin(best,moves[1])
+ const riskDrill=best!==peak&&moves.every(m=>m===best||m===peak||best.ev-m.ev>margin(best,m))
  for(const move of moves)delete move.returns
  const price=cost&&seats.length===1?cost/(botCallPot(game,0,cost)+cost):null
- const result={calibrated:field.calibrated,response:field.response,benchmark,conflict,moves,best,chosen,close,clearBest,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,rollout:!multi,assumption:game.practiceAssumption}
+ const result={calibrated:field.calibrated,response:field.response,benchmark,conflict,moves,peak,best,chosen,close,clearBest,riskDrill,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,rollout:!multi,assumption:game.practiceAssumption}
  if(!cached)decisionCache.set(hand,new Map())
  decisionCache.get(hand).set(index,result)
  return result
@@ -1139,6 +1162,15 @@ function decisionHolding(hand,event){
  const flush=cards.some(c=>[...cards,...board].filter(v=>v[1]===c[1]).length===4)
  return made+(flush?' with a flush draw':drawQuality(cards,board)>0?' with a straight draw':'')
 }
+function riskStats(m){
+ return (m.x?evPercent(m.ev/m.x)+' EV per chip committed':'No extra chips')+
+  ' · simulated standard deviation '+evNumber(m.spread)+' chips'
+}
+function riskReason(best,peak){
+ return 'Prefer '+best.label+' ('+evSigned(best.ev)+' chips EV for '+best.x+' more, '+riskStats(best)+'). '+
+  peak.label+' has the highest EV ('+evSigned(peak.ev)+' chips for '+peak.x+' more, '+riskStats(peak)+'). '+
+  'You give up '+evNumber(peak.ev-best.ev)+' chips of estimated EV to commit '+(peak.x-best.x)+' fewer. Both actions earn credit.'
+}
 function decisionReason(hand,index,model){
  const e=hand.events[index]
  const {price,equity,best,chosen,moves,opponents,close}=model
@@ -1149,7 +1181,8 @@ function decisionReason(hand,index,model){
  const response=line?line.label+' wins immediately '+evPercent(line.foldRate)+' of the time'+
   (line.calledEV===null?'.':' and averages '+evSigned(line.calledEV)+' chips when contested. '):''
  let why
- if(close)why='The leading choices are too close to grade confidently. Small changes in the opponents’ ranges could change the order.'
+ if(model.peak&&model.peak!==best)why=riskReason(best,model.peak)
+ else if(close)why='The leading choices are too close to grade confidently. Small changes in the opponents’ ranges could change the order.'
  else if(best.fold)why='Folding costs nothing more. Calling loses '+evNumber(-call.ev)+' chips on average'+(line?' and raising also loses chips.':'.')
  else if(best.aggressive){
   why=best.calledEV>0?'Even when contested, this size earns chips on average. ':
@@ -1182,18 +1215,20 @@ function decisionPanel(hand,index){
  if(!model)return '<p>EV unavailable. The recorded cards or betting history cannot reconstruct this decision.</p>'+outcome
  const {chosen,best,moves,close,gap,assumption,trials}=model
  const right=chosen===best
- const verdict=model.conflict?'Models disagree':close?'Too close to call':right?'Best tested action':'Prefer '+best.label
+ const lean=model.peak!==best
+ const compare=right?(lean?model.peak:moves[1]):best
+ const verdict=lean?(acceptsMove(model,chosen)?'Close · ':'')+'Prefer '+best.label:model.conflict?'Models disagree':close?'Too close to call':right?'Best tested action':'Prefer '+best.label
  const delta=right?gap:-gap
  const edge=close?'':(right?'Advantage over '+moves[1].label:'EV lost')+' · '+evNumber(gap)+' chips'+
   (hand.bb>0?' ('+evNumber(gap/hand.bb)+' BB)':'')+'. Over 100 repeats, '+evSigned(delta*100)+' chips versus '+(right?moves[1].label:best.label)+'.'
- const method=model.rollout?'Estimated ranges reflect position, earlier action and available reads. Simulations allow one further raise now and a bet and raise per later street. Close results reflect sampling uncertainty. Opponent behavior is approximate.':'Uniform cards with call or fold responses only. No later bets or ICM.'+(hand.variant==='crazy'?' Before the discard, the model picks two cards using flop strength and draws. After it, the model uses two-card hands.':'')
+ const method=model.rollout?'Estimated ranges reflect position, earlier action and available reads. Simulations allow one further raise now and a bet and raise per later street. Close calls can reflect sampling uncertainty or similar returns. Opponent behavior is approximate.':'Uniform cards with call or fold responses only. No later bets or ICM.'+(hand.variant==='crazy'?' Before the discard, the model picks two cards using flop strength and draws. After it, the model uses two-card hands.':'')
  return '<section class=decisionEV><b>'+verdict+'</b>'+
-  '<div class=evCompare>'+[chosen,right?moves[1]:best].map((m,i)=>'<div><small>'+(i===0?'You chose':close?'Compare':right?'Next best':'Better choice')+'</small><strong>'+m.label+'</strong><span>EV '+evSigned(m.ev)+' chips</span></div>').join('')+'</div>'+
+  '<div class=evCompare>'+[chosen,compare].map((m,i)=>'<div><small>'+(i===0?'You chose':close?'Compare':right?'Next best':'Better choice')+'</small><strong>'+m.label+'</strong><span>EV '+evSigned(m.ev)+' chips</span></div>').join('')+'</div>'+
   (model.price?'<div class=evPrice><small>Showdown equity '+evPercent(model.equity)+' · All-in chip price '+evPercent(model.price)+'</small><div style="--share:'+model.equity*100+'%;--price:'+model.price*100+'%"></div></div>':'')+
   (model.icm?'<p class=note>ICM · '+model.icm+' players left. EV in chip equivalents relative to '+(event.cost?'folding':'checking')+', using the field’s average payout per chip.</p>':'<p class=note>Chip EV · No payout adjustment.</p>')+
   '<p>'+reviewText(decisionReason(hand,index,model))+'</p>'+(edge?'<p><b>'+edge+'</b></p>':'')+outcome+
-  '<details><summary>All tested actions and assumptions</summary>'+moves.map(m=>'<div class="row spread"><span>'+m.label+'</span><b>'+evSigned(m.ev)+' chips'+(model.icm||model.benchmark?.weight?' · raw chip EV '+evSigned(m.chipEV):'')+'</b></div>').join('')+
-  '<p>Raw chip EV measures average chip change from here. Earlier bets are in the pot. Equity is your share if everyone reaches showdown.</p>'+
+  '<details><summary>All tested actions and assumptions</summary>'+moves.map(m=>'<div class="row spread"><span>'+m.label+' · '+riskStats(m)+'</span><b>'+evSigned(m.ev)+' chips'+(model.icm||model.benchmark?.weight?' · raw chip EV '+evSigned(m.chipEV):'')+'</b></div>').join('')+
+  '<p>Raw chip EV measures average chip change from here. Earlier bets are in the pot. A smaller standard deviation means smaller typical swings. For similar positive EV, prefer higher EV per new chip with no larger simulated swings. Keep at least 80% of peak EV and give up at most 5 chips per 100 saved. Equity is your share if everyone reaches showdown.</p>'+
   '<p>'+trials.toLocaleString('en-US')+' simulated deals. '+method+' Only the listed sizes were tested. Shown cards only explain the result. '+reviewText(assumption||'')+'</p></details></section>'
 }
 
@@ -1291,7 +1326,7 @@ function renderTournamentCoach(root,hands,{source,finish,botReport,reportID,unav
   const history=hand.events.slice(0,index).filter(a=>a.a!=='post').map(a=>
    reviewText(street(a.b)+' · '+(a.i===0?'You':hand.players?.[a.i]||'Seat '+a.i)+' · '+liveLabel(a))).join('<br>')
   target.innerHTML=`<div class=evTrial><small>RETRY ${n+1} / ${queue.length} · ${reviewText(street(e.b))}</small>
-    <h3>Which action earns the most chips?</h3>
+    <h3>Which action would you take?</h3>
     <div class=evCards><div>${display(reviewCards(hand,e))}</div><div>${display(e.b)}</div></div>
     <p>${decisionContext(hand,e)}</p>
     ${history?'<details open><summary>Action so far</summary>'+history+'</details>':''}
@@ -1302,10 +1337,10 @@ function renderTournamentCoach(root,hands,{source,finish,botReport,reportID,unav
   const buttons=target.querySelectorAll('[data-pick]')
   buttons.forEach((button,i)=>button.onclick=()=>{
    buttons.forEach(b=>b.disabled=true)
-   const pick=moves[i],correct=pick===model.best
+   const pick=moves[i],correct=acceptsMove(model,pick)
    if(correct)hits++
    const feedback=target.querySelector('[role=status]')
-   feedback.innerHTML='<h3>'+(correct?'Best tested action':'Try '+model.best.label)+'</h3>'+
+   feedback.innerHTML='<h3>'+(correct?'Correct':'Try '+model.best.label)+'</h3>'+
     '<p>You picked '+pick.label+' ('+evSigned(pick.ev)+' chips EV). '+(correct?'':'The difference is '+evNumber(model.best.ev-pick.ev)+' chips. ')+
     'Score '+hits+' / '+(n+1)+'.</p><p>'+reviewText(decisionReason(hand,index,model))+'</p>'+
     (n+1<queue.length?'<button class=primary>Next decision</button>':'<b>Session complete</b>')
@@ -1319,7 +1354,7 @@ function renderTournamentCoach(root,hands,{source,finish,botReport,reportID,unav
   const list=ranking[view],limit=8,links=[]
   const analyzed=all.filter(row=>row.model).length
   const explanation={
-   mistakes:'Ranked by estimated chips lost versus the best tested action. Close decisions are excluded.',
+   mistakes:'Ranked by estimated chips lost versus the recommended action. Close decisions are excluded.',
    missed:'Mistakes where putting in more chips had positive EV and beat your choice. These also appear under EV mistakes.',
    big:'All pots of 40 BB or more, plus your three largest pots. Uncalled chips are excluded. Open a hand to review each decision.',
    all:'Every voluntary decision in recorded order. Automatic timeouts are excluded.'
@@ -1725,7 +1760,7 @@ function mistakeLabel(e,chosen,best){
    chosen.x?'Calling instead of raising':'Checking instead of betting'
   return streetName+' · '+leak
 }
-const reviewVersion=5
+const reviewVersion=6
 function tournamentDates(ledger,now=Date.now()){
  const dates=new Map()
  const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=now+60000
@@ -1753,10 +1788,10 @@ function trainingHandSummary(hand){
    '. Estimated showdown equity '+evPercent(model.equity)+'. Pot '+e.pot+' chips · '+(e.cost?'Call '+e.cost:'Free to check')+
    (Number.isFinite(e.stack)?' · Stack '+e.stack:'')+'.'
   const setup=model.benchmark?model.benchmark.to+' vs '+model.benchmark.from+' · '+hand.bb+' chips per BB · '+(model.benchmark.bba?'BB ante':'no ante')+'. ':''
-  const prompt=source+' hand '+(hand.num??'—')+' · '+streetName+'. '+setup+context+' Which option has the highest estimated '+(model.icm?'ICM EV ('+model.icm+' remaining)':'chip EV')+'?'
+  const prompt=source+' hand '+(hand.num??'—')+' · '+streetName+'. '+setup+context+' Which action would you take using '+(model.icm?'ICM EV ('+model.icm+' remaining)':'chip EV')+'?'
   const detail='You chose '+chosen.label+' ('+evSigned(chosen.ev)+' chips). '+best.label+' ('+evSigned(best.ev)+' chips) gains an estimated '+evNumber(loss/hand.bb)+' BB. '+decisionReason(hand,index,model)+(model.icm?' Values are chip equivalents of expected payouts.':' No payout adjustment.')
   return {label,loss:loss/hand.bb,chosen:chosen.label,best:best.label,context,
-   quiz:[prompt,moves.map(m=>m.label),moves.indexOf(best),detail,null,hand.id+'/'+index]}
+   quiz:[prompt,moves.map(m=>m.label),moves.indexOf(best),detail,null,hand.id+'/'+index,moves.indexOf(model.peak)]}
  })
  // Count each decision once per possible mistake, even if hero played it well.
  const opportunities={}
@@ -1808,7 +1843,7 @@ function tournamentRetries(records,sessions,day,existing=[]){
  const used=new Set(existing.map(q=>q[5]).filter(Boolean))
  for(const [k,session] of Object.entries(sessions||{})){
   if(+k>=day)continue
-  session.review.forEach((q,i)=>{if(q[5]&&session.answers[i]===q[2])used.add(q[5])})
+  session.review.forEach((q,i)=>{if(q[5]&&(session.answers[i]===q[2]||Number.isInteger(q[6])&&session.answers[i]===q[6]))used.add(q[5])})
  }
  const picks=[]
  for(const source of ['Solo','Friends']){
@@ -1883,9 +1918,9 @@ function patternBaseline(model,leak){
 }
 function patternResult(previous,spot,choice,now=Date.now()){
  const {model,base,hand}=spot
- const hit=choice===model.best
+ const hit=acceptsMove(model,choice)
  const saved=(choice.ev-base.ev)/hand.bb
- const lost=(model.best.ev-choice.ev)/hand.bb
+ const lost=hit?0:(model.best.ev-choice.ev)/hand.bb
  const recent=[...(previous?.recent||[]),Number(hit)].slice(-20)
  return {firstPractice:previous?.firstPractice||now,n:(previous?.n||0)+1,hits:(previous?.hits||0)+Number(hit),recent,
   saved:(previous?.saved||0)+saved,lost:(previous?.lost||0)+lost,
@@ -2004,8 +2039,11 @@ function seriesReadiness(records,practice,day){
  let points=0,weight=0,provisional=false
  for(const [name,b] of Object.entries(sources)){
   const w=name==='Training'?30:35
+  b.weight=b.n?w:0
+  b.needed=Math.max(0,(name==='Training'?10:30)-b.n)
   if(b.n){points+=w*b.hits/b.n;weight+=w}
-  if(b.n<(name==='Training'?10:30))provisional=true
+  if(b.needed)provisional=true
  }
+ for(const b of Object.values(sources))b.share=weight?b.weight/weight:0
  return {score:weight?Math.round(100*points/weight):null,provisional,sources,stages,stacks,overall}
 }

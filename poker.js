@@ -2490,6 +2490,16 @@ function jamShare(h,raises,late,width){
  return share/total
 }
 function humanTurnMs(g){return g.board.length?30000:20000}
+// EV and incremental commitments must be in the same units (chips or BB).
+// Keep a meaningful EV edge even when the cheaper action has a high ratio.
+function efficientAlternative(ev,cost,top,commit){
+ return top>0&&ev>=.8*top&&cost>=0&&cost<commit&&
+  top-ev<=.05*(commit-cost)&&ev*commit>top*cost
+}
+function botPrefersCall(g,ref,cost,target){
+ return ref.call>0&&ref.raise>0&&target<=g.stacks[g.actor]+g.bet[g.actor]&&
+  efficientAlternative(ref.call,cost/g.bb,ref.raise,(target-g.bet[g.actor])/g.bb)
+}
 function bot(g){
  const i=g.actor,hand=g.hole[i],{cost,raise,min,max}=options(g)
  const pairs=hand.length===3?hand.map((_,k)=>hand.filter((_,j)=>k!==j)):null
@@ -2998,6 +3008,7 @@ function bot(g){
    else if(edge>.15&&chance(line.frequency*line.weight)){attack=true;size=line.target}
    if(attack&&line.jam)size=max
   }
+  if(attack&&botPrefersCall(g,line,cost,line.target)){attack=false;defend=true}
   if(!attack&&line.call!==null&&Math.abs(line.call)>.25&&chance(line.weight))defend=line.call>0
  }else if(!g.board.length&&raise&&cost&&h.length===2&&(!g.variant||g.variant==='holdem')&&
     g.order.length>=3&&g.events.filter(e=>e.a==='raise').length===1){
@@ -3009,6 +3020,7 @@ function bot(g){
     attack=true
     size=3*g.high
    }
+   if(attack&&botPrefersCall(g,ref,cost,3*g.high)){attack=false;defend=true}
    if(!attack&&ref.call<-.20)defend=false
    if(!attack&&ref.call>.20)defend=true
   }else if(attack&&h[0][1]!==h[1][1]&&a!==b&&!cheap&&!sidePot){
