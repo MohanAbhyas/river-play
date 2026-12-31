@@ -62,6 +62,8 @@ main:has(#arena),main:has(#demo){max-width:1320px;margin-top:18px}
 .nameplate em{position:absolute;right:-7px;top:-11px;border-radius:50%;font:800 11px/20px system-ui;color:#4f371c;background:#ffdb86;border:2px solid #a47344;width:24px}
 .turn .nameplate,.won .nameplate{border-color:#ffda8a;box-shadow:0 0 20px #ffc05c80;background:#332d23}
 .turn .nameplate span,.won .nameplate span,.acted .nameplate span{color:#ffda8a}
+/* Avoid continuously repainting filtered SVGs across the final table. */
+.finalTableFelt .person :is(.face,.blink),.finalTableFelt .turn .hands{animation:none}
 .turn .face{animation:think 1.8s infinite alternate}
 .turn .hands{animation:ponder 1s infinite alternate}
 .acted .hands{animation:push .62s ease-in-out}
@@ -108,7 +110,7 @@ main:has(#arena),main:has(#demo){max-width:1320px;margin-top:18px}
 .summaryStrip b{font-size:clamp(16px,1.7vw,22px)}
 .summaryStrip small,.setup label,.fieldDesk small{font-size:11px;letter-spacing:1px}
 .liveStrip{grid-auto-columns:auto;margin:0}
-#levelProgress{position:absolute;bottom:0;left:0;width:100%;height:3px;background:var(--mint);transition:width .4s linear}
+#levelProgress{position:absolute;bottom:0;left:0;width:100%;height:3px;background:var(--mint);transform-origin:left}
 #countdown,.result h2,.setup .row b{color:#ffdc9e}
 .clockNote,.note,.chipGuide{font-size:13px;color:#b4c3c7}
 .clockNote:not(:empty){margin-top:6px;color:#ffd49a}

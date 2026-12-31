@@ -499,7 +499,12 @@ function updateClock(){
  const f=g.field
  setClockText('countdown',clockLabel(f))
  setClockText('levelTitle',blindLabel(f))
- if($('levelProgress')?.style)$('levelProgress').style.width=(f.intermission?f.intermission/30:f.level===BLINDS.length?1:1-f.elapsed/f.seconds)*100+'%'
+ // Keep the bar's layout fixed while the tournament clock runs.
+ const progress=$('levelProgress')
+ if(progress?.style){
+  const left=f.intermission?f.intermission/30:f.level===BLINDS.length?1:1-f.elapsed/f.seconds
+  progress.style.transform='scaleX('+Math.max(0,Math.min(1,left))+')'
+ }
  setClockText('clockNote',f.result?'':f.breakDue?'Scheduled break after this hand':f.intermission?'Scheduled break · next deal at '+blindLabel(f):
   paused?'Tournament paused':g.saved?'Clock held between hands':f.level!==g.handLevel?'New blinds start on the next deal · current hand stays at '+g.bb/2+' / '+g.bb:'')
 }

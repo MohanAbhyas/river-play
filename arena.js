@@ -427,10 +427,17 @@ document.addEventListener?.('click',event=>{
  if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return
  target.animate?.([{boxShadow:'inset 0 0 0 3px #fff4c6',filter:'brightness(1.35)'},{boxShadow:'inset 0 0 0 0 transparent',filter:'brightness(1)'}],{duration:360})
 },true)
+function soloActionLog(){
+ const ready=!g.stage&&!g.done&&!g.actor&&!paused
+ const events=displayedEvents(g)
+ return `<small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!options(g).discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}`
+}
 function togglePhone(button){
  const open=button.getAttribute('aria-expanded')!=='true'
  button.setAttribute('aria-expanded',String(open))
  if(open&&button.id==='handTools'){
+  const panel=button.parentElement.querySelector('#actionLog')
+  if(panel)updateTable(panel,soloActionLog())
   const log=button.parentElement.querySelector('.log')
   if(log)log.scrollTop=log.scrollHeight
  }
@@ -683,13 +690,14 @@ function paint(actionOnly=false){
  if(canAutoDeal()&&!paused)controls='<div class="autoNext" style="--dealTime:'+dealDelay()+'ms">Next hand in '+(dealDelay()/1000)+'s</div>'+controls
  if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
  const events=displayedEvents(g)
- const actionLog=`<small>ACTION LOG</small><div class=log>${log(events)}</div>${ready&&!o.discard?btn('Practice hint','hint()')+'<p id=answer></p>':''}`
+ const logOpen=$('handTools')?.getAttribute?.('aria-expanded')==='true'
+ const actionLog=logOpen?soloActionLog():''
  // At a single active table the toolbar, chip guide and field summary
  // stay mounted while the board, actions and legal choices change.
- if(actionOnly&&!paused&&!ended&&g.field&&!g.field.others.length&&$('actionLog')?.firstElementChild){
+ if(actionOnly&&!paused&&!ended&&g.field&&!g.field.others.length&&$('actionLog')?.parentElement){
   updateTable($('felt'),scene(g))
   updateTable($('tableControls'),controls)
-  updateTable($('actionLog'),actionLog)
+  if(logOpen)updateTable($('actionLog'),actionLog)
  }else{
  updateTable($('arena'),`${tourStrip()}${endSummary()}${atSoloFinalTable()&&!g.field.result?finalTableBanner(g.field.remaining):''}${g.saved&&g.finished&&g.rival?'<section class=rivalDebrief><h2>Rival debrief</h2><p>'+g.rival.attempts+' coaching actions this tournament.</p>'+btn('Review and practice','page(11)',true)+'</section>':g.saved&&g.rival?.last?`<p class=note>Adaptive rival · The last adjustment was in hand ${g.rival.last.hand}, based on ${g.rival.last.folds} ${g.rival.last.kind==='riverBet'?'river bets':g.rival.last.kind==='sizing'?'small flop bets':'folds'} in ${g.rival.last.n} comparable decisions.</p>`:''}<div class="row toolbar soloBar"><small>${tableGame(g)} · Hand ${g.num}</small>
  ${phoneToggle('soloTools','Settings')}
@@ -706,7 +714,7 @@ function paint(actionOnly=false){
  if(ready&&o.raise)syncBetSize()
  updateClock()
  if(ended&&g.finished)scheduleSoloReview(g)
- const l=document.querySelector('.log');l.scrollTop=l.scrollHeight
+ if(logOpen){const l=$('actionLog').querySelector('.log');l.scrollTop=l.scrollHeight}
  if(ended||g.stage==='action'&&g.out[focusSeat]&&events.at(-1)?.i===focusSeat)renderBook()
  schedule()
 }
