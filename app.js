@@ -619,8 +619,15 @@ function renderTrainingPlan(){
  const source=trainingPlanSource,root=$('personalPlan')
  const choices=['Practice','Friends','Gambit']
  currentTrainingPlan=personalizedPlan(state.hands,source,state.completedDrills)
+ const completed=item=>(state.completedDrills||[]).includes(drillKey(source,item))
+ const pending=currentTrainingPlan.findIndex(item=>!completed(item))
+ const nextIndex=Math.max(0,pending),next=currentTrainingPlan[nextIndex]
+ const saved=new Set(state.hands.filter(h=>h.source===source&&(!h.variant||h.variant==='holdem')).map(h=>h.id)).size
+ const collect=source==='Practice'?'Play a solo Hold’em hand.':source==='Friends'?'Import a Friends export under History.':'Paste a hand under History and choose Gambit as the text import source.'
+ const empty=`<p>No drill available yet. ${collect} Look for a heads-up turn bet you faced and compare the call price with your clean outs.</p>`
  const cards=currentTrainingPlan.map((item,index)=>{
-  const completed=(state.completedDrills||[]).includes(drillKey(source,item))
+  const featured=index===nextIndex
+  const button=featured?(pending<0?'Replay drill':'Start drill'):'Drill hand '+(item.hand.num??'from history')
   const counts=item.countLabel||(item.kind==='limp'?'limps':'folds')
   const alternative=item.kind==='barrel'?'double barrels':item.kind==='value'?'strong hands bet':item.kind==='bluff'?'high cards checked':item.kind==='threeBet'?'3-bets taken':item.kind==='blind'?'defenses taken':item.kind==='sizing'?'bets at least one-third pot':''
   const progress=alternative?' · Recent '+(item.current.n-item.current.folds)+' / '+item.current.n+' '+alternative:''
@@ -628,16 +635,21 @@ function renderTrainingPlan(){
   const adjusts=['fold','turn','blind','sizing'].includes(item.kind)
   const status=item.easing?(adjusts?'Rival pressure paused for this spot':'Fewer flagged choices'):
    (item.rivalNote||adjusts&&item.active)?'Active rival focus':'Review focus'
-  return `<div class=trainingPlanItem><small>${status}</small><h3>${safeText(item.title)}</h3>
- <p>${safeText(item.context)} · Recent ${item.current.folds} / ${item.current.n} ${counts}${previous}${progress}</p>
- ${item.rivalNote?'<p class=planScore>'+safeText(item.rivalNote)+'</p>':''}${planAccuracy(source,item.kind)}<p>${safeText(item.correction)}</p><p class=note>${safeText(item.goal)}</p>
- <div class=row>${btn('Drill hand '+(item.hand.num??'from history'),'openPlanDrill('+index+')',true)}
- ${completed?'<span class=note>Drill completed</span>':''}</div></div>`
- }).join('')
+  return `<div class="trainingPlanItem${featured?' planNext':''}"><small>${featured?(pending<0?'Completed · ':'Up next · '):''}${status}</small><h3>${safeText(item.title)}</h3>
+ <p class=planEvidence>${safeText(item.context)} · Recent ${item.current.folds} / ${item.current.n} ${counts}${previous}${progress}</p>
+ ${item.current.n<=5?'<p class="planSample note">'+(item.current.n===1?'Only one decision.':'Small sample.')+' Review the hand before drawing conclusions about your play.</p>':''}
+ ${item.rivalNote?'<p class=planScore>'+safeText(item.rivalNote)+'</p>':''}${planAccuracy(source,item.kind)}<p>${safeText(item.correction)}</p><p class="planGoal note"><strong>Next time</strong> · ${safeText(item.goal)}</p>
+ <div class=row>${btn(button,'openPlanDrill('+index+')',featured)}
+ ${featured?'<span class=note>Hand '+safeText(String(item.hand.num??'from history'))+'</span>':''}
+ ${completed(item)?'<span class=note>Drill completed</span>':''}</div></div>`
+ })
+ const featuredCard=cards.splice(nextIndex,1)[0]
  root.innerHTML=`<div class="row spread"><h2>Your training plan</h2>
  <label>Evidence source<select id=planSource onchange="trainingPlanSource=this.value;renderTrainingPlan()">${choices.map(choice=>'<option '+(choice===source?'selected':'')+'>'+choice+'</option>').join('')}</select></label></div>
- <p class=note>Actual hands, newest first within each spot. Frequencies describe play. Quiz scores count your first estimate per hand. The rival uses public betting patterns only.</p>
- <div class=planGrid>${cards||'<p>No recurring leak is supported by the latest sample. Review recorded decisions while you collect comparable hands.</p>'}</div><details><summary>How do I unlock more drills?</summary><p>Face a heads-up turn bet or reach a heads-up river with the option to bet and trips or better, or high card. ICM needs a new paid solo bubble or final-table hand where one opponent covers your all-in call. Free games have no payout pressure.</p></details>`
+ <p class=note>${source} · ${saved} saved Hold’em ${saved===1?'hand':'hands'}. Each drill shows recent decisions in similar spots.</p>
+ ${next?'<div class=planGrid>'+featuredCard+cards.join('')+'</div>':empty}
+ <details><summary>How to read the evidence</summary><p>Frequencies alone can’t tell you whether a play was correct. Quiz scores count your first estimate per hand. The rival uses public betting patterns only.</p></details>
+ <details><summary>How do I unlock more drills?</summary><p>Face a heads-up turn bet or reach a heads-up river with the option to bet and trips or better, or high card. ICM needs a new paid solo bubble or final-table hand where one opponent covers your all-in call. Free games have no payout pressure.</p></details>`
 }
 function openPlanDrill(index){
  const item=currentTrainingPlan[index],source=trainingPlanSource

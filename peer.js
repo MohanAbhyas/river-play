@@ -886,6 +886,8 @@ const directFriends=(()=>{
     notice('Your table is still open. Use another tab for a different invite.')
    }else location.reload()
   })
+  if(id('peerGuide'))id('peerGuide').innerHTML=openingGuide(true)
+  if(match)id('vpnLabel').textContent='Play chips only · Join only if you trust the host. Keep this tab open.'
   if(match&&!pinned)id('vpnLabel').textContent='Direct only. For automatic fallback ask the host for a fresh link.'
   id('sharedName').value=(match&&friendSession.inviteName)||friendLocal.friendName||''
   if(match){
@@ -894,11 +896,16 @@ const directFriends=(()=>{
    id('sharedHeading').textContent=pass?'Return to your seat':'Join a private tournament'
    if(pass){
     id('sharedName').parentElement.hidden=true
+    id('nameHelp').hidden=true
     id('sharedName').value='Returning'
     id('sharedStart').textContent='Claim my seat'
    }
    if(token&&friendSession.inviteName)setTimeout(()=>id('sharedStart').click(),0)
   }
+  id('sharedName').addEventListener('input',()=>{
+   id('sharedName').removeAttribute('aria-invalid')
+   id('nameError').hidden=true
+  })
   id('sharedName').onkeydown=e=>{
    if(e.key==='Enter'&&!e.isComposing){e.preventDefault();id('sharedStart').click()}
   }
@@ -929,7 +936,15 @@ const directFriends=(()=>{
   id('sharedStart').onclick=async()=>{
    try{
     if(id('sharedStart').disabled)return
-    const name=nickname(id('sharedName').value)
+    const field=id('sharedName'),error=id('nameError')
+    let name
+    try{name=nickname(field.value)}catch(e){
+     field.setAttribute('aria-invalid','true')
+     error.textContent=e.message
+     error.hidden=false
+     field.focus()
+     return
+    }
     if(hostRoom||channel?.readyState==='open')throw Error('Open a new tab for a different room.')
     if(match){
      id('sharedStart').disabled=true

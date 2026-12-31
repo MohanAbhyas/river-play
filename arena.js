@@ -220,7 +220,7 @@ function syncSoloTurn(){
  }
 }
 function showSoloTime(ms){
- setClockText('soloTurn','Your turn · '+Math.max(0,Math.ceil(ms/1000))+'s')
+ drawTurnTime(ms)
 }
 function checkSoloTurn(now=performance.now()){
  if(soloTurn?.end==null||soloTurn.game!==g||paused||!tableOpen||g.done||g.stage||g.actor!==0)return false
@@ -424,6 +424,7 @@ function actionFeedback(text,pending=false,failed=false){
 document.addEventListener?.('click',event=>{
  const target=event.target.closest?.('button,summary,a.hostLink')
  if(!target||target.disabled||target.classList.contains('rack'))return
+ if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return
  target.animate?.([{boxShadow:'inset 0 0 0 3px #fff4c6',filter:'brightness(1.35)'},{boxShadow:'inset 0 0 0 0 transparent',filter:'brightness(1)'}],{duration:360})
 },true)
 function togglePhone(button){
@@ -450,6 +451,32 @@ function tableBlock(key,html,preview){
  }
  tableBlocks.set(key,html)
  return html
+}
+// Only new transfers need geometry. Read the rendered endpoints together so
+// mobile rack offsets, split awards and different table shapes use the same path.
+function animateTransfers(root){
+ if(document.hidden||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return
+ const pot=root.querySelector('.potLabel')?.getBoundingClientRect()
+ if(!pot)return
+ const moves=[]
+ for(const pile of root.querySelectorAll('[data-transfer]')){
+  const rack=root.querySelector('[data-rack="rack-'+pile.dataset.transfer+'"]')||pile.parentElement
+  const box=pile.getBoundingClientRect()
+  const vector=target=>'translate('+(target.left-box.left+(target.width-box.width)/2)+'px,'+
+   (target.top-box.top+(target.height-box.height)/2)+'px)'
+  const start=vector(rack.getBoundingClientRect()),end=vector(pot)
+  moves.push({pile,start,end})
+ }
+ for(const {pile,start,end} of moves){
+  const award=pile.classList.contains('wonChip')
+  const tempo=Number(g?.speed)||1
+  pile.animate?.([
+   {transform:award?end:start,opacity:0},
+   {opacity:1,offset:.12},
+   {opacity:1,offset:.82},
+   {transform:award?start:end,opacity:0}
+  ],{duration:Math.max(180,(award?680:440)/tempo),easing:'cubic-bezier(.24,.6,.36,1)'})
+ }
 }
 function updateTable(root,html){
  if(!document.createElement){root.innerHTML=html;return}
@@ -487,6 +514,7 @@ function updateTable(root,html){
  // placeholder without a matching mounted block. Materialize it once.
  for(const slot of root.querySelectorAll('[data-keep]'))slot.outerHTML=tableBlocks.get(slot.dataset.keep)
  for(const slot of root.querySelectorAll('svg[data-slot]'))slot.outerHTML=avatar(Number(slot.dataset.slot))
+ if(html.includes('data-transfer='))animateTransfers(root)
 }
 let lastScene=null
 function oddsSwitch(){
@@ -621,7 +649,7 @@ function scene(game,preview=false){
   const person=`<div data-seat="seat-${i}" class="person ${turn?'turn':''} ${fold&&!game.shownSeats?.includes(i)?'folded':''} ${won?'won':''} ${recent&&fresh?'acted':''} ${i===0&&!game.watching?'hero':''} ${recent&&game.stage==='action'&&state.voices&&speaking?'talking':''}" style="--left:${x}%;left:${x}%;top:${y}%;--delay:${game.order.indexOf(i)*.09}s;--pitch:${((game.order.indexOf(i)+game.order.length-1)%game.order.length)*.054}s;--dx:${50-x}cqw;--dy:${36-y}cqh" ${preview||game.online||!i?'':'onclick="chooseSeat('+i+');document.getElementById(\'book\').scrollIntoView()"'}>${avatar(i,!preview&&!!document.createElement)}
   <div class="pockets ${count>2?'many':''} ${flip&&i&&faced?'showdown':''}">${fold&&i&&!faced&&(!recent||!fresh)?'':faced?feltCards(game.hole[i],0,show):'<i></i>'.repeat(count)}</div>
   <div class=nameplate>${i===game.button?'<em>D</em>':''}${names[i]}<br><span>${label}</span>${show?.badge(i)||''}</div>
-  ${recent&&fresh&&e.x?'<div class=chip></div>':''}${won&&fresh?'<div class="chip wonChip"></div>':''}</div>`
+  ${fresh&&(won||recent&&e.x)?`<div class="chip${won?' wonChip':''}" data-transfer="${i}" aria-hidden=true>${towers(won||e.x)}</div>`:''}</div>`
   const rack=chipBank(stack,i,x,y,game.bb,preview).replace('<button ',`<button data-rack="rack-${i}" `)
   return tableBlock('seat-'+i,person,preview)+tableBlock('rack-'+i,rack,preview)
  }).join('')}</div>${show?.strip||''}</div>`
@@ -649,10 +677,9 @@ function paint(actionOnly=false){
  if(bet&&draft===null)bet.remove?.()
  const o=options(g),ended=g.done&&g.saved
  let controls=ended?`<div class=row>${btn(g.buddy?'Take Poker Buddy quiz →':g.finished?'New tournament':'Next hand →',g.buddy?"g.stage='';save();renderBuddy()":g.finished?'g=null;save();table()':'next()',true)} ${btn('Review hand','page(3)')} ${g.awards.map((x,i)=>x?names[i]+' received '+x:'').filter(Boolean).join(' · ')}</div>${revealFeedback()}`:ready?o.discard?discardControls(g.hole[0],'move'):
- `${sizingButtons(g,o)}<div class=row>${o.cost?btn('Fold',"move('fold')"):''}${btn(o.cost?'Call '+o.cost:'Check',"move('call')",true)}
- ${o.raise?`<input aria-label="Total bet" inputmode=numeric type=number id=size data-hand=${g.num} data-action=${g.events.length} value="${draft??o.min}" min=${o.min} max=${o.max}>${btn(g.high?'Raise to':'Bet',"move('raise',+$('size').value)")}${btn(o.potCapped?'Pot · '+o.max:'All in',"move('raise',"+o.max+")")}`:''}</div>`:
+ bettingControls(g,o,'move',draft):
  paused?'Paused · resume or step through the action.':g.stage==='showdown'||g.done&&g.stage==='street'?'Betting is closed · Watch the board run out.':'Watch the table · choose a player to make a read.'
- if(ready)controls='<b id=soloTurn></b> '+controls
+ if(ready)controls=(g.field?turnMeter():'')+controls
  if(canAutoDeal()&&!paused)controls='<div class="autoNext" style="--dealTime:'+dealDelay()+'ms">Next hand in '+(dealDelay()/1000)+'s</div>'+controls
  if(ended&&g.field?.intermission&&!g.buddy)controls='Scheduled break · '+btn('Skip break','skipBreak()')
  const events=displayedEvents(g)
@@ -676,6 +703,7 @@ function paint(actionOnly=false){
  <div class=side>${phoneToggle('handTools','Hand log & tournament')}<section id=actionLog>${actionLog}</section>${tournamentPanel()}</div></div>`)
  document.querySelectorAll?.('.fieldDesk details').forEach((el,i)=>el.open=!!openPanels[i])
  }
+ if(ready&&o.raise)syncBetSize()
  updateClock()
  if(ended&&g.finished)scheduleSoloReview(g)
  const l=document.querySelector('.log');l.scrollTop=l.scrollHeight

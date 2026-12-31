@@ -248,6 +248,7 @@ function updateTime(level){
  if(awaitingSync){$('clock').textContent='Syncing…';return}
  const phase=room.phase,sec=x=>Math.max(0,Math.ceil((x-performance.now())/1000))
  setClockText('clock',room.vote?'ICM vote · '+Math.max(0,Math.ceil((room.vote.until-Date.now())/1000))+'s':room.fast&&phase!=='finished'?'Finishing bots…':phase==='finished'?'Complete':phase==='award'?room.field?.waiting?'Waiting for other hands':'Next deal · '+sec(deadline)+'s':phase==='turn'?(room.choices?'Your move':room.names[room.game.actor])+' · '+sec(deadline)+'s':phase==='action'?'Action':phase==='deal'?'Dealing':phase==='showdown'?'Cards up':phase==='street'?'Board':' ')
+ if(room.choices&&phase==='turn'&&!room.vote)drawTurnTime(deadline-performance.now())
  if(level)room.level=level
  setClockText('level','L'+room.level+' · '+clockFace(sec(blindEnd)))
 }
@@ -532,9 +533,7 @@ function renderHand(){
   if(!first&&!room.fast&&!state.mutedPlayers.includes(names[event.i])&&state.voices&&!document.hidden&&!document.querySelector('dialog[open]'))sayAtTable(liveLabel(event),g.ids[event.i])
  }
  let controls=g.saved?g.awards.map((v,i)=>v?names[i]+' received '+num(v):'').filter(Boolean).join(' · '):'Watch the action'
- if(o)controls=o.discard?discardControls(g.hole[0],'playMove'):`${sizingButtons(g,o)}<div class=row>${o.cost?'<button onclick="playMove(\'fold\')">Fold</button>':''}<button class=primary onclick="playMove('call')">${o.cost?'Call '+o.cost:'Check'}</button>
- ${o.raise?`<input aria-label="Total bet" inputmode=numeric type=number id=size min=${o.min} max=${o.max} value=${o.min}>
- <button onclick="playMove('raise',+$('size').value)">${g.high?'Raise to':'Bet'}</button><button onclick="playMove('raise',${o.max})">${o.potCapped?'Pot · '+o.max:'All in'}</button>`:''}</div>`
+ if(o)controls=turnMeter()+(o.discard?discardControls(g.hole[0],'playMove'):bettingControls(g,o,'playMove',draft))
  if(room.revealDeal)controls+=' <button id=showCards onclick="showCards()">Show my cards</button>'
  if(room.shown?.length)controls+='<div class=shownNotice>'+room.shown.map(i=>i===room.seat?'You showed your cards':room.names[i]+' showed their cards').join(' · ')+'</div>'
  const rank=room.finish||room.places[room.seat]
@@ -565,8 +564,10 @@ function renderHand(){
  <section><small>STANDINGS</small>${room.names.map((name,i)=>({name,i})).filter(p=>p.name).sort((a,b)=>(room.places[a.i]||0)-(room.places[b.i]||0)||room.game.stacks[b.i]-room.game.stacks[a.i]).map(({name,i})=>friendStanding(name,i)).join('')}</section></div></div>`)
  bindFinish()
  if(o?.raise&&$('size')){
+  if(!keep)$('size').value=o.min
   $('size').dataset.turn=room.turn
   if(keep&&$('size')!==previous)$('size').value=draft
+  syncBetSize()
   if(editing&&$('size')!==previous)$('size').focus({preventScroll:true})
  }
  $('counts').onclick=()=>{state.countLabels=!state.countLabels;save();updateTable($('felt'),scene(g));$('counts').textContent=(state.countLabels?'Hide':'Show')+' counts'}

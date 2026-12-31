@@ -76,7 +76,8 @@ main:has(#arena),main:has(#demo){max-width:1320px;margin-top:18px}
 .hero .nameplate{background:#163734;border-color:#86ccac}
 .folded.acted:not(.hero) .pockets{animation:muck .6s forwards}
 .won svg{filter:drop-shadow(0 0 14px #f6bd72)}
-.chip{position:absolute;width:2.6cqw;height:2.6cqw;border:3px dashed white;background:#ce5148;border-radius:100%;left:40%;top:45%;box-shadow:0 3px #6c302b,0 5px #e89b8c,0 6px #6c302b;animation:toPot .75s ease-in forwards}
+.chip{position:absolute;display:flex;align-items:flex-end;left:0;top:0;pointer-events:none;opacity:0;--d:clamp(9px,1.65cqw,18px);filter:drop-shadow(1px 3px 2px #0007)}
+.room .person:has(.chip){z-index:5}
 .match .log{max-height:clamp(350px,34vw,545px);margin:12px 0;font-size:13px}
 .match .log .line:last-child{color:#ffe0a9}
 .controls{min-height:76px;margin-bottom:15px;color:#bcd3d7;padding:15px}
@@ -86,7 +87,6 @@ main:has(#arena),main:has(#demo){max-width:1320px;margin-top:18px}
 @keyframes ponder{to{transform:translate(3px,-5px)}}
 @keyframes push{50%{transform:translateY(-11px)}}
 @keyframes muck{to{translate:calc(var(--dx)*.45) calc(var(--dy)*.45);opacity:0;rotate:20deg}}
-@keyframes toPot{80%{opacity:1}to{translate:var(--dx) var(--dy);opacity:0}}
 @media(max-width:960px){.lobby,.match{grid-template-columns:1fr}.room{height:540px}.match .log{max-height:135px}}
 @media(max-width:570px){
  .room{height:500px}.person{width:19cqw}.person svg{width:14cqw}.nameplate{font-size:clamp(9px,2.6cqw,12px);padding:5px 0}
@@ -141,8 +141,6 @@ button:disabled{cursor:default;opacity:.5}
 .tower:before,.tower:after{content:"";position:absolute;inset:0;border-radius:inherit;background:repeating-linear-gradient(0deg,#0007 0 1px,transparent 1px calc(var(--d)*.118))}
 .tower:after{top:0;height:calc(var(--d)*.48);transform:translateY(-50%);border-radius:50%;background:radial-gradient(ellipse,var(--ink) 45%,#fff9 48%,var(--ink) 53% 57%,transparent 60%),repeating-conic-gradient(var(--ink) 0 34deg,#fffee8 34deg 45deg);box-shadow:0 1px 1px #0008,inset 0 1px #fff6}
 .rack span{position:absolute;top:100%;background:#071c20ed;border-radius:6px;padding:1px 5px;font:600 clamp(10px,1.25cqw,13px) system-ui}
-.wonChip{animation:award .75s ease-out both}
-@keyframes award{from{translate:var(--dx) var(--dy)}to{opacity:0}}
 @media(max-width:700px){
  .summaryStrip{grid-auto-flow:row;grid-template-columns:repeat(2,1fr);gap:6px 0;padding:9px 0}
  .summaryStrip>div{border:0;padding:0 10px}
@@ -1258,3 +1256,87 @@ html[data-theme=light] header{background:#fffdf7;border-color:#d7ded4}
 .readySources b,.readyWeek b{display:block;font-size:18px;margin-top:4px;color:#95ead3}
 .readyLine{border-top:1px solid #ffffff25;padding:12px 0}
 .readyLine progress,.readyLine small{display:block;width:100%;accent-color:#60cebb}
+
+/* Decision controls. Keep the maximum bet away from the call target. */
+.match .controls{container-type:inline-size}
+.turnMeter,.callActions,.betActions,.raiseActions{display:flex;align-items:center;gap:7px}
+.turnMeter{color:var(--mint);font:650 13px/1.4 system-ui;font-variant-numeric:tabular-nums;margin-bottom:8px;gap:12px}
+.turnMeter span{flex:1;background:color-mix(in srgb,currentColor 18%,transparent);border-radius:4px;overflow:hidden}
+.turnMeter i{display:block;height:4px;background:currentColor;transform:scaleX(var(--remaining,1));transform-origin:left}
+.turnMeter.lastSeconds{color:#ffb78c}
+[data-theme=light] .turnMeter.lastSeconds{color:#9f3416}
+.controls[inert] .turnMeter{visibility:hidden}
+.betActions{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+.callActions button{flex:1}
+.callActions button.primary{flex:1.6}
+.betActions .sizes{margin:0;grid-area:1/2}
+.betActions .sizes button{flex:1;padding:5px 1px;font-size:13px}
+.betActions .sizes button[aria-pressed=true]{border-color:var(--mint);box-shadow:inset 0 -3px var(--mint);background:#24574c;color:#fff}
+[data-theme=light] .betActions .sizes button[aria-pressed=true]{background:#d6f5e7;color:#104b3d}
+.match .controls .betActions button,.match .callActions button,#content .match .betActions button{min-height:44px;padding-inline:5px;min-width:0;overflow-wrap:anywhere}
+.raiseActions{display:grid;grid-template-columns:minmax(0,1fr) 1fr 1.45fr;grid-area:2/2}
+.match .controls .raiseActions #size{margin:0;width:100%;min-width:0;font-size:16px;padding:6px 2px;min-height:44px}
+#size[aria-invalid=true]{outline:2px solid #ed865c;outline-offset:-2px}
+.submitBet:disabled{opacity:.55;cursor:not-allowed}
+#betRange{grid-area:2/1;font:550 13px system-ui;font-variant-numeric:tabular-nums}
+.betActions:has([aria-invalid=true]) #betRange{color:#ffb78c}
+[data-theme=light] .betActions:has([aria-invalid=true]) #betRange{color:#9f3416}
+@container (width < 520px){
+ .betActions{grid-template-columns:1fr;gap:6px}
+ .betActions .sizes,.raiseActions,#betRange{grid-area:auto}
+ #betRange{font-size:12px;text-align:center}
+ .match .controls .raiseActions button{font-size:13px;line-height:1.2}
+}
+#personalPlan .planNext{border-color:var(--mint);background:linear-gradient(140deg,#173c36,#11282b)}
+.planNext h3{font:normal 24px/1.18 Georgia,serif;margin:7px 0}
+.planNext small{letter-spacing:1.1px;text-transform:uppercase}
+[data-theme=light] #personalPlan .trainingPlanItem{background:#f5faf6;color:var(--ink);border-color:#c4d8ce}
+[data-theme=light] #personalPlan .planNext{background:linear-gradient(140deg,#e4f6ec,#fffefa);border-color:var(--mint)}
+#personalPlan .trainingPlanItem small{color:var(--mint)}
+.trainingPlanItem .planEvidence{font-variant-numeric:tabular-nums;font-size:14px}
+.trainingPlanItem .planGoal{border-inline-start:3px solid var(--mint);padding-inline-start:10px}
+.trainingPlanItem .planGoal strong{font:700 14px system-ui;letter-spacing:normal}
+.trainingPlanItem .planSample{color:#ffe1a2}
+[data-theme=light] .trainingPlanItem .planSample{color:#80460a}
+@media(max-width:530px){
+ .planNext button{flex:1;min-height:44px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .turnMeter i{transition:transform .22s linear}
+ .turnMeter{animation:turnArrives .32s ease-out}
+ .betActions .sizes button{transition:background-color .16s,box-shadow .16s}
+ #actionFeedback:not([hidden]){animation:confirmMove .18s ease-out}
+ @keyframes turnArrives{from{opacity:.4;translate:0 3px}}
+ @keyframes confirmMove{from{opacity:0;translate:0 -6px}}
+}
+
+@media(prefers-reduced-motion:reduce){
+ button,.room .chip{transition:none!important}
+}
+
+/* Opening guide and first visit */
+details.openingGuide{max-width:32rem;margin:12px 0 0;padding:0 14px;font-size:14px;border-radius:12px}
+.openingGuide summary,#sharedJoin summary{padding-block:11px;min-height:44px;font-weight:650}
+.openingGuide summary{color:var(--mint)}
+.openingGuide select{width:100%;font-size:16px;min-height:44px;margin:0}
+.openingGuide p{font-size:16px;line-height:1.65;letter-spacing:normal;margin:10px 0;max-width:46ch}
+#sharedJoin #sharedName{margin-bottom:4px}
+#sharedName[aria-invalid=true]{border-color:#ffab98}
+#nameError{color:#ffb9a9;font-weight:650}
+[data-theme=light] #nameError{color:#982e1b}
+[data-theme=light] #sharedName[aria-invalid=true]{border-color:#982e1b}
+#sharedJoin .rulesInfo{border-top:1px solid var(--edge)}
+#sharedStart:disabled{cursor:wait}
+:is(summary,a):focus-visible{outline:3px solid currentColor;outline-offset:3px;border-radius:5px}
+@media(max-width:760px){
+ .welcome h1,.welcome>div:first-child>p{max-width:72%}
+ .welcome .quickOptions select{font-size:16px;min-height:46px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .welcomeArt .introAce{animation:aceArrival .46s cubic-bezier(.18,.76,.25,1) backwards}
+ .welcomeArt .introAce+.introAce{animation-delay:.09s}
+ @keyframes aceArrival{from{opacity:0;translate:0 22px}}
+ .openingGuide[open] p,#nameError:not([hidden]),#sharedOutput:not([hidden]){animation:confirmMove .22s ease-out}
+ #sharedStart:disabled{background-image:linear-gradient(100deg,transparent 30%,#ffffff52,transparent 70%);background-size:250% 100%;animation:linkWait 1.6s linear 3}
+ @keyframes linkWait{from{background-position:150% 0}to{background-position:-50% 0}}
+}

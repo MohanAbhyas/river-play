@@ -5,14 +5,16 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' wss://broker.hivemq.com:8884; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name=theme-color content="#0d151a"><link rel=icon href="river.svg?v=c175bf22dc30">
 <meta name=description content="Practice tournament poker, study your decisions and play with a trusted friend. Virtual chips only."><title>River • Friends</title>
-<link rel=stylesheet href="style.css?v=66077caa0a0f">
-<header><a class=homeMark href="./" target="_blank" rel="noopener"><strong><span class=riverSeal aria-hidden=true>♠</span> River</strong></a><small>FRIENDS · BETA</small><div class=row id=audioTools></div><button id=themeToggle type=button onclick="toggleRiverTheme()">☀ Light</button></header>
-<main><p id=storageStatus role=status></p><div role=status id=network></div><div id=voiceIssue></div><section id=sharedJoin><small>FRIENDS · UP TO 18 PLAYERS</small><h2 id=sharedHeading>Play with friends</h2>
-<label>Display name<input id=sharedName autocomplete=nickname maxlength=12 placeholder="Your name"></label>
-<p class=note id=vpnLabel>One private link · Automatic encrypted relay if needed</p>
+<link rel=stylesheet href="style.css?v=80b0a20076ef">
+<a class=skip href="#main">Skip to content</a><header><a class=homeMark href="./" target="_blank" rel="noopener"><strong><span class=riverSeal aria-hidden=true>♠</span> River</strong></a><small>FRIENDS · BETA</small><div class=row id=audioTools></div><button id=themeToggle type=button onclick="toggleRiverTheme()">☀ Light</button></header>
+<main id=main tabindex=-1><p id=storageStatus role=status></p><div role=status id=network></div><div id=voiceIssue></div><section id=sharedJoin><small>FRIENDS · UP TO 18 PLAYERS</small><h2 id=sharedHeading>Play with friends</h2>
+<label>Display name<input dir=auto aria-describedby="nameHelp nameError" id=sharedName autocomplete=nickname maxlength=12 placeholder="Your name"></label>
+<div class=note id=nameHelp>1–12 letters or numbers. Spaces, _ and - are allowed.</div>
+<div id=nameError role=alert hidden></div>
+<p class=note id=vpnLabel>Play chips only · Invite people you trust. Keep this tab open.</p>
 <label id=rememberLabel hidden><input type=checkbox checked id=rememberSeat style="display:inline;width:auto"> Remember seat on this device for 24 hours</label>
  <button class=primary id=sharedStart>Create tournament link</button>
-<details class=rulesInfo><summary>Privacy &amp; connection</summary><p>Share only with people you trust. HiveMQ and Google STUN see network metadata. After nine seconds River tries encrypted play via HiveMQ. Keep the host tab open. Standby recovery requires direct connections.</p></details></section>
+<div id=peerGuide></div><details class=rulesInfo><summary>Privacy &amp; connection</summary><p>The host controls the deck. The host and standby can see private game state. HiveMQ and Google STUN see network metadata. After nine seconds River tries encrypted play via HiveMQ. Keep the host tab open. Standby recovery requires direct connections.</p></details></section>
 <section id=sharedOutput hidden>
  <div class="row spread"><strong>Private invite</strong><div class=row><button id=sharedCopy>Copy link</button><button id=shareGroup class=primary hidden>Share</button></div></div>
  <span class=note id=copyNotice role=status>Keep this host tab open.</span>
@@ -66,6 +68,6 @@
  <p class=note>Recent network round trips and transfer totals for this connection. The report excludes addresses, names, cards, codes and messages.</p>
  <button id=saveNetwork>Download network report</button></details></div></main>
 <footer>PLAY CHIPS ONLY · KEEP THE HOST BROWSER OPEN</footer>
-<script src="poker.js?v=357923e5b63f"></script><script src="reads.js?v=22e8a6479baa"></script><script src="studio.js?v=ad3f673a22fa"></script>
-<script src="voices.js?v=b99c484ec42f"></script><script src="arena.js?v=81b0ec7713bd"></script><script src="circuit.js?v=45a501282053"></script><script src="room.js?v=fec6464304e2"></script><script src="peer.js?v=97343581a278"></script><script src="training.js?v=9634d608baa8"></script><script src="friends.js?v=fc726317796f"></script>
+<script src="poker.js?v=357923e5b63f"></script><script src="reads.js?v=22e8a6479baa"></script><script src="studio.js?v=1a7f3494a53d"></script>
+<script src="voices.js?v=b99c484ec42f"></script><script src="arena.js?v=227ca0eb99bd"></script><script src="circuit.js?v=45a501282053"></script><script src="room.js?v=fec6464304e2"></script><script src="peer.js?v=fab001e8b706"></script><script src="training.js?v=9634d608baa8"></script><script src="friends.js?v=d72958cf2036"></script>
 </html>

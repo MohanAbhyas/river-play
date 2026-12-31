@@ -261,7 +261,7 @@ function layoutPicker(){
 }
 // Static artwork shares the selected table's felt and metal finishes.
 function welcomeArt(){
- const card=(angle,x,ink,suit)=>`<g transform="translate(${x} 110) rotate(${angle})" fill="${ink}">
+ const card=(angle,x,ink,suit)=>`<g class="introAce" transform="translate(${x} 110) rotate(${angle})" fill="${ink}">
  <rect x="-60" y="-84" width="120" height="168" rx="10" fill="url(#ivory)" stroke="#e1c99d"/>
  <rect x="-55" y="-79" width="110" height="158" rx="7" fill="none" stroke="#ceb585"/>
  ${[0,180].map(turn=>`<g transform="rotate(${turn})"><text x="-41" y="-54" font-size="23">A</text>
@@ -289,11 +289,12 @@ function lobby(){
  syncNames()
  const intro=selectedSeriesEvent?title('RIVER  /  CIRCUIT','Take your seat'):`<div class=welcome>
  <div><small>PLAY CHIPS</small><h1>Take your seat</h1>
- <p>9 seats · 3-minute levels</p>
+ <p>Solo · 8 bots · 3-minute levels</p>
  <div class="two quickOptions"><label>GAME<select id=quickGame>${gameOptions()}</select></label>
  <label>ANTE<select id=quickAnte>${antePicker()}</select></label></div>
  <div class=row><button class=primary id=quickPlay onclick="quickStart()">Quick play →</button>
- ${btn('Play with a friend','page(8)')}${state.hands.length?btn('My training plan','page(11)'):btn('Learn the basics','page(1)')}</div></div>
+ ${btn('Play with a friend','page(8)')}${state.hands.length?btn('My training plan','page(11)'):btn('Learn the basics','page(1)')}</div>
+ ${openingGuide()}</div>
  ${welcomeArt()}</div>`
  main.innerHTML=intro+(selectedSeriesEvent?'':endgamePanel())+`
  ${selectedSeriesEvent?'':'<button class="phoneToggle customToggle" aria-expanded="false" aria-controls="customSetup" onclick="togglePhone(this)">Custom tournament</button>'}
@@ -552,7 +553,7 @@ function sizingButtons(game,offer){
  const choices=sizingTargets(game,offer)
  if(!choices.length)return ''
  return '<div class=sizes aria-label="Set a bet size">'+choices.map(([target,label])=>
-  '<button type=button onclick="setBetSize('+target+')" title="Set total to '+target+'">'+label+'</button>').join('')+'</div>'
+  '<button type=button data-bet="'+target+'" aria-label="'+label+', set total to '+target+'" onclick="setBetSize('+target+')" title="Set total to '+target+'">'+label+'</button>').join('')+'</div>'
 }
 function setBetSize(amount){
  const input=$('size')
@@ -560,4 +561,75 @@ function setBetSize(amount){
  input.value=String(amount)
  actionFeedback('Size set to '+num(amount))
  input.dispatchEvent(new Event('input',{bubbles:true}))
+}
+
+// Reuse engine limits and the existing deadline. No separate action timer.
+function turnMeter(){
+ return '<div class="turnMeter"><b id=turnRemaining role=timer></b><span aria-hidden=true><i></i></span></div>'
+}
+function drawTurnTime(ms){
+ const text=$('turnRemaining')
+ if(!text)return
+ const seconds=Math.max(0,Math.ceil(ms/1000))
+ setClockText('turnRemaining','Your turn · '+seconds+'s')
+ const meter=text.parentElement
+ if(!meter)return
+ const fraction=Math.min(1,Math.max(0,ms/humanTurnMs(g)))
+ meter.style.setProperty('--remaining',fraction.toFixed(3))
+ meter.classList.toggle('lastSeconds',seconds<=5)
+}
+function bettingControls(game,o,moveName,draft){
+ const call=o.cost?'Call '+num(o.cost):'Check'
+ const actions=`<div class=callActions>${o.cost?`<button onclick="${moveName}('fold')">Fold</button>`:''}<button class=primary onclick="${moveName}('call')">${call}</button></div>`
+ if(!o.raise)return actions
+ const limit=o.potCapped?'Pot':'All in'
+ const maxButton=`<button class=maxBet onclick="${moveName}('raise',${o.max})">${limit} · ${num(o.max)}</button>`
+ if(o.max===o.min)return `<div class=betActions>${actions}${maxButton}</div>`
+ const identity=moveName==='move'?'data-hand='+game.num+' data-action='+game.events.length:''
+ return `<div class=betActions>${actions}${sizingButtons(game,o)}
+ <div class=raiseActions>
+ <input aria-label="Total bet" aria-describedby="betRange" inputmode=numeric type=number id=size ${identity}
+  min=${o.min} max=${o.max} required value="${draft??o.min}" oninput="syncBetSize()">
+ <button class=submitBet onclick="if($('size').reportValidity())${moveName}('raise',+$('size').value)">${game.high?'Raise to':'Bet'}</button>
+ ${maxButton}</div>
+ <span id=betRange>Total · ${num(o.min)}–${num(o.max)}</span></div>`
+}
+function syncBetSize(){
+ const input=$('size')
+ if(!input?.validity)return
+ const valid=input.validity.valid
+ input.setAttribute('aria-invalid',String(!valid))
+ const parent=input.closest('.betActions')
+ parent.querySelector('.submitBet').disabled=!valid
+ setClockText('betRange',(valid?'Total · ':'Enter a whole number · ')+num(+input.min)+'–'+num(+input.max))
+ for(const button of parent.querySelectorAll('[data-bet]')){
+  button.setAttribute('aria-pressed',String(valid&&Number(button.dataset.bet)===input.valueAsNumber))
+ }
+}
+
+// Only the opening guide is translated. Keep the English button labels searchable.
+const openingGuides={
+ en:['English','Quick guide','Choose Quick play to face eight bots. Fold to leave a hand, Check to pass for free or Call to match a bet. Review hands in History on this device.','Use a nickname. Share the link privately with people you trust. The host controls the deck and must keep the tab open. Play chips only.'],
+ es:['Español','Guía rápida','Pulsa Quick play para jugar contra ocho bots. Fold abandona la mano, Check pasa sin apostar y Call iguala la apuesta. Revisa tus manos en History en este dispositivo.','Usa un apodo. Comparte el enlace solo con personas de confianza. El anfitrión controla la baraja y debe mantener la pestaña abierta. Solo fichas virtuales.'],
+ pt:['Português','Guia rápido','Escolha Quick play para jogar contra oito bots. Use Fold para desistir, Check para passar sem apostar ou Call para pagar a aposta. Reveja as mãos em History neste dispositivo.','Use um apelido. Envie o link apenas a pessoas de confiança. Quem cria a mesa controla o baralho e precisa manter a aba aberta. Apenas fichas virtuais.'],
+ fr:['Français','Guide rapide','Choisissez Quick play pour affronter huit robots. Fold pour se coucher, Check pour passer sans miser ou Call pour suivre. Retrouvez vos mains dans History sur cet appareil.','Utilisez un pseudonyme. Partagez le lien uniquement avec des proches de confiance. L’hôte contrôle le paquet et doit garder l’onglet ouvert. Jetons fictifs uniquement.'],
+ hi:['हिन्दी','खेलने का तरीका','आठ बॉट के साथ खेलने के लिए Quick play चुनें। हाथ छोड़ने के लिए Fold, बिना दाँव लगाए आगे बढ़ने के लिए Check और दाँव बराबर करने के लिए Call दबाएँ। इसी डिवाइस पर History में पिछले हाथ देखें।','उपनाम चुनें। लिंक सिर्फ़ भरोसेमंद लोगों को भेजें। मेज़बान के पास ताश की गड्डी का नियंत्रण है और उसे टैब खुला रखना होगा। सिर्फ़ आभासी चिप्स से खेलें।'],
+ ar:['العربية','دليل سريع','اختر Quick play للعب ضد ثمانية لاعبين آليين. اختر Fold للانسحاب أو Check للتمرير دون رهان أو Call لمجاراة الرهان. راجع الأيدي السابقة في History على هذا الجهاز.','استخدم اسمًا مستعارًا. شارك الرابط فقط مع أشخاص تثق بهم. يتحكم المضيف في أوراق اللعب وعليه إبقاء علامة التبويب مفتوحة. الرقائق افتراضية فقط.']
+}
+function openingGuide(friends=false){
+ let lang
+ try{lang=localStorage.getItem('river.guide')}catch{}
+ if(!Object.hasOwn(openingGuides,lang))lang=globalThis.navigator?.languages?.map(tag=>tag.split('-')[0]).find(code=>Object.hasOwn(openingGuides,code))||'en'
+ const choices=Object.entries(openingGuides).map(([code,[name]])=>`<option lang="${code}" value="${code}" ${lang===code?'selected':''}>${name}</option>`).join('')
+ return `<details class="openingGuide" data-topic="${friends?3:2}"><summary><span dir=auto lang="${lang}">${openingGuides[lang][1]}</span> · ${openingGuides[lang][0]}</summary>
+ <select aria-label="Guide language" onchange="changeGuide(this)">${choices}</select><p dir=auto lang="${lang}" aria-live=polite>${openingGuides[lang][friends?3:2]}</p></details>`
+}
+function changeGuide(picker){
+ const box=picker.closest('details'),lang=picker.value,guide=openingGuides[lang]
+ const title=box.querySelector('summary'),body=box.querySelector('p')
+ title.textContent=guide[1]+' · '+guide[0]
+ title.lang=body.lang=lang
+ title.dir='auto'
+ body.textContent=guide[box.dataset.topic]
+ try{localStorage.setItem('river.guide',lang)}catch{}
 }
