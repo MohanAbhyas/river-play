@@ -458,7 +458,12 @@ function bankrollPage(){
  <p>Completed entry costs ${dollars(stats.entries)} · Largest drawdown after settlement ${dollars(stats.drawdown)}</p>
  <p class=note>ROI uses settled prizes minus entry costs, divided by settled entry costs. Free events and practice deposits do not affect ROI. Cash rate counts paid entries with a prize.</p>
  ${g?.field&&!g.field.result?'<p class=tip>Open entry · '+dollars(g.field.cost)+' already deducted.</p>':''}
- ${btn(g?'Back to table':'Find a tournament','page(0)',true)} ${btn('Export ledger','downloadLedger()')}</section>
+ ${btn(g?'Back to table':'Find a tournament','page(0)',true)} <button id="export-ledger" onclick="downloadLedger()">Export ledger</button>
+ <details><summary>Import ledger</summary>
+ <p class=note>Merge completed events and fund adjustments. Your starting balance and current game stay in place.</p>
+ <input type=file aria-label="Ledger JSON file" accept=".json,application/json" onchange="if(this.files.length)this.files[0].text().then(importLedger,()=>alert('Could not read file.'));this.value=''">
+ <textarea id=ledgerText aria-label="Paste ledger JSON" placeholder="Or paste ledger JSON"></textarea>
+ ${btn('Review merge',"importLedger($('ledgerText').value)")}</details></section>
  <section><small>ENTRY BUDGET</small><h2>${dollars(cap)} per event</h2>
  <p>Choose a practice target including the fee. Compare your available entries before registering. Large fields can go many tournaments between cashes.</p>
  <label>TARGET · % OF BALANCE<input id=budget type=number min=.1 max=100 step=.1 value="${w.limit}"></label>${btn('Save target','changeBudget()')} ${btn('Budget quiz','page(1,14)')}
@@ -669,4 +674,79 @@ function changeGuide(picker){
  title.dir='auto'
  body.textContent=guide[box.dataset.topic]
  try{localStorage.setItem('river.guide',lang)}catch{}
+}
+
+// Stage a merge without mutating the current game, balance or transaction rows.
+function stageLedger(current,incoming,active){
+ const check=ok=>{if(!ok)throw Error('Invalid or conflicting River transactions. Check the ledger export.')}
+ const cents=Number.isSafeInteger
+ check(cents(incoming?.opening)&&Array.isArray(incoming.ledger))
+ const entries=new Map(),results=new Map(),keep=new Set(),funds=new Map()
+ const fundKey=r=>Date.parse(r.date)+'/'+r.amount
+ // Older adjustments have no IDs. Preserve multiple identical same-millisecond rows.
+ for(const r of current.ledger)if(r.kind==='fund'){
+  const key=fundKey(r)
+  funds.set(key,(funds.get(key)||0)+1)
+ }
+ let adjustments=0,events=0,skipped=0
+ const rows=incoming.ledger.map(r=>{
+  check(cents(r?.amount)&&typeof r.date==='string'&&Number.isFinite(Date.parse(r.date)))
+  const {kind,amount,date,id,entries:n,fee=0,cost,place}=r
+  const row={kind,amount,date:new Date(date).toISOString()}
+  if(kind==='fund'){
+   check(amount!==0&&Math.abs(amount)<=100000000)
+   const key=fundKey(row)
+   if(funds.get(key))funds.set(key,funds.get(key)-1)
+   else{keep.add(row);adjustments++}
+   return row
+  }
+  check(typeof id==='string'&&id.length>0&&id.length<=128&&Number.isInteger(n)&&n>=2&&n<=90&&cents(fee)&&fee>=0)
+  Object.assign(row,{id,entries:n,fee})
+  if(kind==='entry'){
+   check(!entries.has(id)&&amount<=0&&-amount>=fee)
+   entries.set(id,row)
+  }else{
+   check(kind==='result'&&!results.has(id)&&amount>=0&&cents(cost)&&cost>=fee&&Number.isFinite(place)&&place>=1&&place<=n)
+   Object.assign(row,{place,cost})
+   if(r.source==='Friends')row.source='Friends'
+   for(const key of ['exit','split'])if(typeof r[key]==='boolean')row[key]=r[key]
+   for(const key of ['hands','elapsed'])if(Number.isFinite(r[key]))row[key]=r[key]
+   results.set(id,row)
+  }
+  return row
+ })
+ const localEntries=new Map(current.ledger.filter(r=>r.kind==='entry').map(r=>[r.id,r]))
+ const settled=new Set(current.ledger.filter(r=>r.kind==='result').map(r=>r.id))
+ for(const [id,result] of results){
+  if(id===active||settled.has(id)){skipped++;continue}
+  const entry=entries.get(id),existing=localEntries.get(id)
+  if(result.source==='Friends')check(!entry&&!existing&&result.cost===0)
+  else{
+   if(!entry){skipped++;continue}
+   for(const charge of [entry,existing].filter(Boolean))
+    check(charge.amount===-result.cost&&charge.entries===result.entries&&charge.fee===result.fee)
+   if(!existing)keep.add(entry)
+  }
+  keep.add(result)
+  events++
+ }
+ for(const id of entries.keys())if(!results.has(id))skipped++
+ const next={...current,ledger:[...rows.filter(r=>keep.has(r)),...current.ledger.map(r=>({...r}))]}
+ reconcileLedger(next)
+ if(next.balance<0||next.ledger.some(r=>!cents(r.balance)))throw Error('The merged virtual balance is outside the supported range.')
+ return {next,events,adjustments,skipped}
+}
+function importLedger(text){
+ try{
+  const previous=bank()
+  const {next,events,adjustments,skipped}=stageLedger(previous,JSON.parse(text),g?.field?.result?null:g?.field?.id)
+  if(!events&&!adjustments)return alert('No new completed events or fund adjustments. Skipped '+skipped+' events.')
+  if(!confirm('Add '+events+' completed events and '+adjustments+' fund adjustments? Skipped '+skipped+' duplicate, active or incomplete events. Virtual balance changes from '+dollars(previous.balance)+' to '+dollars(next.balance)+'.'))return
+  state.wallet=next
+  if(!save(false,true)){
+   state.wallet=previous
+   throw Error('Import could not be saved. Check storage and reload before trying again.')
+  }
+  bankrollPage()
+ }catch(error){alert(error instanceof SyntaxError?'Choose a River ledger JSON export.':error.message)}
 }

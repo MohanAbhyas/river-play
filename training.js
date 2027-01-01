@@ -651,7 +651,7 @@ function reviewCards(hand,event){
 // at the field's average prize per chip. Keep raw chip EV alongside it.
 const historyReads=new WeakMap()
 function readSignature(h){return JSON.stringify(historyReads.get(h))}
-const readKeys=['width','post','fold','open','probe','blindFold','coldFold','probeFold',
+const readKeys=['width','post','fold','open','threeBet','probe','blindFold','coldFold','probeFold',
  ...['','multi/'].flatMap(p=>[3,4,5].flatMap(s=>['small','large'].map(z=>p+s+z)))]
 function cleanReads(rows){
  return rows.map(r=>Object.fromEntries(readKeys.filter(k=>Number.isFinite(r?.[k])&&Math.abs(r[k])<=1).map(k=>[k,r[k]])))
@@ -2029,7 +2029,7 @@ function mistakeLabel(e,chosen,best){
    chosen.x?'Calling instead of raising':'Checking instead of betting'
   return streetName+' · '+leak
 }
-const reviewVersion=15
+const reviewVersion=16
 function tournamentDates(ledger,now=Date.now()){
  const dates=new Map()
  const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=now+60000

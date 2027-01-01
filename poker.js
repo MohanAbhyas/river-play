@@ -749,7 +749,7 @@ function pressureReads(g,i){
  const profile=g.rivalStats?.[i]
  if(!profile||g.variant!=='holdem')return {}
  const reads={}
- for(const [key,prior] of [['open',.32],['probe',.36],['blindFold',.46],['coldFold',.8],['probeFold',.36]]){
+ for(const [key,prior] of [['open',.32],['threeBet',.06],['probe',.36],['blindFold',.46],['coldFold',.8],['probeFold',.36]]){
   const row=profile['holdem/pressure/'+key]
   if(!row||row.n<4)continue
   reads[key]=(row.yes-row.n*prior)/(row.n+10)
@@ -768,13 +768,19 @@ function observePressure(g){
   const r=profile['holdem/pressure/'+key]??={n:0,yes:0}
   r.n++;r.yes+=Number(yes)
  }
- let remaining=g.order.length,first=true,opening=false,probe=false
+ let remaining=g.order.length,first=true,opening=false,probe=false,increment=0
  for(const e of g.events){
   if(e.a==='post')continue
   if(!e.b.length){
    if(first&&e.cost&&g.order.length>2&&e.stack>6*g.bb)add(e,'open',e.a==='raise')
-   if(opening&&e.cost&&e.cost<e.stack)add(e,e.i===g.order[2]?'blindFold':'coldFold',e.a==='fold')
-   if(e.a==='raise')opening=first&&e.to<=3*g.bb&&e.x<e.stack&&g.order.length>2
+   if(opening&&e.cost&&e.cost<e.stack){
+    add(e,e.i===g.order[2]?'blindFold':'coldFold',e.a==='fold')
+    if(e.stack>=e.cost+increment)add(e,'threeBet',e.a==='raise')
+   }
+   if(e.a==='raise'){
+    opening=first&&e.to<=3*g.bb&&e.x<e.stack&&g.order.length>2
+    increment=e.to-g.bb
+   }
    if(e.a!=='fold')first=false
   }else{
    if(remaining===2&&!e.cost){
@@ -2397,6 +2403,20 @@ function priorRange(g,i,e,line=preflopLine(g,e)){
  return (n===2?(cold?.035:.055+.08*origin):cold?.013:.027)*crowd
 }
 
+// These are deviations from population frequencies, already shrunk by
+// pressureReads. Match only opportunities counted there. Keep the position
+// and price prior when no comparable history exists.
+function rangeRead(g,i,e,prior,bet){
+ const r=g.dealReads?.[i]
+ if(!r||g.order.length<=2||g.variant&&g.variant!=='holdem')return
+ if(!prior.entered.size&&bet&&e.stack>6*g.bb)return r.open
+ const open=prior.raises[0]
+ if(prior.n!==1||preflopLine(g,open).entered.size||open.to>3*g.bb||open.x>=open.stack||e.cost>=e.stack)return
+ if(bet)return e.stack>=e.cost+open.to-g.bb?r.threeBet:undefined
+ const fold=i===g.order[2]?r.blindFold:r.coldFold
+ if(fold!=null)return -fold
+}
+
 function rangeSteps(game,seat){
  const line=game.events.filter(e=>e.i===seat&&['raise','bet','call','check'].includes(e.a))
  return line.map(e=>{
@@ -2406,7 +2426,7 @@ function rangeSteps(game,seat){
   const kind=check?'check':!bet?prior&&!prior.n?'limp':'call':prior?prior.kind:e.cost?'raise':'bet'
   const size=(e.x??e.cost??0)/Math.max(1,e.pot||game.bb||1)
   const post=e.b.length&&bet?(game.dealReads?.[seat]?.post??(game.rivalStats?aggressionRead(game,seat,e.b.length):0)):0
-  return {e,check,bet,size,kind,post,width:prior?priorRange(game,seat,e,prior):0}
+  return {e,check,bet,size,kind,post,read:prior?rangeRead(game,seat,e,prior,bet):undefined,width:prior?priorRange(game,seat,e,prior):0}
  })
 }
 function rangeActions(steps){
@@ -2494,11 +2514,18 @@ function responseStrength(cards,board){
 // Reconstruct at the decision boundary. No board card is used early.
 function rangeWeight(pair,steps){
  let weight=1
- for(const {e,check,bet,size,width,post} of steps){
+ for(const {e,check,bet,size,width,post,read,kind} of steps){
   if(!e.b.length){
    const rank=ringRank(pair)
    if(check){if(rank<.08)weight*=.38}
-   else if(rank>width)weight*=rank<width*1.35?.22:width*.09
+   else if(read!=null){
+    // Blend in off-range hands and smooth the boundary to avoid treating
+    // marginal hands just outside a noisy estimate as nearly impossible.
+    const target=Math.min(.92,Math.max(width*.65,width+read*(kind==='3-bet'?.05:bet?.22:.18)))
+    const tail=target*.09
+    weight*=tail+(1-tail)/(1+(rank/target)**4)
+    if(!bet&&width>.08&&rank<.03)weight*=.28
+   }else if(rank>width)weight*=rank<width*1.35?.22:width*.09
    else if(!bet&&width>.08&&rank<.03)weight*=.28
    continue
   }

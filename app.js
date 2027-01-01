@@ -190,14 +190,14 @@ function actionSaveJSON(){
  const current=append(live,'"observations":'+handSnapshot.notebook)
  return append(rest,'"game":'+current+',"hands":'+handSnapshot.history)
 }
-function save(inHand=false){
+function save(inHand=false,deferResults=false){
  if(rescoreOnly)return false
  if(!inHand){handSnapshot=undefined;turnBase=undefined}
  state.game=g
  if(writeBlocked)return false
  try{
   if(storageChanged()){staleSession();return false}
-  if(!inHand)backupResults()
+  if(!inHand&&!deferResults)backupResults()
   if(inHand&&turnBase&&g?.field&&!g.saved){
    const {observations,...game}=g
    const turn=JSON.stringify({base:turnBase,game})
@@ -216,6 +216,7 @@ function save(inHand=false){
    const next=inHand&&!archivedCount?actionSaveJSON():fullSaveJSON(base)
    localStorage.river=next
    savedRiver=next
+   if(!inHand&&deferResults)backupResults()
    turnBase=base
    if(savedTurn!==undefined){
     try{localStorage.removeItem('riverTurn')}catch{return true}
@@ -1028,6 +1029,10 @@ function startRiver(){
  else if(rescoreOnly){
   main.innerHTML='<section><h2>Recalculate tournament history</h2><div id="evTrends"></div></section>'
   queueMicrotask(loadTournamentTraining)
+ }
+ else if(typeof location!=='undefined'&&['#bankroll','#export-ledger'].includes(location.hash)){
+  page(7)
+  if(location.hash==='#export-ledger')$('export-ledger')?.focus()
  }
  else page(typeof location!=='undefined'&&location.hash==='#friends'?8:typeof location!=='undefined'&&location.hash==='#history'?3:typeof location!=='undefined'&&location.hash==='#recordings'?6:0)
 }
