@@ -960,17 +960,19 @@ function recordSeriesResult(){
 // UUIDs, so the prefixed range never reads hands or includes live entries.
 const backedResults=new Set()
 const resultKeys=()=>IDBKeyRange.bound('bank:','bank:~')
+function settledRecords(rows){
+ const entries=new Map(rows.filter(r=>r.kind==='entry').map(r=>[r.id,r]))
+ return rows.filter(r=>r.kind==='result').map(result=>({result,entry:entries.get(result.id)}))
+}
 function backupResults(){
  const rows=state.wallet?.ledger
  if(!rows||writeBlocked||rescoreOnly||typeof indexedDB==='undefined')return
- const fresh=rows.filter(r=>r.kind==='result'&&!backedResults.has(r.id))
- if(!fresh.length)return
- const entries=new Map(rows.filter(r=>r.kind==='entry').map(r=>[r.id,r]))
- const pairs=fresh.filter(r=>r.source==='Friends'||entries.has(r.id))
- for(const r of pairs)backedResults.add(r.id)
+ if(!rows.some(r=>r.kind==='result'&&!backedResults.has(r.id)))return
+ const pairs=settledRecords(rows).filter(({result,entry})=>!backedResults.has(result.id)&&(entry||result.source==='Friends'))
+ for(const {result} of pairs)backedResults.add(result.id)
  if(pairs.length)historyTransaction('readwrite',store=>{
-  for(const result of pairs)store.put({result,entry:entries.get(result.id)},'bank:'+result.id)
- }).catch(()=>{for(const r of pairs)backedResults.delete(r.id)})
+  for(const pair of pairs)store.put(pair,'bank:'+pair.result.id)
+ }).catch(()=>{for(const {result} of pairs)backedResults.delete(result.id)})
 }
 function restoreResults(w,records,active){
  const settled=new Set(w.ledger.filter(r=>r.kind==='result').map(r=>r.id))

@@ -425,8 +425,14 @@ function visibleBank(){
  // A stale tab may read the latest ledger but must never replace a live game.
  try{
   if(localStorage.river!==savedRiver){
-   const latest=JSON.parse(localStorage.river)?.wallet
-   if(latest?.ledger)return mergeFriendsResults(latest)
+   const snapshot=JSON.parse(localStorage.river)
+   const latest=snapshot?.wallet
+   if(latest?.ledger){
+    // A different tab can have a newer game but a shorter ledger.
+    const field=snapshot.game?.field
+    restoreResults(latest,settledRecords(state.wallet?.ledger||[]),field?.result?null:field?.id)
+    return mergeFriendsResults(latest)
+   }
   }
  }catch{}
  return bank()
