@@ -866,8 +866,8 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
   const [hi,lo]=hole.slice().sort((a,b)=>ranks.indexOf(b[0])-ranks.indexOf(a[0]))
   hole=[hi[0]+'c',lo[0]+(hi[1]===lo[1]?'c':'d')]
  }
- const first=game.events.find(e=>e.a==='raise'&&!e.b.length)
- const opening=first?openWidth(game,first.i):0
+ const pre=preflopLine(game),first=pre.raises[0]
+ const opening=first?priorRange(game,first.i,first):0
  const behind=seats.filter(i=>game.acted[i]===null&&game.stacks[i]).length
  const effective=Math.min(game.stacks[0]+game.bet[0],Math.max(...seats.map(i=>game.stacks[i]+game.bet[i])))
  const previous=game.events.filter(e=>e.a==='raise'&&e.b.length===start).length
@@ -892,6 +892,7 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
    g.paid=game.paid.slice();g.out=game.out.slice();g.acted=game.acted.slice()
    g.bet=game.bet.slice();g.stacks=game.stacks.slice()
    let street=start,raises=previous+Number(!!move.aggressive),extra=0
+   let callers=move.aggressive?0:pre.callers+Number(!move.fold&&move.x>0)
    let opposed=false,reraised=false,later=false
    act(g,move.fold?'fold':move.aggressive?'raise':'call',game.bet[0]+move.x)
    while(!g.done){
@@ -924,10 +925,11 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
       raises===2?(invested?(short?.125:.095)+width*.24:.052):invested?.041:.023
      const sizeFactor=Math.max(.42,Math.min(1.5,Math.pow(.30/Math.max(.06,price),raises===2?.88:1.45)))
      const fold=raises===1&&g.high<=3*g.bb&&g.order.length>2?(bb?read?.blindFold:read?.coldFold):g.order.length===2&&raises===1?read?.fold*.4:0
-     const range=Math.min(1,Math.max(.02,cap*sizeFactor-(fold||0)))
+     const crowd=1+.13*callers+.045*Math.max(0,behind-2)*Number(raises>=2)
+     const range=Math.min(1,Math.max(.02,cap*sizeFactor/crowd-(fold||0)))
      continueHand=rank<range*(.86+.28*draw)
      const value=raises===0?openWidth(g,i):raises===1?.038+width*.09:raises===2?(invested?.044:.021):.012
-     attack=rank<value*(short?1.45:1)||blocker&&raises>0&&raises<3&&draw<.12
+     attack=rank<value*(short?1.45:1)/crowd||blocker&&raises>0&&raises<3&&draw<.12/crowd
      target=raises===0?g.bb*2.35:g.high*(raises===1?(pos===0?3:3.6):2.35)
      if(target>eff*.42)target=eff
     }else{
@@ -975,6 +977,7 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
     // One additional raise on the current street, bet + raise later.
     const bet=attack&&raise&&extra<(street===start?1:2)
     const action=bet?'raise':cost&&!continueHand?'fold':'call'
+    if(!street)callers=bet?0:callers+Number(action==='call'&&cost>0)
     if(street===start&&i!==0&&action!=='fold')opposed=true
     if(bet){
      if(street===start)reraised=true
@@ -1453,8 +1456,10 @@ function decisionDetails(hand,index,model){
  else if(price)why='Calling has the highest simulated return. '+(line?'Raising performs worse against the hands that continue. '+response:'Calling earns '+evNumber(call.ev)+' chips more than folding on average.')
  else why='After accounting for other callers and eligible pots, calling returns '+evNumber(call.ev+call.x)+' chips on average for '+call.x+' more.'+(line?' '+response:'')
  const pressure=model.rollout&&line?' '+line.label+' faces a reraise in '+evPercent(line.raiseRate)+' of simulations. Later streets see betting in '+evPercent(line.futureRate)+'.':''
+ const pre=hand.order&&preflopLine(hand,e),last=pre?.raises.at(-1)
+ const facing=last?position(hand.order,last.i)+' '+preflopLine(hand,last).kind:''
  const setup=!e.b.length&&model.rollout&&hand.bb&&hand.order?
-  position(hand.order,0)+(model.opener!=null&&model.opener!==0?' facing a '+position(hand.order,model.opener)+' open':'')+
+  position(hand.order,0)+(facing?' facing a '+facing:'')+
   ' · '+evNumber(model.effective/hand.bb)+' BB effective against the largest live stack · '+model.behind+' yet to act. ':''
  if(model.preferred&&model.preferred!==best){
   const safer=model.preferred,extra=best.x-safer.x
@@ -2024,7 +2029,7 @@ function mistakeLabel(e,chosen,best){
    chosen.x?'Calling instead of raising':'Checking instead of betting'
   return streetName+' · '+leak
 }
-const reviewVersion=14
+const reviewVersion=15
 function tournamentDates(ledger,now=Date.now()){
  const dates=new Map()
  const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=now+60000

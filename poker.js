@@ -2361,14 +2361,40 @@ function openWidth(g,i){
  const read=g.dealReads?.[i]?.width??aggressionRead(g,i,0)
  return Math.min(.8,Math.max(.09,base+read*.18))
 }
-function priorRange(g,i,e){
- const raises=g.events.slice(0,g.events.indexOf(e)).filter(a=>!a.b.length&&(a.a==='raise'||a.a==='bet'))
- const n=raises.length,open=openWidth(g,i)
- if(e.a==='raise'||e.a==='bet'){
-  if(!n)return (e.to??e.x)>6*g.bb&&e.stack>22*g.bb?open*.55:open
-  return Math.min(.2,(n===1?.08:n===2?.032:.016)*(e.stack<=18*g.bb?1.5:1)*(1+(g.dealReads?.[i]?.width||0)*.5))
+// Read only the public prefix. A player who opens and then calls counts
+// once as a participant, but both actions inform that player's range.
+function preflopLine(g,stop){
+ const entered=new Set(),acted=new Set(),raises=[]
+ let callers=0
+ for(const e of g.events){
+  if(e===stop||e.b.length)break
+  if(e.a==='post')continue
+  acted.add(e.i)
+  if(e.a==='raise'||e.a==='bet'){raises.push(e);callers=0}
+  else if(e.a==='call')callers++
+  else continue
+  entered.add(e.i)
  }
- return n>=2?.07:i===g.order[2]&&e.cost<=2*g.bb?.55:n?.24:.39
+ const n=raises.length
+ const behind=g.order.filter(j=>j!==(stop?.i??g.actor)&&!acted.has(j)).length
+ return {entered,raises,callers,behind,n,kind:n?(n+2)+'-bet':callers?'isolation raise':'open'}
+}
+function priorRange(g,i,e,line=preflopLine(g,e)){
+ const {n,raises,entered,behind}=line
+ const open=openWidth(g,i),others=entered.size-Number(entered.has(i))
+ const crowd=1/(1+.18*Math.max(0,others-1)+.045*Math.max(0,behind-2))
+ const origin=n?openWidth(g,raises[0].i):open
+ if(e.a==='raise'||e.a==='bet'){
+  if(!n)return open*((e.to??e.x)>6*g.bb&&e.stack>22*g.bb?.55:1)/(1+.22*others)
+  // A cold reraise over an early open is tighter than blind vs button.
+  const base=n===1?.019+.085*origin:n===2?.012+.033*origin:.010
+  return Math.min(.18,base*crowd*(e.stack<=18*g.bb?1.5:1)*(1+(g.dealReads?.[i]?.width||0)*.5))
+ }
+ if(!n)return .39*crowd
+ const blind=i===(g.order[2]??g.order[1])&&e.cost<=2*g.bb
+ if(n===1)return (blind?.40+.42*origin:.10+.32*origin)*crowd
+ const cold=!entered.has(i)
+ return (n===2?(cold?.035:.055+.08*origin):cold?.013:.027)*crowd
 }
 
 function rangeSteps(game,seat){
@@ -2376,10 +2402,11 @@ function rangeSteps(game,seat){
  return line.map(e=>{
   const check=e.a==='check'||e.a==='call'&&!e.x&&!e.cost
   const bet=e.a==='raise'||e.a==='bet'
-  const kind=check?'check':!bet?'call':!e.b.length||e.cost?'raise':'bet'
+  const prior=!e.b.length&&!check?preflopLine(game,e):null
+  const kind=check?'check':!bet?prior&&!prior.n?'limp':'call':prior?prior.kind:e.cost?'raise':'bet'
   const size=(e.x??e.cost??0)/Math.max(1,e.pot||game.bb||1)
   const post=e.b.length&&bet?(game.dealReads?.[seat]?.post??(game.rivalStats?aggressionRead(game,seat,e.b.length):0)):0
-  return {e,check,bet,size,kind,post,width:!e.b.length&&!check?priorRange(game,seat,e):0}
+  return {e,check,bet,size,kind,post,width:prior?priorRange(game,seat,e,prior):0}
  })
 }
 function rangeActions(steps){
@@ -2472,7 +2499,7 @@ function rangeWeight(pair,steps){
    const rank=ringRank(pair)
    if(check){if(rank<.08)weight*=.38}
    else if(rank>width)weight*=rank<width*1.35?.22:width*.09
-   else if(!bet&&rank<.03)weight*=.28
+   else if(!bet&&width>.08&&rank<.03)weight*=.28
    continue
   }
   const {band,made}=handContribution(pair,e.b)
@@ -2675,7 +2702,7 @@ function bot(g){
  }
  let attack,defend,size,read=0,planned=false,closingPrice
  if(!g.board.length){
-  const raises=g.events.filter(e=>e.a==='raise').length
+  const pre=preflopLine(g),raises=pre.n
   const power=Math.max(...h.flatMap((c,k)=>h.slice(k+1).map(d=>pairPower([c,d]))))-(h.length===4?.12:0)
   const late=i===g.button||g.order.length>3&&i===g.order.at(-1)
   const depth=(g.stacks[i]+g.bet[i])/g.bb
@@ -2709,9 +2736,9 @@ function bot(g){
   const effective=Math.min(depth,Math.max(...opponents.map(j=>(g.stacks[j]+g.bet[j])/g.bb)))
   const suited=h[0][1]===h[1][1]
   const pair=a===b
-  const firstIn=!raises&&!g.events.some(e=>e.a==='call')
-  const callers=g.events.filter(e=>e.a==='call').length
-  const squeezed=raises===1&&g.events.slice(g.events.findIndex(e=>e.a==='raise')+1).filter(e=>e.a==='call').length
+  const firstIn=!pre.entered.size
+  const callers=pre.callers
+  const squeezed=raises===1&&callers
   // Discount dominated offsuit hands outside stealing positions.
   const strength=power-(!suited&&!pair&&b<11?(.055+(a-b>3?.05:0)):0)
   if(holdem&&!cheap&&!sidePot){
@@ -2838,6 +2865,15 @@ function bot(g){
      raises===1&&i!==g.button&&!raise&&!sidePot&&!cheap){
    defend=defend||pair&&a>=(effective<=13?4:6)||a===14&&b>=(suited?6:8)||
     a===13&&b===12&&(suited||effective<=13)
+  }
+  // Outside the short-stack and all-in trees, protect against cold
+  // reraises and multiway action, especially with players still behind.
+  if(holdem&&g.order.length>2&&raises>=2&&!premium&&!cheap&&!sidePot&&
+     effective>=20&&cost&&g.high<35*g.bb&&g.stacks[pre.raises.at(-1).i]){
+   const cold=!pre.entered.has(i)
+   const extra=pre.entered.size-2
+   const cap=raises>=3?.022:cold?.04:.065+.1*openWidth(g,pre.raises[0].i)
+   if(ringRank(h)>cap/(1+.2*Math.max(0,extra)+.05*Math.max(0,pre.behind-1)))attack=defend=false
   }
   // At a short table a covering stack left to act can veto a
   // marginal steal. Covering everyone permits pressure on the blind
