@@ -3058,7 +3058,15 @@ function bot(g){
    if(attack&&line.jam)size=max
   }
   if(attack&&botPrefersCall(g,line,cost,line.target)){attack=false;defend=true}
-  if(!attack&&line.call!==null&&Math.abs(line.call)>.25&&chance(line.weight))defend=line.call>0
+  if(!attack&&line.call!==null&&Math.abs(line.call)>.25){
+   // Mixing in the fallback range can buy a clearly losing call even
+   // when stacks, positions and sizing match the reference tree exactly.
+   // Keep the mixed response for wide reads and title bots in payout trees.
+   const opener=g.events.findLast(e=>e.a==='raise')?.i
+   const width=g.dealReads?.[opener]?.width??aggressionRead(g,opener,0)
+   const aligned=!line.icm||botGoals.get(g.contest.names[i])==='prize'
+   if(chance(line.weight)||line.exact&&aligned&&line.call<0&&width<=.14)defend=line.call>0
+  }
  }else if(!g.board.length&&raise&&cost&&h.length===2&&(!g.variant||g.variant==='holdem')&&
     g.order.length>=3&&g.events.filter(e=>e.a==='raise').length===1){
   const ref=preflopReference(g,h)

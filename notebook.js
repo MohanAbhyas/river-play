@@ -4,6 +4,29 @@ const counts=(x,n)=>n?pct(x/n)+' · '+x+'/'+n:'—'
 function chooseSeat(i){
  focusSeat=i
  renderBook()
+ $('book').querySelector?.('[aria-pressed=true]')?.focus({preventScroll:true})
+}
+// One pass over public actions. Count a limp followed by a raise only once.
+function entrySummary(hands,seats,size){
+ const rows=new Map(seats.map(i=>[i,{n:0,v:0,r:0,last:-1}]))
+ for(const [index,h] of hands.entries()){
+  if(size&&groupSize(h.order.length)!==size)continue
+  for(const e of h.events){
+   if(e.b.length)break
+   const row=rows.get(e.i)
+   if(!row||e.a==='post')continue
+   if(row.last!==index){row.last=index;row.n++;row.entered=row.raised=false}
+   if(!row.entered&&(e.a==='call'||e.a==='raise')){row.entered=true;row.v++}
+   if(!row.raised&&e.a==='raise'){row.raised=true;row.r++}
+  }
+ }
+ return rows
+}
+function backToHand(){
+ const controls=$('tableControls')
+ controls.tabIndex=-1
+ controls.focus({preventScroll:true})
+ controls.scrollIntoView({block:'end'})
 }
 function renderBook(){
  if(['omaha','pineapple','crazy'].includes(g.variant)){
@@ -22,11 +45,17 @@ function renderBook(){
  const metrics=[['Voluntary entry',s.v,s.n],['Preflop raise',s.r,s.n],['Open first in',s.open,s.first],['Late / SB open',s.steal,s.late],['Re-raise vs open¹',s.three,s.vs],['Postflop fold',s.fold,s.faced],['Postflop call',s.call,s.faced],['Bet when checked to or first',s.bet,s.choices],['River bet when free',s.riverBets,s.river]]
  const guess=g.predictions?.[i]
  $('book').innerHTML=`
- <div class=row><small>OPPONENT NOTEBOOK</small>${btn('Read drills →','page(5)')}</div>
- <p>Completed hands only · Select a player to study</p>
- <div class=row>${seats.map(j=>btn(names[j]+' · '+position(g.order,j),'chooseSeat('+j+')',j===i)).join('')}</div>
+ <div class=row><small>OPPONENT NOTEBOOK</small>${btn('↑ Back to hand','backToHand()')}${btn('Read drills →','page(5)')}</div>
+ <label>Compare completed hands
+ <select id=readSize aria-label="Table size" onchange="filterSize=+this.value;renderBook();$('readSize').focus({preventScroll:true})">${[[-1,'Current group · '+({7:'7–9 players',4:'4–6 players',3:'3 players',2:'Heads-up'})[groupSize(g.order.length)]],[7,'7–9 players'],[4,'4–6 players'],[3,'3 players'],[2,'Heads-up'],[0,'All sizes']].map(([v,t])=>'<option value="'+v+'" '+(filterSize===v?'selected':'')+'>'+t+'</option>').join('')}</select></label>
+ <p class=note>Entry includes voluntary calls and raises before the flop. Raise counts only hands with a raise. Player buttons show counts until 10 hands.</p>
+ <div class=readSeats role=group aria-label="Select an opponent">${Array.from(entrySummary(g.observations||[],seats,n),([j,row])=>{
+  const rate=x=>row.n>=10?pct(x/row.n):x+'/'+row.n
+  return `<button aria-pressed="${j===i}" class="${j===i?'primary':''}" onclick="chooseSeat(${j})"><b>${names[j]} · ${position(g.order,j)}</b>
+  <span>${row.n?'Entry '+rate(row.v)+'<span class=readRaise>Raise '+rate(row.r)+'</span>':'No decisions yet'}</span>
+  <span>${row.n} hand${row.n===1?'':'s'}${row.n&&row.n<10?' · Small sample':''}</span></button>`
+ }).join('')}</div>
  <div class=readgrid><div><h2>${names[i]} · ${s.n} preflop hand${s.n===1?'':'s'}</h2>
- <select aria-label="Table size" onchange="filterSize=+this.value;renderBook()">${[[-1,'Current table size'],[7,'7–9 players'],[4,'4–6 players'],[3,'3 players'],[2,'Heads-up'],[0,'All sizes']].map(([v,t])=>'<option value="'+v+'" '+(filterSize===v?'selected':'')+'>'+t+'</option>').join('')}</select>
  <div class=metrics>${metrics.map(([t,x,y])=>'<div><small>'+t+'</small><br>'+counts(x,y)+'</div>').join('')}</div>
  <p class=note>¹ First decision facing exactly one raise. Postflop folds and calls count decisions facing a bet. Each rate shows successes / opportunities.</p>
  </div><div>

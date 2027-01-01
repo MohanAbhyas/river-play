@@ -1342,3 +1342,18 @@ details.openingGuide{max-width:32rem;margin:12px 0 0;padding:0 14px;font-size:14
  #sharedStart:disabled{background-image:linear-gradient(100deg,transparent 30%,#ffffff52,transparent 70%);background-size:250% 100%;animation:linkWait 1.6s linear 3}
  @keyframes linkWait{from{background-position:150% 0}to{background-position:-50% 0}}
 }
+
+#book > label{display:block;margin-top:14px}
+#readSize{max-width:24rem}
+.readSeats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,192px),1fr));gap:8px}
+.readSeats button{text-align:left;padding:10px 12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.readSeats span{display:block;font-size:13px;line-height:1.5}
+.readSeats button:focus-visible,#readSize:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+@media(min-width:481px){
+ .readSeats .readRaise{display:inline-block;margin-left:8px}
+}
+@media(max-width:480px){
+ .readSeats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .readSeats button{padding:8px;font-size:13px}
+ .readSeats span{font-size:12px}
+}

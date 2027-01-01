@@ -584,7 +584,7 @@ function drawTurnTime(ms){
  meter.classList.toggle('lastSeconds',seconds<=5)
 }
 function bettingControls(game,o,moveName,draft){
- const call=o.cost?'Call '+num(o.cost):'Check'
+ const call=o.cost?'Call '+num(o.cost)+(o.max<=game.high?' · All in':''):'Check'
  const actions=`<div class=callActions>${o.cost?`<button onclick="${moveName}('fold')">Fold</button>`:''}<button class=primary onclick="${moveName}('call')">${call}</button></div>`
  if(!o.raise)return actions
  const limit=o.potCapped?'Pot':'All in'
@@ -594,10 +594,17 @@ function bettingControls(game,o,moveName,draft){
  return `<div class=betActions>${actions}${sizingButtons(game,o)}
  <div class=raiseActions>
  <input aria-label="Total bet" aria-describedby="betRange" inputmode=numeric type=number id=size ${identity}
+  data-committed=${game.high-o.cost} data-pot-capped=${!!o.potCapped}
   min=${o.min} max=${o.max} required value="${draft??o.min}" oninput="syncBetSize()">
  <button class=submitBet onclick="if($('size').reportValidity())${moveName}('raise',+$('size').value)">${game.high?'Raise to':'Bet'}</button>
  ${maxButton}</div>
- <span id=betRange>Total · ${num(o.min)}–${num(o.max)}</span></div>`
+ <span id=betRange aria-live=polite>Total · ${num(o.min)}–${num(o.max)}</span></div>`
+}
+function betSizeHint(min,max,total,committed,potCapped){
+ const range=num(min)+'–'+num(max)
+ if(total===null)return 'Enter a whole number · '+range
+ const warning=total===max&&!potCapped?'All in · ':''
+ return warning+'Add '+num(total-committed)+' · Total '+range
 }
 function syncBetSize(){
  const input=$('size')
@@ -606,7 +613,8 @@ function syncBetSize(){
  input.setAttribute('aria-invalid',String(!valid))
  const parent=input.closest('.betActions')
  parent.querySelector('.submitBet').disabled=!valid
- setClockText('betRange',(valid?'Total · ':'Enter a whole number · ')+num(+input.min)+'–'+num(+input.max))
+ setClockText('betRange',betSizeHint(+input.min,+input.max,valid?input.valueAsNumber:null,
+  +input.dataset.committed,input.dataset.potCapped==='true'))
  for(const button of parent.querySelectorAll('[data-bet]')){
   button.setAttribute('aria-pressed',String(valid&&Number(button.dataset.bet)===input.valueAsNumber))
  }
