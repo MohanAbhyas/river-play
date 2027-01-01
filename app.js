@@ -1258,7 +1258,7 @@ function startCamp(day){
     const faces=cards=>cards.map(c=>c[0]+'♣♦♥♠'[suits.indexOf(c[1])]).join(' ')
     const prompt=[street(e.b),faces(hand.hole),faces(e.b),'Pot '+e.pot,'Call '+e.cost,'Stack '+e.stack,history,model.icm?'Which action maximizes payout EV? Prizes '+spot[2].join('/')+'%. Starting stacks '+start.join('/')+'.':'Which action maximizes chip EV?'].filter(Boolean).join(' · ')
     updated.loss=[prompt,moves.map(m=>m.label),moves.indexOf(model.best),
-     'You originally chose '+model.chosen.label+'. '+model.best.label+' improves estimated EV by '+evNumber(row.loss/game.bb)+(model.icm?' BB in payout equivalents. ':' BB. ')+decisionReason(hand,index,model),row.loss,null,moves.flatMap((m,i)=>m.near?[i]:[]),moves.map(m=>decisionCredit(model,m))]
+     model.best.label+' over '+model.chosen.label+' · '+quizReason(hand,index,model),row.loss,null,moves.flatMap((m,i)=>m.near?[i]:[]),moves.map(m=>decisionCredit(model,m))]
    }
    const next=$('endNext')
    const graded=all.filter(r=>r.model).length
@@ -1267,7 +1267,7 @@ function startCamp(day){
    $('campMeter').value=progress+1
    next.textContent=updated.played===count?'Final exercise →':'Next hand →'
    next.onclick=()=>startCamp(day)
-   next.insertAdjacentHTML('beforebegin',row?'<div class=campFeedback><small>Hand review · '+street(hand.events[row.index].b)+' · chips</small>'+decisionPanel(hand,row.index)+'<p class=note>Payout EV compares the simulated outcomes with folding or checking. For winner-take-all practice, prize equity is proportional to chips.</p></div>':'<p>No voluntary decision this hand.</p>')
+   next.insertAdjacentHTML('beforebegin',row?'<div class=campFeedback><small>Hand review · '+street(hand.events[row.index].b)+' · chips</small>'+decisionPanel(hand,row.index)+'</div>':'<p>No voluntary decision this hand.</p>')
   }})
   return
  }
@@ -1550,9 +1550,9 @@ function practicePattern(panel,pattern,leave,record){
    stats.innerHTML=patternProgress(saved?updated:score)
    const answer=round.querySelector('.patternAnswer')
    answer.innerHTML=`<div class=decisionEV><h3>${right?'Correct · '+choice.label:'Prefer · '+model.best.label}</h3>
-    <p>You chose ${choice.label} · ${evSigned(choice.ev)} ${model.icm?'ICM chip equivalents':'chips EV'}. ${right?'':'Preferred · '+evSigned(model.best.ev)+(model.icm?' ICM chip equivalents.':' chips EV.')}</p>
-    <p><b>${evNumber(Math.abs(delta))} BB ${delta<0?"lost":"saved"} vs ${base.label}</b> · ${evNumber(right?0:(model.best.ev-choice.ev)/hand.bb)} BB missed</p>
-    <p>${safeText(decisionReason(hand,index,{...model,chosen:choice,close:right&&choice!==model.best}))}</p>
+    <p>${safeText(decisionReason(hand,index,{...model,chosen:choice,close:right&&!model.clearBest}))}</p>
+    ${rangePanel(model)}
+    <p class=note>You chose ${choice.label} · ${evNumber(right?0:(model.best.ev-choice.ev)/hand.bb)} BB missed${model.icm?' · Payout adjusted':''}</p>
     <details><summary>Compare all actions</summary>${moves.map(m=>'<p>'+m.label+' · '+evSigned(m.ev)+(model.icm?' chip equivalents · '+payoutShare(m.prizeEV,model.pool)+' of pool':' chips EV')+' · '+riskStats(m)+'</p>').join('')}</details></div>
     ${saved?'':'<p>Progress could not be saved.</p>'}
     ${record?'<button id=drillContinue class=primary>'+(saved?'Continue →':'Retry hand')+'</button>':'<div class=row><button id=dealAnother class=primary>Next hand →</button><button id=finishPattern>Finish practice</button></div>'}`

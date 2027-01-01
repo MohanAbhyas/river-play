@@ -393,14 +393,10 @@ function finishValue(g,stacks){
 // holdings and runout for folding and calling. Cache payout calculations
 // by resulting stacks (including side pots, odd chips and tied hands).
 function overcallValue(g,h,opponents,cost,trials=192){
- const i=g.actor,unseen=deck().filter(c=>!h.includes(c)&&!g.board.includes(c))
+ const i=g.actor
  const paid=g.paid.slice(),before=g.stacks.slice(),cache=new Map()
  paid[i]+=cost;before[i]-=cost
  const live=[i,...opponents],scores=[]
- const ranges=opponents.map(j=>{
-  const bets=g.events.filter(e=>e.i===j&&e.a==='raise')
-  return {raised:bets.some(e=>!e.b.length),post:bets.some(e=>e.b.length)}
- })
  function value(active,contributions,behind){
   const awards=potAwards(g,active,contributions,scores)
   const stacks=behind.map((x,k)=>x+awards[k]),key=stacks.join(',')
@@ -408,29 +404,12 @@ function overcallValue(g,h,opponents,cost,trials=192){
   return cache.get(key)
  }
  let fold=0,call=0
- for(let n=0;n<trials;n++){
-  let left=unseen.length
-  function take(){
-   const k=Math.floor(Math.random()*left),card=unseen[k]
-   unseen[k]=unseen[--left];unseen[left]=card
-   return card
-  }
-  const holes=ranges.map(({raised,post})=>{
-   for(let attempt=0;;attempt++){
-    const pair=[take(),take()]
-    if(attempt===6||Math.random()<.12||
-       (pairPower(pair)>=(raised?.78:.70)||pair[0][0]===pair[1][0])&&
-       (!post||shownBand(pair,g.board)>=0))return pair
-    left+=2
-   }
-  })
-  const board=g.board.slice()
-  while(board.length<5)board.push(take())
-  scores[i]=score(h.concat(board))
-  opponents.forEach((j,k)=>scores[j]=score(holes[k].concat(board)))
+ fieldEquity(g,h,opponents,trials,Math.random,(_,mine,others)=>{
+  scores[i]=mine
+  opponents.forEach((j,k)=>scores[j]=others[k])
   fold+=value(opponents,g.paid,g.stacks)
   call+=value(live,paid,before)
- }
+ })
  return {fold:fold/trials,call:call/trials}
 }
 function tournamentChoice(g,h,action,to,cost,pot,opponents){
@@ -486,7 +465,7 @@ function tournamentChoice(g,h,action,to,cost,pot,opponents){
   return 'fold'
  }
  if((bubble||remaining<=c.prizes.length)&&shorter&&covered&&action==='raise'&&to-g.bet[i]>=stack*.5&&
-    !cost&&g.board.length&&botEquity(h,g.board,g.events,opponents)<.6){
+    !cost&&g.board.length&&botEquity(h,g.board,g.events,opponents,undefined,g)<.6){
   recordReason(g,'protect')
   return 'call'
  }
@@ -562,26 +541,6 @@ function botCallPot(g,i,cost){
  return (ante?.x||0)+sum(live.map(x=>Math.min(x,cap)))
 }
 
-// Use all 990 possible opponent pairs for small heads-up river calls.
-// Weight public aggression as in the sampler, retaining a bluff component.
-function riverCallEquity(h,board,events,seat,result){
- const unseen=deck().filter(c=>!h.includes(c)&&!board.includes(c))
- const hero=score(h.concat(board))
- const bets=events.filter(e=>e.i===seat&&e.a==='raise')
- const opened=bets.some(e=>!e.b.length),pressure=bets.filter(e=>e.b.length).length
- const minimum=15**5*Math.max(Math.floor(score(board)/15**5)+1,pressure>1?2:1)
- let wins=0,total=0
- for(let a=0;a<unseen.length;a++)for(let b=0;b<a;b++){
-  const pair=[unseen[a],unseen[b]],other=score(pair.concat(board))
-  if(result&&other>hero)result.beaten=true
-  const weak=(opened&&pairPower(pair)<.73)||(pressure&&other<minimum)
-  const weight=weak?.2:1
-  total+=weight
-  wins+=weight*(hero===other?.5:hero>other?1:0)
- }
- return wins/total
-}
-
 // When an all-in player cannot win the side pot, estimate the chips
 // available against each distinct set of opponents separately.
 function callShare(g,h,opponents,cost,pot){
@@ -589,57 +548,36 @@ function callShare(g,h,opponents,cost,pot){
  const paid=g.paid.map((x,j)=>x-(j===ante?.i?ante.x:0)+(j===g.actor?cost:0))
  const cap=paid[g.actor]
  const limits=[...new Set([cap,...opponents.filter(j=>!g.stacks[j]&&paid[j]<cap).map(j=>paid[j])])].sort((a,b)=>a-b)
- let lower=0,expected=0
- for(const upper of limits){
-  const chips=sum(paid.map(x=>Math.max(0,Math.min(x,upper)-lower)))+(lower?0:ante?.x||0)
-  const rivals=opponents.filter(j=>g.stacks[j]||paid[j]>=upper)
-  const share=!rivals.length?1:g.board.length===5&&h.length===2&&rivals.length===1
-   ?riverCallEquity(h,g.board,g.events,rivals[0])
-   :botEquity(h,g.board,g.events,rivals,h.length===4?96:256)
-  expected+=chips*share
-  lower=upper
- }
+ if(g.board.length===5&&h.length===2&&opponents.length===1)return riverRange(g,h,opponents[0]).equity
+ // Deal once per trial. Even seats ineligible for an upper pot still
+ // block cards, and all pots see the same board.
+ const pots=limits.map((upper,k)=>{
+  const lower=limits[k-1]||0
+  const chips=sum(paid.map(x=>Math.max(0,Math.min(x,upper)-lower)))+(k?0:ante?.x||0)
+  const rivals=opponents.flatMap((j,n)=>g.stacks[j]||paid[j]>=upper?[n]:[])
+  return {chips,rivals}
+ })
+ const trials=h.length===2?256:96
+ let total=0
+ const sample=h.length===2?fieldEquity:variantDeals
+ sample(g,h,opponents,trials,Math.random,(_,mine,others)=>{
+  for(const {chips,rivals} of pots){
+   let split=1
+   for(const n of rivals){
+    if(others[n]>mine){split=0;break}
+    if(others[n]===mine)split++
+   }
+   if(split)total+=chips/split
+  }
+ })
+ const expected=total/trials
  return expected/(pot+cost)
 }
-// Sample from the unseen deck, never from g.d or another seat's cards.
-function botEquity(h,board,events,opponents,trials=h.length===4?24:48){
- const unseen=deck().filter(c=>!h.includes(c)&&!board.includes(c))
- const ranges=opponents.map(i=>{
-  const bets=events.filter(e=>e.i===i&&e.a==='raise')
-  return {opened:bets.some(e=>!e.b.length),pressure:bets.filter(e=>e.b.length).length}
- })
- const rank=h.length===4?omahaRank:(hole,b)=>score(hole.concat(b))
- const made=board.length===5&&rank(h,board)
- const boardCategory=Math.floor(score(board)/15**5)
- let wins=0
- for(let n=0;n<trials;n++){
-  let left=unseen.length
-  function take(){
-   const k=Math.floor(Math.random()*left),c=unseen[k]
-   unseen[k]=unseen[--left];unseen[left]=c
-   return c
-  }
-  const full=board.slice()
-  while(full.length<5)full.push(take())
-  const hero=made||rank(h,full)
-  let ties=1
-  for(const {opened,pressure} of ranges){
-   let villain
-   for(let attempt=0;;attempt++){
-    villain=Array.from({length:h.length},take)
-    if(attempt>=3||Math.random()<.18)break
-    const weakOpen=opened&&h.length===2&&pairPower(villain)<.73
-    const weakBet=pressure&&rank(villain,board)<15**5*Math.max(boardCategory+1,pressure>1?2:1)
-    if(!weakOpen&&!weakBet)break
-    left+=h.length
-   }
-   const other=rank(villain,full)
-   if(other>hero){ties=0;break}
-   if(other===hero)ties++
-  }
-  if(ties)wins+=1/ties
- }
- return wins/trials
+// The optional context supplies seat order and public reads during play.
+function botEquity(h,board,events,opponents,trials=h.length===4?32:72,game){
+ const g=game||{board,events,order:[-1,...opponents],bb:1}
+ if(h.length!==2)return variantDeals(g,h,opponents,trials,Math.random,()=>{}).equity
+ return fieldEquity(g,h,opponents,trials).equity
 }
 // Only count genuine opportunities to open an unopened pot or make
 // the first heads-up bet on a street. Keep variants and positions apart.
@@ -653,20 +591,61 @@ function aggressionRow(g,i,street){
 }
 // Grade a shown bet on its original board, never by the eventual result.
 // A weak holding can be a draw. Only river air is treated as a pure bluff.
-function shownBand(h,board,categoryOnBoard,made){
+// A locked river must split regardless of both players' hole cards.
+function boardLocked(board){
+ if(board.length!==5)return false
+ const value=score(board),category=Math.floor(value/15**5)
+ const first=Math.floor(value/15**4)%15,second=Math.floor(value/15**3)%15
+ if(category===7)return second===(first===14?13:14)
+ if(category===8)return first===14
+ return category===4&&first===14&&![...suits].some(s=>board.filter(c=>c[1]===s).length>=3)
+}
+// Hold'em only. Preserve the evaluator's absolute rank for showdowns.
+// For betting, distinguish the part of that rank the hole cards supply.
+function handContribution(h,board){
+ const value=score(h.concat(board)),base=score(board)
+ const category=Math.floor(value/15**5),community=Math.floor(base/15**5)
+ const playsBoard=board.length===5&&value===base
+ const result={category,community,playsBoard,kickerOnly:false,made:0,band:-1}
+ if(playsBoard)return result
+ const first=Math.floor(value/15**4)%15,second=Math.floor(value/15**3)%15
+ const shared=Math.floor(base/15**4)%15
+ const samePairs=category===2&&community===2&&Math.floor(value/15**3)===Math.floor(base/15**3)
+ if(category===0||samePairs||category===community&&[1,3,7].includes(category)){
+  if(category){
+   result.kickerOnly=true
+   // A strong private kicker can catch a bluff, but isn't another pair.
+   const high=Math.max(...h.map(c=>ranks.indexOf(c[0])+2))
+   if(high>=13||category===7&&high>=11)result.band=0
+  }
+  return result
+ }
+ // A private pair alongside a public pair or trips is still one pair
+ // contributed. A pocket pair may also replace a lower public pair.
+ if(category===1||category===2&&community>=1||
+    category===6&&(community===3||community===6&&first===shared)){
+  result.made=1
+  const privateRank=category===1||first!==shared?first:second
+  const top=Math.max(...board.map(c=>ranks.indexOf(c[0])+2))
+  result.band=privateRank>=top?1:0
+  return result
+ }
+ result.made=category
+ result.band=1
+ // On four- and five-flush boards even a tiny suited card can improve
+ // the board. Avoid treating such a flush like a value reraise.
+ if(category===5){
+  const suit=board.find(c=>board.filter(b=>b[1]===c[1]).length>=4)?.[1]
+  if(suit&&!h.some(c=>c[1]===suit&&ranks.indexOf(c[0])>=9))result.band=0
+ }
+ return result
+}
+function shownBand(h,board){
  if(!board.length){
   const power=pairPower(h)
   return power<.70?-1:power>=.91?1:0
  }
- const category=made??Math.floor(score(h.concat(board))/15**5)
- const community=categoryOnBoard??Math.floor(score(board)/15**5)
- const top=Math.max(...board.map(c=>ranks.indexOf(c[0])))
- const pair=h[0][0]===h[1][0]
- const matched=h.filter(c=>board.some(b=>b[0]===c[0]))
- if(category<=community)return -1
- if(category>=3||category>=community+2)return 1
- if(pair&&ranks.indexOf(h[0][0])>=top||matched.some(c=>ranks.indexOf(c[0])===top))return 1
- return 0
+ return handContribution(h,board).band
 }
 // Compare a revealed river hand with legal opposing pairs on *its*
 // board. Two pair on a double-paired board may be nearly worthless.
@@ -1979,39 +1958,20 @@ function riverPolicy(fraction){
 }
 // Heads-up Hold'em turn subgame. Sample private ranges from public lines
 // and public river chances locally. Never consume the dealing RNG here.
-function linePrior(events,seat){
- const line=events.filter(e=>e.i===seat&&e.a!=='post')
- const opened=line.some(e=>!e.b.length&&e.a==='raise')
- const street=line.filter(e=>e.b.length>=3&&e.b.length<5&&e.a!=='fold')
-  .map(e=>({...e,category:Math.floor(score(e.b)/15**5)}))
- return pair=>{
-  const power=pairPower(pair)
-  let weight=opened&&power<.73?.38:1
-  for(const e of street){
-   const made=shownBand(pair,e.b,e.category)
-   if(e.a==='check'){if(made>0)weight*=.74;continue}
-   if(made>0)continue
-   if(made===0){weight*=e.a==='call'?.95:.58;continue}
-   const draw=drawQuality(pair,e.b)
-   weight*=draw>=.8?.86:draw?.52:e.a==='call'?.16:.27
-  }
-  return weight
- }
-}
 function turnSample(g,h,seats,n=7,count=7){
  const known=g.board
  const pool=deck().filter(c=>!known.includes(c))
  let seed=known.reduce((v,c)=>v*53+ranks.indexOf(c[0])*4+suits.indexOf(c[1]),97)
  const draw=m=>Math.floor(((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32)*m)
- const before=g.events.filter(e=>e.b.length<4)
+ // The solver models the turn bet itself. Do not condition twice on it.
  const hands=seats.map(seat=>{
-  const prior=linePrior(before,seat),rows=[]
+  const prior=rangeSteps(g,seat).filter(step=>step.e.b.length<4),rows=[]
   // Stratify by current made strength. Keep weak draws in the range.
   const available=pool.filter(c=>!h.includes(c))
   mix(available,draw)
   let total=0
   for(let k=0;k<available.length;k+=2){
-   const pair=available.slice(k,k+2),weight=prior(pair)
+   const pair=available.slice(k,k+2),weight=rangeWeight(pair,prior)
    total+=weight
    rows.push({pair,weight,rank:score(pair.concat(known))})
   }
@@ -2191,15 +2151,14 @@ function streetStrength(h,board){
  const top=Math.max(...board.map(rank))
  const paired=h[0][0]===h[1][0]
  const matched=h.filter(c=>board.some(b=>b[0]===c[0]))
- const made=Math.floor(score(h.concat(board))/15**5)
- const community=Math.floor(score(board)/15**5)
- const strong=made>=3&&made>community||made>=community+2
+ const {made,band}=handContribution(h,board)
+ const strong=made>=2&&band>0
  const over=paired&&rank(h[0])>top
  const topPair=matched.some(c=>rank(c)===top)
  const kicker=Math.max(...h.map(c=>rank(c)===top?-1:rank(c)))
  return {strong,over,topPair,good:over||topPair&&kicker>=9,
-  weakPair:!strong&&!over&&!topPair&&(paired||matched.length>0),
-  air:!strong&&!paired&&!matched.length,overs:h.filter(c=>rank(c)>top).length}
+  weakPair:made===1&&!over&&!topPair,
+  air:!made,overs:h.filter(c=>rank(c)>top).length}
 }
 function turnPlan(g,h,target,cost){
  const i=g.actor,seats=cost?[target,i]:[i,target]
@@ -2218,49 +2177,26 @@ function turnPlan(g,h,target,cost){
  const mix=solveTurn(sample,model,pot,cap,sizes,oop,checked,deep?40:24)
  return {sizes,...mix,icm:model.icm[seats.indexOf(i)]}
 }
-// All 990 legal opponent pairs. Grade earlier calls and barrels on
-// their own board. Weight missed draws more than unrelated river air.
-// Quantiles and physical card removal are distinct: use unweighted
-// showdown ranks for bet tendencies, then apply prior street weights.
-function riverRange(g,h,seat,cost,pot,raised){
+// Enumerate all 990 legal river pairs. Use the same likelihoods as
+// training. Keep pre-bet strength separate for the river policy table.
+function riverRange(g,h,seat){
  const board=g.board,hero=score(h.concat(board))
  const pool=deck().filter(c=>!board.includes(c)&&!h.includes(c))
- const prior=linePrior(g.events,seat)
- const turn=board.slice(0,4),rows=[]
- const policy=riverPolicy(cost/Math.max(1,pot-cost))
- const buckets=policy.bet.length
- const barrels=g.events.filter(e=>e.i===seat&&e.a==='raise'&&e.b.length>=3&&e.b.length<5).length
- for(let a=0;a<pool.length;a++)for(let b=0;b<a;b++){
-  const pair=[pool[a],pool[b]]
-  rows.push({pair,rank:score(pair.concat(board)),weight:prior(pair)})
+ const steps=rangeSteps(g,seat)
+ const last=steps.at(-1)
+ const facing=last?.bet&&last.e.b.length===5
+ const prior=facing?steps.slice(0,-1):steps,bet=facing?[last]:[]
+ let mass=0,share=0,ties=0,before=0,strength=0,beaten=false
+ for(let a=1;a<pool.length;a++)for(let b=0;b<a;b++){
+  const pair=[pool[a],pool[b]],rank=score(pair.concat(board))
+  const outcome=rank<hero?1:rank===hero?.5:0
+  const w=rangeWeight(pair,prior),weight=w*rangeWeight(pair,bet)
+  before+=w;strength+=outcome*w
+  mass+=weight;share+=outcome*weight
+  if(rank===hero)ties+=weight
+  if(rank>hero)beaten=true
  }
- rows.sort((a,b)=>a.rank-b.rank)
- let mass=0,wins=0,ties=0,before=0,share=0
- for(let start=0;start<rows.length;){
-  let end=start+1
-  while(end<rows.length&&rows[end].rank===rows[start].rank)end++
-  const q=(start+end)/(2*rows.length)
-  const strategy=policy.bet[Math.min(buckets-1,Math.floor(q*buckets))]
-  for(let k=start;k<end;k++){
-   const {pair,rank,weight}=rows[k]
-   const outcome=rank<hero?1:rank===hero?.5:0
-   before+=weight;share+=outcome*weight
-   // Allow thin bets and deviations from a one-size equilibrium.
-   // A check-raise and a third barrel tend to be more polarized.
-   const missed=q<.45&&drawQuality(pair,turn)>=.8
-   let likelihood=q<.45?.065+strategy*.44+(missed?.22:0):
-    q<.72?.10+.22*strategy:.24+.73*strategy
-   if(raised&&q<.85)likelihood*=q<.35?.52:.25
-   if(barrels>=2&&q<.72&&!missed)likelihood*=.67
-   const w=weight*likelihood
-   mass+=w
-   if(outcome===1)wins+=w
-   if(outcome===.5)ties+=w
-  }
-  start=end
- }
- return {equity:(wins+ties/2)/mass,tie:ties/mass,strength:share/before,
-  beaten:rows.at(-1).rank>hero,combos:rows.length}
+ return {equity:share/mass,tie:ties/mass,strength:strength/before,beaten,combos:pool.length*(pool.length-1)/2}
 }
 // Fold, win, chop and lose use distinct payout values. A half pot
 // can leave a covered player alive, unlike half a win and half a bust.
@@ -2311,7 +2247,10 @@ function drawQuality(h,board){
   const run=[low,low+1,low+2,low+3,low+4]
   const missing=run.filter(v=>!values.has(v))
   if(!missing.length)return 0
-  if(missing.length===1&&board.filter(c=>run.includes(ranks.indexOf(c[0])+2)||low===1&&c[0]==='A').length<4)
+  // Repeated board ranks occupy only one step of a straight. At least
+  // one private rank must contribute, or the draw belongs to everyone.
+  if(missing.length===1&&h.some(c=>(run.includes(ranks.indexOf(c[0])+2)||low===1&&c[0]==='A')&&
+     !board.some(b=>b[0]===c[0])))
    outs.add(missing[0]===1?14:missing[0])
  }
  const nut=flush&&h.some(c=>c[1]===flush[1]&&c[0]==='A')
@@ -2423,51 +2362,206 @@ function openWidth(g,i){
  return Math.min(.8,Math.max(.09,base+read*.18))
 }
 function priorRange(g,i,e){
- const raises=g.events.filter(a=>!a.b.length&&a.a==='raise'&&a!==e&&g.events.indexOf(a)<g.events.indexOf(e))
+ const raises=g.events.slice(0,g.events.indexOf(e)).filter(a=>!a.b.length&&(a.a==='raise'||a.a==='bet'))
  const n=raises.length,open=openWidth(g,i)
- if(e.a==='raise'){
-  if(!n)return e.to>6*g.bb&&e.stack>22*g.bb?open*.55:open
+ if(e.a==='raise'||e.a==='bet'){
+  if(!n)return (e.to??e.x)>6*g.bb&&e.stack>22*g.bb?open*.55:open
   return Math.min(.2,(n===1?.08:n===2?.032:.016)*(e.stack<=18*g.bb?1.5:1)*(1+(g.dealReads?.[i]?.width||0)*.5))
  }
  return n>=2?.07:i===g.order[2]&&e.cost<=2*g.bb?.55:n?.24:.39
 }
 
-// Sample hands before runouts. Test prior calls and barrels on the board
-// where they happened, so missed draws stay in the river distribution.
+function rangeSteps(game,seat){
+ const line=game.events.filter(e=>e.i===seat&&['raise','bet','call','check'].includes(e.a))
+ return line.map(e=>{
+  const check=e.a==='check'||e.a==='call'&&!e.x&&!e.cost
+  const bet=e.a==='raise'||e.a==='bet'
+  const kind=check?'check':!bet?'call':!e.b.length||e.cost?'raise':'bet'
+  const size=(e.x??e.cost??0)/Math.max(1,e.pot||game.bb||1)
+  const post=e.b.length&&bet?(game.dealReads?.[seat]?.post??(game.rivalStats?aggressionRead(game,seat,e.b.length):0)):0
+  return {e,check,bet,size,kind,post,width:!e.b.length&&!check?priorRange(game,seat,e):0}
+ })
+}
+function rangeActions(steps){
+ const actions=steps.map(({e,kind})=>['Pre','','','Flop','Turn','River'][e.b.length]+' '+kind+(e.x?' '+(e.to||e.x):'')).join(' → ')
+ return actions||'Yet to act'
+}
+// Omaha and Pineapple have different card-selection rules. Sample legal hands
+// without replacement. For Pineapple, choose a pair on the flop, before the turn.
+function variantDeals(game,hole,seats,trials,random,onDeal,dead=[]){
+ const pool=deck().filter(c=>!hole.includes(c)&&!game.board.includes(c)&&!dead.includes(c))
+ const bestPair=(cards,board)=>{
+  if(cards.length===2)return cards
+  const pairs=cards.map((_,i)=>cards.filter((_,j)=>j!==i))
+  const values=pairs.map(h=>score(h.concat(board))/15**5+drawQuality(h,board)*.65)
+  return pairs[values.indexOf(Math.max(...values))]
+ }
+ const lines=seats.map(i=>rangeSteps(game,i))
+ const ranges=seats.map((seat,k)=>({seat,position:typeof position==='function'?position(game.order,seat):'',actions:rangeActions(lines[k]),examples:[]}))
+ const current=h=>h.length===4?omahaRank(h,game.board):score(bestPair(h,game.board.slice(0,3)).concat(game.board))
+ const hero=game.board.length?current(hole):0
+ // Enumerating four-card ranges is expensive. Compare legal candidates
+ // on each action's street, then sample by relative strength and price.
+ function choose(options,line){
+  const weights=options.map(()=>1)
+  for(const {e,check,bet,size,width} of line){
+   const values=options.map(h=>responseStrength(h,e.b))
+   values.forEach((v,i)=>{
+    const rank=values.filter(x=>x>v).length/options.length
+    if(check)weights[i]*=rank<.25?.65:1
+    else if(!e.b.length)weights[i]*=rank<width?1:.15
+    else if(bet)weights[i]*=rank<.25?1:rank<.5&&size<=.75?.6:.16/Math.sqrt(Math.max(1,size))
+    else weights[i]*=rank<.25?.7:rank<.625?1:size>.32?.12:.35
+   })
+  }
+  let roll=random()*sum(weights)
+  return options.find((_,i)=>(roll-=weights[i])<=0)||options.at(-1)
+ }
+ let equity=0
+ for(let n=0;n<trials;n++){
+  let left=pool.length
+  function take(){
+   const k=Math.floor(random()*left),c=pool[k]
+   pool[k]=pool[--left];pool[left]=c
+   return c
+  }
+  const hands=[]
+  for(let j=0;j<seats.length;j++){
+   const k=(n+j)%seats.length
+   const options=Array.from({length:lines[k].length?8:1},()=>{
+    const h=Array.from({length:hole.length},take)
+    left+=h.length
+    return h
+   })
+   const h=hands[k]=choose(options,lines[k])
+   for(const c of h){
+    const index=pool.indexOf(c)
+    pool[index]=pool[--left];pool[left]=c
+   }
+   const diff=game.board.length?Math.sign(current(h)-hero):0
+   const bucket=!game.board.length?'Sample hands':diff>0?'Beats you':diff<0?'You beat':'Tied'
+   const examples=ranges[k].examples
+   let row=examples.find(x=>x.bucket===bucket)
+   if(!row)examples.push(row={bucket,share:0,hands:[]})
+   row.share+=1/trials
+   if(row.hands.length<2&&!row.hands.includes(h.join(' ')))row.hands.push(h.join(' '))
+  }
+  const board=game.board.slice()
+  while(board.length<5)board.push(take())
+  const flop=board.slice(0,3)
+  const value=h=>h.length===4?omahaRank(h,board):score(bestPair(h,flop).concat(board))
+  const mine=value(hole),others=hands.map(value)
+  if(mine>=Math.max(...others))equity+=1/(1+others.filter(x=>x===mine).length)
+  onDeal(hands,mine,others)
+ }
+ return {equity:equity/trials,ranges}
+}
+function responseStrength(cards,board){
+ if(cards.length===2)return board.length?score(cards.concat(board))/15**5+drawQuality(cards,board)*.65:pairPower(cards)
+ if(cards.length===4&&board.length)return omahaRank(cards,board)/15**5
+ let best=0
+ for(let i=0;i<cards.length;i++)for(let j=0;j<i;j++)best=Math.max(best,responseStrength([cards[i],cards[j]],board))
+ return best
+}
+// Conditional likelihood of the public line given a legal private pair.
+// Reconstruct at the decision boundary. No board card is used early.
+function rangeWeight(pair,steps){
+ let weight=1
+ for(const {e,check,bet,size,width,post} of steps){
+  if(!e.b.length){
+   const rank=ringRank(pair)
+   if(check){if(rank<.08)weight*=.38}
+   else if(rank>width)weight*=rank<width*1.35?.22:width*.09
+   else if(!bet&&rank<.03)weight*=.28
+   continue
+  }
+  const {band,made}=handContribution(pair,e.b)
+  const draw=drawQuality(pair,e.b)
+  if(check){
+   weight*=made>=2?.54:band>0?.72:draw?.85:1
+  }else if(bet){
+   const pressure=e.cost>0||size>.75
+   const bluff=(pressure?.10:.24)*(1+.6*post)
+   const big=Math.sqrt(Math.max(1,size))
+   weight*=made>=2&&band>0?1:(band>0?(pressure?.53:.86):draw?(.42+.27*draw):band===0?(pressure?.22:.53):bluff)/big
+  }else{
+   const pricey=size>.32
+   weight*=made>=2?.65:band>0?.94:draw?(pricey?.52:.85):band===0?(pricey?.52:.82):pricey?.04:.14
+  }
+ }
+ return weight
+}
+// Draw from the cumulative weights. If the first draws overlap a previous
+// seat, renormalize over legal pairs instead of falling back to random cards.
+function sampleReviewPair(range,used,random){
+ const {pairs,cdf,mass}=range
+ const legal=p=>!used.has(p[0])&&!used.has(p[1])
+ for(let attempt=0;attempt<8;attempt++){
+  const r=random()*mass
+  let lo=0,hi=cdf.length-1
+  while(lo<hi){
+   const mid=(lo+hi)>>1
+   if(r<cdf[mid])hi=mid
+   else lo=mid+1
+  }
+  if(legal(pairs[lo]))return pairs[lo]
+ }
+ let total=0,choice
+ for(let i=0;i<pairs.length;i++)if(legal(pairs[i])){
+  const w=cdf[i]-(cdf[i-1]||0)
+  total+=w
+  if(random()*total<w)choice=pairs[i]
+ }
+ return choice
+}
+
+// Rejection sampling is inexpensive for wide ranges. If a line is too
+// narrow, enumerate it once and condition further draws on card removal.
 function fieldEquity(g,h,seats,trials=96,random=Math.random,onDeal){
  const pool=deck().filter(c=>!h.includes(c)&&!g.board.includes(c))
- const lines=seats.map(i=>g.events.filter(e=>e.i===i&&(e.a==='raise'||e.a==='call'&&e.cost))
-  .map(e=>({e,width:!e.b.length?priorRange(g,i,e):0})))
+ const lines=seats.map(i=>({steps:rangeSteps(g,i)}))
  const river=g.board.length===5,hero=river&&score(h.concat(g.board))
  const rows=[]
  let equity=0
  for(let t=0;t<trials;t++){
   let left=pool.length
+  const used=new Set(),hands=[]
   function take(){
    const k=Math.floor(random()*left),card=pool[k]
    pool[k]=pool[--left];pool[left]=card
    return card
   }
-  const hands=lines.map(line=>{
-   for(let attempt=0;;attempt++){
-    const pair=[take(),take()]
-    let weight=1
-    for(const {e,width} of line){
-     if(!e.b.length){
-      const rank=ringRank(pair)
-      // Allow flats with traps and occasional off-range bluffs.
-      if(rank>width)weight*=rank<width*1.35?.22:width*.09
-      else if(e.a==='call'&&rank<.03)weight*=.28
-     }else{
-      const band=shownBand(pair,e.b)
-      if(band<0)weight*=drawQuality(pair,e.b)?.78:e.a==='raise'?.24:.12
-      else if(!band&&e.x>e.pot*.65)weight*=.55
-     }
+  for(let j=0;j<seats.length;j++){
+   const k=(j+t)%seats.length,line=lines[k]
+   let pair
+   if(!line.range){
+    for(let attempt=0;attempt<32;attempt++){
+     pair=[take(),take()]
+     if(!line.steps.length||random()<rangeWeight(pair,line.steps))break
+     left+=2
+     pair=null
     }
-    if(attempt===(onDeal?64:12)||random()<weight)return pair
-    left+=2
+    if(!pair){
+     const pairs=[],cdf=[]
+     let mass=0
+     for(let a=1;a<pool.length;a++)for(let b=0;b<a;b++){
+      const candidate=[pool[a],pool[b]]
+      pairs.push(candidate)
+      cdf.push(mass+=rangeWeight(candidate,line.steps))
+     }
+     line.range={pairs,cdf,mass}
+    }
    }
-  })
+   if(!pair){
+    pair=sampleReviewPair(line.range,used,random)
+    for(const c of pair){
+     const index=pool.indexOf(c)
+     pool[index]=pool[--left];pool[left]=c
+    }
+   }
+   hands[k]=pair
+   used.add(pair[0]);used.add(pair[1])
+  }
   const board=g.board.slice()
   while(board.length<5)board.push(take())
   const mine=hero||score(h.concat(board)),others=hands.map(pair=>score(pair.concat(board)))
@@ -2791,11 +2885,11 @@ function bot(g){
   // Enumerate heads-up river calls above the cheap-call cutoff. Separate the possibility of
   // losing from equity, since the best possible hand can still chop.
   const exact=river&&live===2&&h.length===2&&!sidePot&&cost&&!cheap?
-   riverRange(g,h,opponents[0],cost,pot,facingRaise):null
+   riverRange(g,h,opponents[0]):null
   const field=live>2&&g.variant==='holdem'&&!cheap&&!sidePot?
    fieldEquity(g,h,opponents,river?192:72):null
   const equity=field?field.equity:exact?exact.equity:
-   cheap||sidePot?callShare(g,h,opponents,cost,pot):botEquity(h,g.board,g.events,opponents)
+   cheap||sidePot?callShare(g,h,opponents,cost,pot):botEquity(h,g.board,g.events,opponents,undefined,g)
 
   const inPosition=opponents.every(j=>!g.stacks[j]||g.acted[j]!==null)
   // Personality and future betting risk fade as the price falls.

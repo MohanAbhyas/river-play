@@ -646,42 +646,6 @@ function reviewCards(hand,event){
     hand.hole.every(c=>cards.includes(c)))return cards
  return hand.hole
 }
-// Omaha and Pineapple have different card-selection rules. Sample legal hands
-// without replacement. For Pineapple, choose a pair on the flop, before the turn.
-function variantDeals(game,hole,seats,trials,random,onDeal){
- const pool=deck().filter(c=>!hole.includes(c)&&!game.board.includes(c))
- const bestPair=(cards,board)=>{
-  if(cards.length===2)return cards
-  const pairs=cards.map((_,i)=>cards.filter((_,j)=>j!==i))
-  const values=pairs.map(h=>score(h.concat(board))/15**5+drawQuality(h,board)*.65)
-  return pairs[values.indexOf(Math.max(...values))]
- }
- let equity=0
- for(let n=0;n<trials;n++){
-  let left=pool.length
-  function take(){
-   const k=Math.floor(random()*left),c=pool[k]
-   pool[k]=pool[--left];pool[left]=c
-   return c
-  }
-  const hands=seats.map(()=>Array.from({length:hole.length},take))
-  const board=game.board.slice()
-  while(board.length<5)board.push(take())
-  const flop=board.slice(0,3)
-  const value=h=>h.length===4?omahaRank(h,board):score(bestPair(h,flop).concat(board))
-  const mine=value(hole),others=hands.map(value)
-  if(mine>=Math.max(...others))equity+=1/(1+others.filter(x=>x===mine).length)
-  onDeal(hands,mine,others)
- }
- return {equity:equity/trials}
-}
-function responseStrength(cards,board){
- if(cards.length===2)return board.length?score(cards.concat(board))/15**5+drawQuality(cards,board)*.65:pairPower(cards)
- if(cards.length===4&&board.length)return omahaRank(cards,board)/15**5
- let best=0
- for(let i=0;i<cards.length;i++)for(let j=0;j<i;j++)best=Math.max(best,responseStrength([cards[i],cards[j]],board))
- return best
-}
 // Outcomes are scored in chips without a ladder. With a public payout
 // snapshot, compare expected prizes to folding, expressed in chip equivalents
 // at the field's average prize per chip. Keep raw chip EV alongside it.
@@ -814,6 +778,87 @@ function reviewUtility(game,hand){
 // Bounded Hold'em policy rollout. Each player sees only their sampled
 // cards, the board so far, public prices and prior reads. Reuse the same
 // cards and policy draws across choices for a paired comparison.
+// Training only. Build each seat's distribution from its public actions before
+// this decision. Likelihoods are heuristics, not observed hand frequencies.
+function reviewRange(game,seat,hole){
+ const board=game.board
+ const steps=rangeSteps(game,seat)
+ const pool=deck().filter(c=>!hole.includes(c)&&!board.includes(c))
+ const hero=board.length?score(hole.concat(board)):0
+ const pairs=[],cdf=[],groups=new Map(),strengths=[]
+ const publicRank=board.length===5?score(board):null
+ let mass=0,tiedBoard=0,showdown=0
+ for(let i=1;i<pool.length;i++)for(let j=0;j<i;j++){
+  const pair=[pool[i],pool[j]]
+  const weight=rangeWeight(pair,steps)
+  pairs.push(pair)
+  cdf.push(mass+=weight)
+  const [a,b]=pair,cls=a[0]+b[0]+(a[0]===b[0]?'':a[1]===b[1]?'s':'o')
+  const value=board.length?score(pair.concat(board)):0
+  if(value===publicRank)tiedBoard+=weight
+  if(board.length)strengths.push({index:pairs.length-1,value:value/15**5+drawQuality(pair,board)*.65,weight})
+  const diff=Math.sign(value-hero)
+  if(board.length===5)showdown+=weight*(diff<0?1:diff===0?.5:0)
+  const bucket=!board.length?'Likely hands':diff>0?'Beats you':diff<0?'You beat':'Tied'
+  const key=bucket+cls
+  let group=groups.get(key)
+  if(!group)groups.set(key,group={bucket,cls,mass:0,peak:0})
+  group.mass+=weight
+  if(weight>group.peak){group.peak=weight;group.pair=pair}
+ }
+ const examples=[]
+ for(const group of [...groups.values()].sort((a,b)=>b.mass-a.mass)){
+  let row=examples.find(r=>r.bucket===group.bucket)
+  if(!row)examples.push(row={bucket:group.bucket,share:0,hands:[]})
+  row.share+=group.mass/mass
+  if(row.hands.length<2)row.hands.push(board.length?group.pair.join(' '):group.cls)
+ }
+ const summary={seat,position:position(game.order,seat),actions:rangeActions(steps),examples:steps.length||board.length?examples:[]}
+ // Give tied hands the same percentile. Comparing within this seat's
+ // range lets strong kickers defend boards where everyone has a pair.
+ const percentiles=new Map()
+ strengths.sort((a,b)=>a.value-b.value)
+ let lower=0
+ for(let i=0;i<strengths.length;){
+  let j=i,weight=0
+  while(j<strengths.length&&strengths[j].value===strengths[i].value)weight+=strengths[j++].weight
+  const percentile=(lower+weight/2)/mass
+  while(i<j)percentiles.set(pairs[strengths[i++].index],percentile)
+  lower+=weight
+ }
+ return {summary,pairs,cdf,mass,percentiles,boardShare:tiedBoard/mass,riverShare:showdown/mass}
+}
+function reviewDeals(game,hole,seats,trials,random,onDeal){
+ const ranges=seats.map(i=>reviewRange(game,i,hole))
+ const pool=deck().filter(c=>!hole.includes(c)&&!game.board.includes(c))
+ const hero=game.board.length===5&&score(hole.concat(game.board))
+ let equity=0
+ for(let t=0;t<trials;t++){
+  const used=new Set(),hands=[]
+  // Rotate first draw to avoid always giving the same seat priority.
+  for(let j=0;j<seats.length;j++){
+   const k=(t+j)%seats.length
+   const pair=hands[k]=sampleReviewPair(ranges[k],used,random)
+   used.add(pair[0]);used.add(pair[1])
+  }
+  const board=game.board.slice()
+  let left=pool.length
+  while(board.length<5){
+   const k=Math.floor(random()*left),card=pool[k]
+   pool[k]=pool[--left];pool[left]=card
+   if(!used.has(card))board.push(card)
+  }
+  const mine=hero||score(hole.concat(board)),others=hands.map(pair=>score(pair.concat(board)))
+  if(mine>=Math.max(...others))equity+=1/(1+others.filter(x=>x===mine).length)
+  onDeal(hands,mine,others,board,ranges)
+ }
+ const last=game.events.findLast(e=>seats.includes(e.i)&&['bet','raise','call'].includes(e.a))
+ const summaries=ranges.map(r=>r.summary).sort((a,b)=>Number(b.seat===last?.i)-Number(a.seat===last?.i))
+ // Every legal heads-up river result is already known. Keep sampled
+ // action responses for EV, but report the exact weighted showdown share.
+ return {equity:hero&&seats.length===1?ranges[0].riverShare:equity/trials,ranges:summaries}
+}
+
 function rolloutEV(game,hand,hole,seats,moves,trials,random){
  const icm=reviewUtility(game,hand),start=game.board.length
  // Suit permutations of the same preflop class must get identical samples.
@@ -834,7 +879,7 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
  const study=start>=3&&seats.length<=2&&!icm&&(!hand.variant||hand.variant==='holdem')
  const response=study&&streetReference(game,0,seats.find(j=>game.bet[j]===game.high),sum(game.paid),options(game).cost,hole,shownBand(hole,game.board),drawQuality(hole,game.board))
  let trial=0,calibrated=false
- const field=fieldEquity(game,hole,seats,trials,random,(pairs,mine,others,board)=>{
+ const field=reviewDeals(game,hole,seats,trials,random,(pairs,mine,others,board,ranges)=>{
   scores[0]=mine
   seats.forEach((seat,k)=>{holes[seat]=pairs[k];scores[seat]=others[k]})
   signals.length=0
@@ -873,9 +918,10 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
      const short=eff<=18*g.bb
      const blocker=h.some(c=>c[0]==='A')&&h[0][1]===h[1][1]
      const risk=Math.max(0,behind-1)*.012
+     // Short openers defend wider when a three-bet leaves little behind.
      const cap=raises===0?openWidth(g,i):raises===1?
       (bb?.49:pos===0?.21:.165)+.35*(width-.24)-risk:
-      raises===2?(invested?.095+width*.24:.052):invested?.041:.023
+      raises===2?(invested?(short?.125:.095)+width*.24:.052):invested?.041:.023
      const sizeFactor=Math.max(.42,Math.min(1.5,Math.pow(.30/Math.max(.06,price),raises===2?.88:1.45)))
      const fold=raises===1&&g.high<=3*g.bb&&g.order.length>2?(bb?read?.blindFold:read?.coldFold):g.order.length===2&&raises===1?read?.fold*.4:0
      const range=Math.min(1,Math.max(.02,cap*sizeFactor-(fold||0)))
@@ -886,12 +932,10 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
      if(target>eff*.42)target=eff
     }else{
      if(!signals[key]){
-      const made=Math.floor(score(h.concat(g.board))/15**5)
-      const band=shownBand(h,g.board,undefined,made)
-      const drawValue=drawQuality(h,g.board)
-      signals[key]={band,made,drawValue}
+      const info=handContribution(h,g.board)
+      signals[key]={...info,drawValue:drawQuality(h,g.board),locked:boardLocked(g.board)}
      }
-     const {band,made,drawValue}=signals[key]
+     const {band,made,drawValue,locked,playsBoard}=signals[key]
      const penalty=(liveCount-1)*.075
      const strength=(band<0?.13:band===0?.38:made>=2?.88:.61)+drawValue*.2-penalty
      const width=read?.post||0
@@ -906,9 +950,26 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
        continueHand=draw>.75*Math.max(0,Math.min(1,threshold))+.25*ref.fold/100
       }
      }
+     // Against a first bet, also defend the strongest part of the
+     // action-weighted range. Use a softer threshold in multiway pots.
+     if(street===start&&i!==0&&cost&&raises===1&&move.aggressive){
+      const percentile=ranges[seats.indexOf(i)].percentiles.get(h)
+      const cutoff=(cost/pot)**(1/liveCount)
+      if(percentile>cutoff+fold+.12*(.5-draw))continueHand=true
+     }
      const bluff=(.11+.18*drawValue+width*.08)/liveCount
      attack=cost?band===1&&made>=2&&draw<.55||drawValue>=1&&draw<.12:
       strength>.5&&draw<.65+width*.1||band<0&&draw<bluff
+     // A board-only hand cannot raise for value. On a forced chop,
+     // calling never loses chips against a live bet, even a shove.
+     if(playsBoard){
+      attack=false
+      if(locked)continueHand=true
+      else if(street===start&&i!==0&&cost){
+       const split=ranges[seats.indexOf(i)].boardShare
+       if(price<split**liveCount/(1+liveCount))continueHand=true
+      }
+     }
      target=g.high+(pot+cost)*(street===5?.72:.55)
     }
     // One additional raise on the current street, bet + raise later.
@@ -942,7 +1003,7 @@ function rolloutEV(game,hand,hole,seats,moves,trials,random){
    foldRate:a.folds/trials,raiseRate:a.reraises/trials,futureRate:a.later/trials,
    calledEV:a.folds===trials?null:a.continued/(trials-a.folds)})
  }
- return {calibrated,response,behind,effective,opener:first?.i,equity:field.equity,icm:icm?.remaining,scale:icm?.scale,pool:icm?.pool}
+ return {ranges:field.ranges,calibrated,response,behind,effective,opener:first?.i,equity:field.equity,icm:icm?.remaining,scale:icm?.scale,pool:icm?.pool}
 }
 
 // Anchor the call and the 3x raise to the offline chip-EV tree. Preserve
@@ -1105,7 +1166,7 @@ function decisionEV(hand,index){
    return responseStrength(pair,game.board)
   })
   rows.push({strength,scores})
- })
+ },hand.variant==='crazy'&&Array.isArray(hand.beforeDiscard)?hand.beforeDiscard:[])
  const ranks=seats.map((_,k)=>rows.map(row=>row.strength[k]).sort((a,b)=>a-b))
  for(const move of moves){
   const high=Math.max(game.high,game.bet[0]+move.x)
@@ -1161,7 +1222,7 @@ function decisionEV(hand,index){
    if(Math.abs(shift)>Math.abs(responseShift))responseShift=shift
   }
  }
- const result={responseShift,standard:!!hand.standard,ladder:field.icm?(hand.payoutSpot||hand.equityField):null,entries:Math.max(field.icm||0,hand.fieldAtDeal?.entries||0,hand.payoutSpot?.prizes.length||hand.equityField?.prizes.length||0),preferred,stack:game.stacks[0],calibrated:field.calibrated,response:field.response,benchmark,conflict,moves,best,chosen,close,clearBest,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,pool:field.pool,rollout:!multi,assumption:game.practiceAssumption}
+ const result={ranges:field.ranges,responseShift,standard:!!hand.standard,ladder:field.icm?(hand.payoutSpot||hand.equityField):null,entries:Math.max(field.icm||0,hand.fieldAtDeal?.entries||0,hand.payoutSpot?.prizes.length||hand.equityField?.prizes.length||0),preferred,stack:game.stacks[0],calibrated:field.calibrated,response:field.response,benchmark,conflict,moves,best,chosen,close,clearBest,gap,price,trials,behind:field.behind,effective:field.effective,opener:field.opener,opponents:seats.length,equity:field.equity,icm:field.icm,scale:field.scale,pool:field.pool,rollout:!multi,assumption:game.practiceAssumption}
  if(!cached)decisionCache.set(original,new Map())
  decisionCache.get(original).set(index,result)
  return result
@@ -1287,8 +1348,16 @@ function decisionHolding(hand,event){
  const type=Math.floor(rank/15**5)
  const name=['High card','One pair','Two pair','Three of a kind','Straight','Flush','Full house','Four of a kind','Straight flush'][type]
  const top='--23456789TJQKA'[Math.floor(rank/15**4)%15]
- const made=cards.length===2&&board.length===5&&rank===score(board)?'Playing the board':
-  type===0?top+' high':type===1?'Pair of '+top+'s':
+ const plural=face=>({A:'aces',K:'kings',Q:'queens',J:'jacks',T:'tens'}[face]||face+'s')
+ const info=cards.length===2&&handContribution(cards,board)
+ const shared=info&&['','pair','two pair','trips','','','full house','quads'][info.community]
+ const kicker=info?.kickerOnly&&cards.filter(c=>!board.some(b=>b[0]===c[0])).map(c=>c[0]).sort((a,b)=>ranks.indexOf(b)-ranks.indexOf(a))[0]
+ const made=info?.playsBoard?'Playing the board · '+name.toLowerCase():
+  info?.kickerOnly?'Shared '+shared+(kicker?' · '+kicker+' kicker':''):
+  info?.made===1&&info.community===1?'Shared pair · You add a pair of '+plural(top===ranks[Math.floor(score(board)/15**4)%15-2]?ranks[Math.floor(rank/15**3)%15-2]:top):
+  info?.made===1&&info.community===2?'Two pair · You improve a board pair':
+  info?.made===1&&info.community===3?'Full house · You add a pair to shared trips':
+  type===0?top+' high':type===1?'Pair of '+plural(top):
   type===8&&top==='A'?'Royal flush':[4,5,8].includes(type)?top+'-high '+name.toLowerCase():name
  if(board.length===5||cards.length!==2||type>=4)return made
  const flush=cards.some(c=>[...cards,...board].filter(v=>v[1]===c[1]).length===4)
@@ -1308,7 +1377,54 @@ function payoutExplanation(model){
   ' '+chip.label+' earns more raw chips but gives up '+payoutShare(best.prizeEV-chip.prizeEV,pool)+' of the prize pool in estimated payout EV.':''
  return 'Payout EV uses the prize ladder and remaining stacks. '+best.label+' ranks first at '+payoutShare(best.prizeEV,pool)+' of the prize pool relative to '+(moves.some(m=>m.fold)?'folding':'checking')+'.'+compare
 }
+const rangeFaces=text=>!text.includes(' ')?text:text.replace(/([2-9TJQKA])([cdhs])(?= |$)/g,(_,r,s)=>r+'♣♦♥♠'[suits.indexOf(s)])
+function rangeText(range){
+ return range.examples.map(row=>row.bucket+' '+row.hands.map(rangeFaces).join(', ')).join(' · ')
+}
+function rangePanel(model){
+ if(!model.ranges?.length)return ''
+ const row=r=>{
+  const title=reviewText(r.position+' · '+r.actions)
+  const cards=r.examples.map(item=>{
+   const share=item.bucket.endsWith('hands')?'':' '+(item.share<.01?'<1':Math.round(item.share*100))+'%'
+   const examples=item.hands.map(rangeFaces).join(', ')
+   return '<div class=rangeLine><span>'+reviewText(item.bucket+share)+'</span><b>'+reviewText(examples)+'</b></div>'
+  }).join('')
+  return '<div class=rangeRead><b>'+title+'</b>'+(cards||'<div>Unfiltered starting range</div>')+'</div>'
+ }
+ const [first,...rest]=model.ranges
+ return '<div class=rangeSample><small>Estimated range · Current hands</small>'+row(first)+
+  (rest.length?'<details><summary>Other opponents ('+rest.length+')</summary>'+rest.map(row).join('')+'</details>':'')+'</div>'
+}
 function decisionReason(hand,index,model){
+ const {best,chosen,moves,price,equity}=model
+ const e=hand.events[index],holding=decisionHolding(hand,e)
+ const passive=moves.find(m=>!m.fold&&!m.aggressive)
+ const odds=evPercent(equity)+' equity'+(price?' · '+evPercent(price)+' needed if action ends':'')
+ let why
+ if(model.conflict)why='The models disagree. No mistake recorded.'
+ else if(model.rollout&&boardLocked(e.b))return 'Everyone plays the board. '+(e.cost?'Call to keep your share.':'Betting adds no value.')
+ else if(model.close&&acceptsMove(model,passive)&&!e.cost&&best.aggressive)
+  why='Checking costs nothing. Betting has no clear edge.'
+ else if(model.close)why='Similar estimated returns. Each close option earns full credit.'
+ else if(model.icm&&chosen.chipEV>best.chipEV)why='The payout risk outweighs the extra chips.'
+ else if(best.fold)why='Calling loses '+(hand.bb?evNumber(-passive.ev/hand.bb)+' BB':evNumber(-passive.ev)+' chips')+(model.icm?' in payout value':'')+' on average.'
+ else if(best.aggressive){
+  const check=passive.x===0
+  const relies=best.calledEV==null||best.calledEV<=passive.ev
+  why=relies?'This '+(check?'bet':'raise')+' relies on folds ('+evPercent(best.foldRate)+' estimated).':
+   'This size earns value even when opponents continue.'
+ }else if(!e.cost)why='Checking keeps your equity without risking more chips.'
+ else if(price&&equity>=price&&!model.icm)why='Your equity covers the call price.'
+ else why=model.icm?'Calling has the highest estimated payout.':'Calling has the best return after later bets and side pots.'
+ return holding+' · '+odds+'. '+why
+}
+function quizReason(hand,index,model){
+ const range=model.ranges?.[0]
+ const source=model.benchmark||model.response||model.calibrated?' · GTOpen offline':''
+ return decisionReason(hand,index,model)+source+(range?.examples.length?' '+range.position+' estimate · '+rangeText(range):'')
+}
+function decisionDetails(hand,index,model){
  const e=hand.events[index]
  const {price,equity,best,chosen,moves,opponents,close}=model
  const call=moves.find(m=>!m.aggressive&&!m.fold)
@@ -1363,18 +1479,19 @@ function decisionPanel(hand,index){
  if(!model)return '<p>EV unavailable. The recorded cards or betting history cannot reconstruct this decision.</p>'+outcome
  const {chosen,best,moves,close,gap,assumption,trials}=model
  const right=chosen===best
- const compare=close&&chosen!==model.preferred?model.preferred:right?moves[1]:best
  const verdict=model.conflict?'Models disagree':close?(model.preferred!==best?'Lower risk · '+model.preferred.label:'Too close to call'):right?'Best tested action':'Prefer '+best.label
- const delta=right?gap:-gap
- const edge=close?'':(right?'Advantage over '+moves[1].label:'EV lost')+' · '+evNumber(gap)+(model.icm?' chip equivalents':' chips')+
-  (hand.bb>0?' ('+evNumber(gap/hand.bb)+' BB)':'')+'. Over 100 repeats, '+evSigned(delta*100)+(model.icm?' payout-equivalent chips':' chips')+' versus '+(right?moves[1].label:best.label)+'.'
- const method=model.rollout?'Estimated ranges reflect position, earlier action and available reads. Simulations allow one further raise now and a bet and raise per later street. Close calls can reflect sampling uncertainty or similar returns. Opponent behavior is approximate.':'Uniform cards with call or fold responses only. No later bets or ICM.'+(hand.variant==='crazy'?' Before the discard, the model picks two cards using flop strength and draws. After it, the model uses two-card hands.':'')
- return '<section class=decisionEV><b>'+verdict+'</b>'+
-  '<div class=evCompare>'+[chosen,compare].map((m,i)=>'<div><small>'+(i===0?'You chose':close?'Compare':right?'Next best':'Better choice')+'</small><strong>'+m.label+'</strong><span>EV '+evSigned(m.ev)+(model.icm?' chip equivalents · '+payoutShare(m.prizeEV,model.pool)+' of pool':' chips')+'</span></div>').join('')+'</div>'+
-  (model.price?'<div class=evPrice><small>Showdown equity '+evPercent(model.equity)+' · All-in chip price '+evPercent(model.price)+'</small><div style="--share:'+model.equity*100+'%;--price:'+model.price*100+'%"></div></div>':'')+
-  (model.icm?'<p class=note>ICM · '+model.icm+' players left. EV in chip equivalents relative to '+(event.cost?'folding':'checking')+', using the field’s average payout per chip.</p>':'<p class=note>Chip EV · No payout adjustment.</p>')+
-  '<p>'+reviewText(decisionReason(hand,index,model))+'</p>'+(edge?'<p><b>'+edge+'</b></p>':'')+outcome+
-  '<details><summary>All tested actions and assumptions</summary>'+moves.map(m=>'<div class="row spread"><span>'+m.label+(model.icm?' · ITM '+evPercent(m.itm):'')+' · '+riskStats(m)+'</span><b>'+evSigned(m.ev)+(model.icm?' chip equivalents · '+payoutShare(m.prizeEV,model.pool)+' of pool':' chips')+(model.icm||model.benchmark?.weight?' · raw chip EV '+evSigned(m.chipEV):'')+'</b></div>').join('')+
+ const method=model.rollout?(event.b.length===5&&model.opponents===1?'Equity uses all 990 legal hands. Action returns are simulated. ':'')+'Estimated ranges reflect position, earlier action and available reads. Simulations allow one further raise now and a bet and raise per later street. Close calls can reflect sampling uncertainty or similar returns. Opponent behavior is approximate.':'Action-weighted samples with call or fold responses only. No later bets or ICM.'+(hand.variant==='crazy'?' Before the discard, the model picks two cards using flop strength and draws. After it, the model uses two-card hands.':'')
+ const check=moves.find(m=>m.label==='Check')
+ const title=model.rollout&&boardLocked(event.b)?(event.cost?'Call':'Check')+' · Guaranteed split':
+  model.conflict?verdict:close&&acceptsMove(model,check)?'Check · Close decision':
+  close&&model.preferred===best?best.label+' · Close decision':right&&!close?best.label+' · '+verdict:verdict
+ return '<section class=decisionEV><b>'+title+'</b>'+
+  '<p>'+reviewText(decisionReason(hand,index,model))+'</p>'+rangePanel(model)+
+  '<p class=note>You chose '+chosen.label+(close?'':hand.bb?' · '+evNumber(gap/hand.bb)+' BB '+(right?'edge':'missed'):'')+(model.icm?' · ICM · '+model.icm+' players left':'')+'</p>'+
+  '<details><summary>All tested actions and assumptions</summary>'+
+  '<div class=evCompare>'+[chosen,right?moves[1]:best].map((m,i)=>'<div><small>'+(i===0?'You chose':close?'Compare':right?'Next best':'Better choice')+'</small><strong>'+m.label+'</strong><span>EV '+evSigned(m.ev)+(model.icm?' chip equivalents · '+payoutShare(m.prizeEV,model.pool)+' of pool':' chips')+'</span></div>').join('')+'</div>'+
+  '<p>'+reviewText(decisionDetails(hand,index,model))+'</p>'+outcome+
+  moves.map(m=>'<div class="row spread"><span>'+m.label+(model.icm?' · ITM '+evPercent(m.itm):'')+' · '+riskStats(m)+'</span><b>'+evSigned(m.ev)+(model.icm?' chip equivalents · '+payoutShare(m.prizeEV,model.pool)+' of pool':' chips')+(model.icm||model.benchmark?.weight?' · raw chip EV '+evSigned(m.chipEV):'')+'</b></div>').join('')+
   '<p>Raw chip EV measures average chip change from here. Earlier bets are in the pot. A smaller standard deviation means smaller typical swings. ICM already accounts for elimination risk. River picks the highest estimated payout EV and breaks exact ties by cashing chance, then lower volatility. Close alternatives still earn credit. Without ICM, within one standard error, a lower-risk action can be preferred if it keeps at least 80% of the EV. The gap is capped at 0.1 BB and 1–5% of the extra chips committed, rising with the share of your stack at risk. EV per new chip is descriptive only. Equity is your share if everyone reaches showdown.</p>'+
   '<p>'+trials.toLocaleString('en-US')+' simulated deals. '+method+' Only the listed sizes were tested. Shown cards only explain the result. '+reviewText(assumption||'')+'</p></details></section>'
 }
@@ -1488,8 +1605,8 @@ function renderTournamentCoach(root,hands,{source,finish,botReport,reportID,unav
    if(correct)hits++
    const feedback=target.querySelector('[role=status]')
    feedback.innerHTML='<h3>'+(correct?'Correct':'Try '+model.best.label)+'</h3>'+
-    '<p>You picked '+pick.label+' ('+evSigned(pick.ev)+' chips EV). '+(correct?'':'The difference is '+evNumber(model.best.ev-pick.ev)+' chips. ')+
-    'Score '+hits+' / '+(n+1)+'.</p><p>'+reviewText(decisionReason(hand,index,model))+'</p>'+
+    '<p>You picked '+pick.label+' · '+
+    'Score '+hits+' / '+(n+1)+'.</p><p>'+reviewText(decisionReason(hand,index,{...model,chosen:pick,close:correct&&!model.clearBest}))+'</p>'+rangePanel(model)+
     (n+1<queue.length?'<button class=primary>Next decision</button>':'<b>Session complete</b>')
    if(feedback.querySelector('button'))feedback.querySelector('button').onclick=()=>retry(target,queue,n+1,hits)
   })
@@ -1511,7 +1628,7 @@ function renderTournamentCoach(root,hands,{source,finish,botReport,reportID,unav
    const action=model?.chosen.label||liveLabel(e)
    const title=rank?'#'+rank+' · ':''
    const amount=loss&&model.icm?payoutShare(loss/model.scale,model.pool)+' of prize pool missed':loss?evNumber(loss)+' chips of EV lost':model?.close?'Close':model?'Best tested':'Unscored'
-   const spot={handIndex,index,tip:model?decisionReason(hand,index,model):'This spot lacks a reliable EV estimate.'}
+   const spot={handIndex,index,tip:model?quizReason(hand,index,model):'This spot lacks a reliable EV estimate.'}
    const id=links.push(spot)-1
    const practice=model&&!(hand.variant==='crazy'&&e.b.length<4)
    return '<article class=evSpot><div class="row spread"><b>'+title+'Hand '+reviewText(hand.num??'—')+' · '+street(e.b)+'</b><strong class="'+(loss?'evLoss':'')+'">'+amount+'</strong></div>'+
@@ -1721,9 +1838,9 @@ function decisionSkillGroups(hands,source){
    // Only this public aggregate goes to the rival.
    add('riverBet',key,context,hand,index,bet)
    if(hand.hole?.length===2){
-    const board=hand.events[index].b,rank=score([...hand.hole,...board]),category=Math.floor(rank/15**5)
-    if(category>=3&&rank>score(board))add('value',key,context,hand,index,!bet)
-    if(category===0&&rank>score(board))add('bluff',key,context,hand,index,bet)
+    const board=hand.events[index].b,{made,band,category,playsBoard}=handContribution(hand.hole,board)
+    if(made>=3&&band>0)add('value',key,context,hand,index,!bet)
+    if(category===0&&!playsBoard)add('bluff',key,context,hand,index,bet)
    }
   }
   const size=firstFlopSize(hand)
@@ -1781,7 +1898,7 @@ function adaptiveSkillMove(game,brief,rng=Math.random){
    bet.a!=='raise'||bet.cost!==0||bet.stack<=bet.x||bet.x>bet.pot*.65)return null
   const entry=brief.find(item=>item.kind==='riverBet'&&item.key===table+'/'+checked)
   const own=game.hole[game.actor]
-  if(entry&&Math.floor(score([...own,...game.board])/15**5)===1&&
+  if(entry&&handContribution(own,game.board).made===1&&
    own.some(c=>game.board.some(b=>c[0]===b[0]))&&rng()<.12*entry.pressure)return {...entry,action:'call'}
  }
  if(size===3&&o.cost>0&&o.cost<game.stacks[game.actor]){
@@ -1907,7 +2024,7 @@ function mistakeLabel(e,chosen,best){
    chosen.x?'Calling instead of raising':'Checking instead of betting'
   return streetName+' · '+leak
 }
-const reviewVersion=12
+const reviewVersion=14
 function tournamentDates(ledger,now=Date.now()){
  const dates=new Map()
  const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=now+60000
@@ -1938,7 +2055,7 @@ function trainingHandSummary(hand){
   const ladder=model.ladder
   const payout=ladder?(model.standard?' Assumed payouts ':' Payouts ')+ladder.prizes.join('/')+' units. Starting stacks '+hand.start.join('/')+(ladder.away.length?' · Other tables '+ladder.away.join('/'):'')+'.':''
   const prompt=source+' hand '+(hand.num??'—')+' · '+streetName+'. '+setup+context+payout+' Which action would you take using '+(model.icm?'ICM EV ('+model.icm+' remaining)':'chip EV')+'?'
-  const detail='Originally you chose '+chosen.label+' ('+evSigned(chosen.ev)+' chips). '+best.label+' ('+evSigned(best.ev)+' chips) gains an estimated '+evNumber(loss/hand.bb)+' BB. '+decisionReason(hand,index,model)+(model.icm?' Values are chip equivalents of expected payouts.':' No payout adjustment.')
+  const detail=best.label+' gains '+evNumber(loss/hand.bb)+' BB'+(model.icm?' in payout value':'')+' over '+chosen.label+'. '+quizReason(hand,index,model)
   return {label,entryLoss:payoutLoss(model,chosen),loss:loss/hand.bb,prizeLoss:model.icm?loss/model.scale:null,chosen:chosen.label,best:best.label,context,
    quiz:[prompt,moves.map(m=>m.label),moves.indexOf(best),detail,null,hand.id+'/'+index,moves.flatMap((m,i)=>m.near?[i]:[]),moves.map(m=>decisionCredit(model,m))]}
  })

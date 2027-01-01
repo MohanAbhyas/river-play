@@ -1357,3 +1357,75 @@ details.openingGuide{max-width:32rem;margin:12px 0 0;padding:0 14px;font-size:14
  .readSeats button{padding:8px;font-size:13px}
  .readSeats span{font-size:12px}
 }
+
+.rangeSample{margin:10px 0;padding:10px 12px;background:rgba(126,182,163,.09);border-radius:10px;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.rangeSample small{letter-spacing:.4px}
+.rangeRead{margin:4px 0}
+.rangeRead>b{font-size:13px}
+.rangeLine{display:flex;justify-content:space-between;gap:2px 12px;flex-wrap:wrap;margin-top:4px;font-variant-numeric:tabular-nums}
+.rangeLine b{white-space:nowrap}
+.rangeSample summary{cursor:pointer}
+
+/* Training desk. Keep the session controls beside the scorecard, with the
+   active lesson and tournament table free to use the full width. */
+@media(min-width:980px){
+ #colombo:has(>#dailyReadiness){
+  display:grid;grid-template-columns:minmax(0,1fr) 340px;
+  grid-template-rows:auto auto 1fr;align-items:start
+ }
+ #colombo>#dailyReadiness{
+  grid-area:1/2/4/3;align-self:stretch;min-width:0;border:0;
+  border-inline-start:1px solid #ceae6955;padding:22px 18px
+ }
+ #dailyReadiness .readyWeek{gap:2px}
+ #dailyReadiness .readySources small{letter-spacing:.02em}
+ #dailyReadiness .readyLine small{white-space:normal}
+ #dailyReadiness .readySources>div{min-width:0}
+ #dailyReadiness .readyWeek span{font-size:10px}
+ #dailyReadiness .readyWeek b{font-size:15px}
+ #dailyReadiness details{padding:12px;margin-bottom:0;background:#112532;border-color:#375653;color:#dfebe7}
+ #dailyReadiness details summary{margin-top:0}
+ #dailyReadiness button[data-focus]{background:#233a46;color:#ffdf98}
+ #colombo>.campBody{padding:20px;column-gap:20px;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
+ #colombo>.campBody>*{min-width:0}
+ #colombo>.campBody label{flex:1 1 0}
+ #colombo>.campBody .campQuestion{font-size:15px}
+ #colombo>.campBody .campQuestion h3{margin-top:8px}
+ #colombo>.campMap{margin:14px 20px 0;padding:12px 16px}
+ #colombo>.campMap summary{cursor:pointer}
+}
+
+@media(min-width:980px) and (max-width:1099px){
+ #colombo:has(>#dailyReadiness){grid-template-columns:minmax(0,1fr) 306px}
+ #colombo>.campBody{gap:0 14px;padding:16px}
+ #colombo>.campBody .campQuestion{padding:12px}
+ #colombo>#dailyReadiness{padding:20px 14px}
+}
+
+/* Stack in narrow panels even on large screens. */
+@media(min-width:900px){
+ :where(main,section,div,article):has(>.decisionEV,>.patternRound){container:training-panel / inline-size}
+ .decisionEV>.rangeSample{padding:14px 16px}
+ .decisionEV>.rangeSample .rangeLine{padding:6px 0;border-top:1px solid var(--edge);gap:4px 12px}
+ .decisionEV>.rangeSample .rangeLine b{font-size:16px;letter-spacing:.04em;white-space:normal}
+ .decisionEV>.rangeSample .rangeRead>b{display:block;margin:6px 0 10px}
+ .decisionEV>.rangeSample details{padding:8px 12px;margin:6px 0 0}
+ .decisionEV>details{padding:12px 16px;margin:0}
+ .decisionEV>details summary{font-weight:600;cursor:pointer}
+}
+@container training-panel (min-width:720px){
+ .decisionEV:has(>.rangeSample){
+  display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);
+  column-gap:24px;row-gap:8px;padding:20px;align-items:start;align-content:start
+ }
+ .decisionEV:has(>.rangeSample)>:is(b,h3){grid-column:1;margin:0;color:var(--mint);font:700 23px/1.25 system-ui}
+ .decisionEV:has(>.rangeSample)>p{grid-column:1;margin:0;max-width:58ch}
+ .decisionEV:has(>.rangeSample)>.rangeSample{grid-area:1/2/4/3;margin:0}
+ .decisionEV:has(>.rangeSample)>details{grid-column:1/-1;margin-top:8px}
+ .decisionEV>details>p{max-width:82ch}
+ .patternRound:has(>.patternFelt){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:24px;align-items:start}
+ .patternRound>.patternFelt{grid-area:1/1/6/2;align-self:stretch}
+ .patternRound:has(>.patternFelt)>:is(p,.patternHistory,h3,.row){grid-column:2}
+ .patternRound>.patternAnswer{grid-column:1/-1}
+ .patternRound>.patternAnswer:empty{margin:0}
+}
