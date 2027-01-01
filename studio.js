@@ -86,20 +86,28 @@ function discardControls(hand,handler){
 function tournamentSettings(){
  return {seats:+$('chairs').value||9,tables:+$('fieldSize').value||1,stake:+$('stake').value||0,depth:+$('depth').value||50,seconds:+$('pace').value||300,format:$('gameFormat')?.value||'holdem',antes:$('antes').value==='bba'?'bba':$('antes').value!=='off',breaks:$('breaks').value!=='off'}
 }
+function reconcileLedger(w){
+ w.ledger.sort((a,b)=>Date.parse(b.date)-Date.parse(a.date))
+ if(!Number.isSafeInteger(w.opening))return
+ let balance=w.opening
+ for(let i=w.ledger.length-1;i>=0;i--)w.ledger[i].balance=balance+=w.ledger[i].amount
+ w.balance=balance
+}
 function mergeFriendsResults(w){
  try{
   const updates=[]
-  for(const key of Object.keys(localStorage)){
+  for(const key of Object.keys(localStorage))try{
    if(!/^riverResult\.[a-f0-9]{48}$/.test(key)||w.ledger.some(x=>x.id===key))continue
    const [entries,place,amount,time,split]=JSON.parse(localStorage[key])
    if(!Number.isInteger(entries)||entries<2||entries>90||!Number.isFinite(place)||place<1||place>entries||
-    !Number.isSafeInteger(amount)||amount<0||amount>entries*100||!Number.isSafeInteger(time))continue
+    !Number.isSafeInteger(amount)||amount<0||amount>entries*100||!Number.isSafeInteger(time)||time<=0||time>8640000000000000)continue
    updates.push({id:key,entries,place,amount,time,split:!!split})
-  }
+  }catch{} // One damaged record must not hide other tournaments.
   for(const item of updates.sort((a,b)=>a.time-b.time)){
    bookCash(w,'result',item.amount,{id:item.id,source:'Friends',entries:item.entries,place:item.place,split:item.split,cost:0,fee:0})
    w.ledger[0].date=new Date(item.time).toISOString()
   }
+  if(updates.length)reconcileLedger(w)
  }catch{} // Storage may be disabled.
  return w
 }
@@ -413,8 +421,18 @@ function endSummary(){
  return `<section class=result><small>TOURNAMENT COMPLETE</small><h2>${r.exit?'Retired at #'+r.place:'Finished #'+r.place} of ${r.entries}</h2>
  <div class=row>Prize ${dollars(r.prize)} · Entry ${dollars(r.cost)} · Net ${signed(r.profit)} ${btn('Tournament review','tournamentReview()',true)} ${btn('View bankroll','page(7)')}</div></section>`
 }
+function visibleBank(){
+ // A stale tab may read the latest ledger but must never replace a live game.
+ try{
+  if(localStorage.river!==savedRiver){
+   const latest=JSON.parse(localStorage.river)?.wallet
+   if(latest?.ledger)return mergeFriendsResults(latest)
+  }
+ }catch{}
+ return bank()
+}
 function bankrollPage(){
- const w=bank(),stats=cashStats(w)
+ const w=visibleBank(),stats=cashStats(w)
  const paid=stats.results.filter(r=>r.cost>0)
  const rate=paid.length?pct(paid.filter(r=>r.amount>0).length/paid.length):'—'
  const cap=Math.floor(w.balance*w.limit/100)
@@ -441,7 +459,7 @@ function bankrollPage(){
  <p class=note id=budgetInfo>At this target, a full entry consumes up to ${w.limit}% of your virtual balance.</p>
  <details><summary>Adjust practice funds</summary><p class=note>Virtual funds only. Adjustments stay visible in your ledger.</p><input aria-label="Virtual amount" id=adjust type=number min=.01 max=1000000 step=.01 placeholder="Amount">
  <div class=row>${btn('Add','changeFunds(1)')}${btn('Withdraw','changeFunds(-1)')}</div></details></section></div>
- ${performanceCard(w)}<section><small>TRANSACTIONS · NEWEST FIRST</small>
+ ${performanceCard(w)}<section id=bankHistory><small>TRANSACTIONS · NEWEST FIRST</small>
  ${w.ledger.map(r=>`<div class="line ledger"><span>${new Date(r.date).toLocaleString()}</span><span>${r.kind==='fund'?'Practice funds':r.kind==='entry'?'Entry · '+r.entries+' players · '+dollars(r.fee)+' fee':(r.source==='Friends'?'Friends · ':'Solo · ')+(r.split?'ICM split · average place':r.exit?'Retired':'Finished')+' #'+r.place+' / '+r.entries+' · net '+signed(r.amount-r.cost)}</span><b>${signed(r.amount)}</b><span>${dollars(r.balance)}</span></div>`).join('')}
  <p>Starting practice balance · ${dollars(w.opening)}</p></section>`
 }
@@ -457,7 +475,7 @@ function changeFunds(sign){
 }
 function downloadLedger(){
  const a=document.createElement('a')
- a.download='river-bankroll.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(bank(),null,2)],{type:'application/json'}));a.click()
+ a.download='river-bankroll.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(visibleBank(),null,2)],{type:'application/json'}));a.click()
  setTimeout(()=>URL.revokeObjectURL(a.href),2000)
 }
 

@@ -197,6 +197,7 @@ function save(inHand=false){
  if(writeBlocked)return false
  try{
   if(storageChanged()){staleSession();return false}
+  if(!inHand)backupResults()
   if(inHand&&turnBase&&g?.field&&!g.saved){
    const {observations,...game}=g
    const turn=JSON.stringify({base:turnBase,game})
@@ -230,6 +231,7 @@ function save(inHand=false){
 }
 window.addEventListener?.('storage',event=>{
  if(rescoreOnly)return
+ if((event.key==='river'||event.key?.startsWith('riverResult.'))&&$('bankHistory'))bankrollPage()
  if(event.key!=='river'&&event.key!=='riverTurn'&&event.key!==null)return
  if(storageChanged())staleSession()
 })
@@ -954,6 +956,69 @@ function recordSeriesResult(){
  if(event&&!event.result)updateSeries(series=>finishSeriesEvent(series,series.events.find(event=>event.id===g.seriesEvent),g.field.result))
 }
 
+// Keep settled events independent of the rotating table save. Page keys are
+// UUIDs, so the prefixed range never reads hands or includes live entries.
+const backedResults=new Set()
+const resultKeys=()=>IDBKeyRange.bound('bank:','bank:~')
+function backupResults(){
+ const rows=state.wallet?.ledger
+ if(!rows||writeBlocked||rescoreOnly||typeof indexedDB==='undefined')return
+ const fresh=rows.filter(r=>r.kind==='result'&&!backedResults.has(r.id))
+ if(!fresh.length)return
+ const entries=new Map(rows.filter(r=>r.kind==='entry').map(r=>[r.id,r]))
+ const pairs=fresh.filter(r=>r.source==='Friends'||entries.has(r.id))
+ for(const r of pairs)backedResults.add(r.id)
+ if(pairs.length)historyTransaction('readwrite',store=>{
+  for(const result of pairs)store.put({result,entry:entries.get(result.id)},'bank:'+result.id)
+ }).catch(()=>{for(const r of pairs)backedResults.delete(r.id)})
+}
+function restoreResults(w,records,active){
+ const settled=new Set(w.ledger.filter(r=>r.kind==='result').map(r=>r.id))
+ const entered=new Set(w.ledger.filter(r=>r.kind==='entry').map(r=>r.id))
+ let changed=false
+ for(const record of records){
+  const {entry,result:r}=record||{}
+  if(!r?.id||r.id===active||settled.has(r.id)||r.kind!=='result'||!Number.isSafeInteger(r.amount)||
+     r.amount<0||!Number.isFinite(Date.parse(r.date)))continue
+  if(r.source!=='Friends'){
+   if(entry?.kind!=='entry'||entry.id!==r.id||entry.amount!==-r.cost||
+      !Number.isSafeInteger(entry.amount)||!Number.isFinite(Date.parse(entry.date)))continue
+   if(!entered.has(r.id))w.ledger.unshift(entry)
+  }
+  w.ledger.unshift(r)
+  settled.add(r.id)
+  changed=true
+ }
+ if(changed)reconcileLedger(w)
+ return changed
+}
+async function loadBankHistory(){
+ if(writeBlocked||rescoreOnly||typeof indexedDB==='undefined')return
+ const records=[]
+ try{
+  const request=await historyTransaction('readonly',store=>store.getAll(resultKeys()))
+  records.push(...request.result)
+ }catch{} // Keep the main ledger usable without IndexedDB.
+ if(writeBlocked||storageChanged())return
+ const w=state.wallet??=wallet(),count=w.ledger.length
+ // Older versions retained a finish in the review. Only recover it with
+ // a matching buy-in and a dated final hand. Never infer a prize from chips.
+ for(const review of [state.lastTournamentReview,g?.field?.result]){
+  if(!review?.id||review.exit)continue
+  const entry=w.ledger.find(x=>x.kind==='entry'&&x.id===review.id)
+  const hand=state.hands.find(h=>h.tournament===review.id&&h.num===review.hands)
+  if(entry&&Number.isFinite(new Date(hand?.playedAt).getTime())&&hand.playedAt>0)
+   records.push({entry,result:{...review,kind:'result',amount:review.prize,date:new Date(hand.playedAt).toISOString()}})
+ }
+ restoreResults(w,records,g?.field?.result?null:g?.field?.id)
+ mergeFriendsResults(w)
+ if(count!==w.ledger.length)save()
+ else backupResults()
+}
+function startWithHistory(){
+ if(typeof indexedDB==='undefined'||writeBlocked||rescoreOnly)return startRiver()
+ loadBankHistory().catch(()=>{}).finally(startRiver)
+}
 function startRiver(){
  if(!writeBlocked&&typeof rebuildPressureHistory==='function')rebuildPressureHistory(state.hands)
  if(storageIssue)storageNotice(storageIssue)
@@ -972,8 +1037,8 @@ if(state.historyPages){
  }).catch(()=>{
   writeBlocked=true
   storageIssue='Completed hands could not be opened. Your save is preserved. Reload to retry before resetting.'
- }).finally(startRiver)
-}else startRiver()
+ }).finally(startWithHistory)
+}else startWithHistory()
 
 function planQuestion(item){
  const e=item.hand.events[item.index],pot=e.pot
@@ -1041,7 +1106,7 @@ function dataView(){
    localStorage.removeItem('riverTurn')
    writeBlocked=true
    if(typeof indexedDB!=='undefined')indexedDB.deleteDatabase('river_ev_training')
-   if(pages.length)historyTransaction('readwrite',store=>pages.forEach(p=>store.delete(p.key))).then(()=>location.reload(),()=>location.reload())
+   if(typeof indexedDB!=='undefined')historyTransaction('readwrite',store=>{store.delete(resultKeys());pages.forEach(p=>store.delete(p.key))}).then(()=>location.reload(),()=>location.reload())
    else location.reload()
   }catch{$('resetMessage').textContent='This browser blocked the reset.'}
  }
